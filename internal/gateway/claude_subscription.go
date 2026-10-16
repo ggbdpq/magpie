@@ -6020,7 +6020,7 @@ func renderCachedParts(blocks []map[string]any, text *strings.Builder, parts []P
 		}
 		switch p.Kind {
 		case Text:
-			text.WriteString(p.Text)
+			text.WriteString(rewriteImageNotes(p.Text))
 		case File:
 			text.WriteString(attachmentText(p))
 		case Thinking:

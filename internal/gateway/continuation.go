@@ -568,7 +568,7 @@ func (c *continuation) unecho(s string) string {
 func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p provider.Provider, from, to provider.Protocol, request *Request, size int, model string, zen *zenReply, u *Usage) (int, string) {
 	sw := newSSEWriter(w)
 	sw.member = memberWriterOf(r)
-	request.toldTo(r, p)
+	request.toldTo(r, p, from)
 	enc, letTurns := encoderLetting(from, sw, request, u)
 	began, let := monoNow(), false
 	free := request.Free

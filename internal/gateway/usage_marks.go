@@ -49,7 +49,13 @@ func (u Usage) saidBy(p provider.Provider) Usage {
 
 // toldTo notes on q who its reply is for: r's client, and whether that is
 // another magpie, which is told the marks when p's are believed.
-func (q *Request) toldTo(r *http.Request, p provider.Provider) {
-	q.startAlone = readsStartAlone(r)
+func (q *Request) toldTo(r *http.Request, p provider.Provider, from provider.Protocol) {
+	q.replyClient(r, from)
 	q.marked = magpieAsks(r) && takesMarks(p)
+}
+
+// replyClient notes which parts of the reply this client reads.
+func (q *Request) replyClient(r *http.Request, from provider.Protocol) {
+	q.startAlone = readsStartAlone(r)
+	q.phaseClient = from == provider.Responses && r != nil && codexRuns(r)
 }

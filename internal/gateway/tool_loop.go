@@ -83,7 +83,7 @@ func (s *Server) toolLoopGuard(w http.ResponseWriter, r *http.Request, from prov
 		// model was told first
 	}
 	why := loop.why()
-	req.startAlone = readsStartAlone(r)
+	req.replyClient(r, from)
 	s.answeredHere(r, from, body, toolLoopWho, why, func() {
 		writeLocalText(w, from, req, loop.notice(conversationLang(from, body)))
 	})

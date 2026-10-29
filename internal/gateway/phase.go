@@ -13,7 +13,7 @@ import (
 	"github.com/yetone/magpie/internal/shelf"
 )
 
-// An assistant message in a Responses reply says its phase, as OpenAI's
+// An assistant message in a Responses reply to Codex says its phase, as OpenAI's
 // own models' do: "commentary" for what the model said on the way (before
 // a call), "final_answer" for the answer that ends the turn. Codex folds a
 // finished turn's commentary and calls under "Worked for …" and leaves the
@@ -110,9 +110,10 @@ func phaseOutput(output []any, done bool) bool {
 // call while its message still streams, and ends the call first), so a
 // message is commentary at once when an item after it was added already.
 type phaseTidy struct {
-	sse  bool
-	buf  stageBuf // a stream's part of an event, or a whole reply
-	held [][]byte // events waiting on the first's message's phase
+	annotationsOnly bool // only Codex needs a phase supplied (#4324)
+	sse             bool
+	buf             stageBuf // a stream's part of an event, or a whole reply
+	held            [][]byte // events waiting on the first's message's phase
 	// heldAt is where the held message is in the reply
 	heldAt place
 	// heldSize is the bytes of held
@@ -517,7 +518,7 @@ func nextLine(b []byte) []byte {
 func (t *phaseTidy) flush() []byte {
 	b := t.buf.take()
 	if !t.sse {
-		if out, ok := phaseWhole(b); ok {
+		if out, ok := phaseWhole(b, !t.annotationsOnly); ok {
 			return out
 		}
 		return b
@@ -633,12 +634,12 @@ func (t *phaseTidy) event(ev []byte) []byte {
 	}
 	switch typ {
 	case "response.output_item.added":
-		if topGet(data, "item").Get("type").String() != "reasoning" {
+		if !t.annotationsOnly && topGet(data, "item").Get("type").String() != "reasoning" {
 			t.added.add(placeOf(data))
 			t.places.saw(len(t.added.first))
 		}
 	case "response.output_item.done":
-		if unphasedDone(data) {
+		if !t.annotationsOnly && unphasedDone(data) {
 			at := placeOf(data)
 			if t.added.after(at) {
 				if nb, ok := phasedEvent(data, phaseCommentary); ok {
@@ -692,7 +693,7 @@ func (t *phaseTidy) release(phase string) []byte {
 // ended is the reply's last event, its output's messages given their phase
 // as the stream gave them.
 func (t *phaseTidy) ended(ev, data []byte, done bool) []byte {
-	if output := topGet(data, "response").Get("output"); !anyUnphased(output) && !anyBareText(output) {
+	if output := topGet(data, "response").Get("output"); (t.annotationsOnly || !anyUnphased(output)) && !anyBareText(output) {
 		return ev
 	}
 	var e map[string]any
@@ -701,7 +702,7 @@ func (t *phaseTidy) ended(ev, data []byte, done bool) []byte {
 	}
 	res, _ := e["response"].(map[string]any)
 	out, _ := res["output"].([]any)
-	phased := phaseOutput(out, done)
+	phased := !t.annotationsOnly && phaseOutput(out, done)
 	if !annotateOutput(out) && !phased {
 		return ev
 	}
@@ -729,13 +730,13 @@ func phasedEvent(data []byte, phase string) ([]byte, bool) {
 
 // phaseWhole is a whole Responses reply with its messages' phases and
 // their parts' annotations.
-func phaseWhole(b []byte) ([]byte, bool) {
+func phaseWhole(b []byte, codex bool) ([]byte, bool) {
 	var res map[string]any
 	if decodeNumbers(b, &res) != nil || res == nil || res["object"] != "response" {
 		return nil, false
 	}
 	out, _ := res["output"].([]any)
-	phased := phaseOutput(out, res["status"] == "completed")
+	phased := codex && phaseOutput(out, res["status"] == "completed")
 	if !annotateOutput(out) && !phased {
 		return nil, false
 	}

@@ -285,7 +285,7 @@ func codexTurnHeaders(h http.Header) bool {
 // codexRuns is whether r is a turn the Codex binary sent: by its token or
 // its own names (fromCodex), or, run by an app under the app's name, by
 // the headers Codex puts on every turn. Only for what Codex alone reads
-// (its spawn_agent's list): what is sent upstream as Codex's own, to a
+// (its spawn_agent's list and message phases): what is sent upstream as Codex's own, to a
 // relay that checks it (codexAsSent), stays with fromCodex.
 func codexRuns(r *http.Request) bool {
 	return fromCodex(r.Header) || agentOf(r) == "codex" || codexTurnHeaders(r.Header)
@@ -12169,10 +12169,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// a message the upstream gave no phase gets one, as OpenAI's own
 	// models' do (phase.go, #2437), and its output_text parts the
 	// annotations list the AI SDK requires (output_text_shape.go); it
-	// goes last, as it holds events back
+	// goes last. Only Codex waits for a phase; all clients get annotations.
 	var phases *phaseTidy
 	if proto == provider.Responses {
-		phases = &phaseTidy{sse: sse, places: places}
+		phases = &phaseTidy{sse: sse, places: places, annotationsOnly: !codexRuns(r)}
 	}
 	// each item keeps the id it was added with (itemids.go): Copilot gives
 	// it another in every event
@@ -14944,7 +14944,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	u.add(res2.Usage)
 	u.add(Usage{Served: res2.Model})
 	res2.Usage.searches = max(res2.Usage.searches, u.searches)
-	request.toldTo(r, p)
+	request.toldTo(r, p, from)
 	out := renderUsage(from, res2, request, u)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
@@ -15557,7 +15557,7 @@ func makeEncoder(proto provider.Protocol, w *sseWriter, r *Request) streamEncode
 	case provider.Chat:
 		return &chatEncoder{w: w, model: model, named: r.Namespaced, marked: r.marked}
 	case provider.Responses:
-		return &responsesEncoder{w: w, model: model, named: r.Namespaced, marked: r.marked}
+		return &responsesEncoder{w: w, model: model, named: r.Namespaced, marked: r.marked, phase: r.phaseClient}
 	case provider.Gemini:
 		return &geminiEncoder{w: w, model: model, opened: time.Now()}
 	}
@@ -15584,7 +15584,7 @@ func render(proto provider.Protocol, res Result, r *Request) []byte {
 	case provider.Chat:
 		return renderChat(res, model, r.Namespaced)
 	case provider.Responses:
-		return renderResponses(res, model, r.Namespaced)
+		return renderResponses(res, model, r.Namespaced, r.phaseClient)
 	case provider.Gemini:
 		if r.hideThoughts {
 			res.Parts = slices.DeleteFunc(slices.Clone(res.Parts), func(p Part) bool { return p.Kind == Thinking })

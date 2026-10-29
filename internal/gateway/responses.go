@@ -3053,6 +3053,7 @@ type responsesEncoder struct {
 	input customStream
 	// a message's output_item.done, and the events after it, wait here
 	// until its phase is known (phase.go, #2437)
+	phase    bool // Codex alone waits for a phase
 	heldMsg  map[string]any
 	held     []heldEvent
 	searches int // web_search_call items emitted so far
@@ -3247,9 +3248,11 @@ func (e *responsesEncoder) closeAs(sealed json.RawMessage) {
 		part := map[string]any{"type": "output_text", "text": t, "annotations": []any{}, "logprobs": []any{}}
 		e.send("response.content_part.done", map[string]any{"item_id": e.itemID, "output_index": e.item, "content_index": 0, "part": part})
 		m := map[string]any{"id": e.itemID, "type": "message", "role": "assistant", "status": "completed", "content": []map[string]any{part}}
-		// its done waits for what comes next to say its phase
-		e.release(phaseCommentary)
-		item, e.heldMsg = m, m
+		item = m
+		if e.phase {
+			e.release(phaseCommentary)
+			e.heldMsg = m
+		}
 	case Thinking:
 		t := e.text.String()
 		summary := []map[string]any{}
@@ -3534,7 +3537,7 @@ func responsesSearchItem(query string, hits []Hit) map[string]any {
 }
 
 // renderResponses is the non-streaming reply.
-func renderResponses(res Result, model string, named map[string]nsTool) []byte {
+func renderResponses(res Result, model string, named map[string]nsTool, phase bool) []byte {
 	output := []any{}
 	already := 0
 	for _, p := range res.Parts {
@@ -3606,7 +3609,9 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 		// as the stream says it (#248)
 		status, incomplete = "incomplete", map[string]any{"reason": "content_filter"}
 	}
-	phaseOutput(output, status == "completed")
+	if phase {
+		phaseOutput(output, status == "completed")
+	}
 	b, _ := json.Marshal(map[string]any{"id": id, "object": "response", "created_at": time.Now().Unix(), "status": status,
 		"model": model, "output": output, "usage": res.Usage.responses(), "incomplete_details": incomplete,
 		"parallel_tool_calls": true, "tool_choice": "auto", "tools": []any{}, "error": nil})

@@ -39,7 +39,7 @@ func phases(body string) (streamed, ended []string) {
 
 func encoded(evs ...Event) string {
 	rec := httptest.NewRecorder()
-	enc := encoder(provider.Responses, newSSEWriter(rec), &Request{Model: "m"})
+	enc := encoder(provider.Responses, newSSEWriter(rec), &Request{Model: "m", phaseClient: true})
 	for _, ev := range evs {
 		enc.event(ev)
 	}
@@ -122,7 +122,7 @@ func TestRenderedMessagesSayPhase(t *testing.T) {
 	var out struct {
 		Output []map[string]any `json:"output"`
 	}
-	if err := json.Unmarshal(renderResponses(res, "m", nil), &out); err != nil {
+	if err := json.Unmarshal(renderResponses(res, "m", nil, true), &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Output[0]["phase"] != "commentary" {
@@ -130,7 +130,7 @@ func TestRenderedMessagesSayPhase(t *testing.T) {
 	}
 	res = Result{Stop: "stop", Parts: []Part{{Kind: Text, Text: "Done."}}}
 	out.Output = nil
-	if err := json.Unmarshal(renderResponses(res, "m", nil), &out); err != nil {
+	if err := json.Unmarshal(renderResponses(res, "m", nil, true), &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Output[0]["phase"] != "final_answer" {
@@ -209,7 +209,17 @@ func TestRelayedWholeReplySaysPhase(t *testing.T) {
 	}
 }
 
-// Through the gateway: a Responses provider whose model writes no phase.
+// The Codex endpoint also serves clients with no Codex identity.
+// Use the CLI's User-Agent for tests of its phase contract.
+func phasePostTo(s *Server, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", CodexPath+"/responses", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer chatgpt-token")
+	req.Header.Set("User-Agent", "codex_cli_rs/0.55.0")
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
 func TestRelayedStreamSaysPhase(t *testing.T) {
 	fresh(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +233,7 @@ func TestRelayedStreamSaysPhase(t *testing.T) {
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Models: []string{"gpt-5.4"}, Responses: up.URL + "/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	rec := codexPostTo(New(), `{"model":"relay/gpt-5.4","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	rec := phasePostTo(New(), `{"model":"relay/gpt-5.4","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
 	if streamed, ended := phases(rec.Body.String()); rec.Code != 200 || strings.Join(streamed, ",") != "commentary" || strings.Join(ended, ",") != "commentary" {
 		t.Fatalf("%d streamed %q ended %q\n%s", rec.Code, streamed, ended, rec.Body)
 	}
@@ -320,8 +330,31 @@ func TestRelayedInterleavedCallSaysCommentary(t *testing.T) {
 	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Models: []string{"grok-4.6-build"}, Responses: up.URL + "/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	rec := codexPostTo(New(), `{"model":"relay/grok-4.6-build","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	rec := phasePostTo(New(), `{"model":"relay/grok-4.6-build","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
 	if streamed, ended := phases(rec.Body.String()); rec.Code != 200 || strings.Join(streamed, ",") != "commentary" || strings.Join(ended, ",") != "commentary" {
 		t.Fatalf("%d streamed %q ended %q\n%s", rec.Code, streamed, ended, rec.Body)
+	}
+}
+
+// No Codex client: even an interleaved call doesn't give the message
+// a phase. An upstream phase and text annotations must survive.
+func TestOtherClientKeepsTextShape(t *testing.T) {
+	for _, end := range []string{"response.completed", "response.failed", "response.incomplete"} {
+		p := &phaseTidy{sse: true, annotationsOnly: true}
+		p.write([]byte(sse(evFcAdd)))
+		got := string(p.write([]byte(sse(evMsg))))
+		if !strings.Contains(got, "annotations") || strings.Contains(got, `"phase"`) {
+			t.Fatalf("%s: message done %q", end, got)
+		}
+		got = string(p.write([]byte(sse(`data: {"type":"` + end + `","response":{"output":[{"type":"message","role":"assistant","content":[]},{"type":"function_call","id":"c1"}]}}`))))
+		if !strings.Contains(got, end) || strings.Contains(got, `"phase"`) {
+			t.Fatalf("%s: end %q", end, got)
+		}
+	}
+	p := &phaseTidy{annotationsOnly: true}
+	p.write([]byte(`{"object":"response","status":"completed","output":[{"type":"message","phase":"commentary","content":[]},{"type":"message","content":[{"type":"output_text","text":"hi"}]}]}`))
+	got := string(p.flush())
+	if !strings.Contains(got, "annotations") || !strings.Contains(got, `"phase":"commentary"`) || strings.Count(got, `"phase"`) != 1 {
+		t.Fatalf("whole: %q", got)
 	}
 }

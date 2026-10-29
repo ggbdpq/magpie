@@ -306,6 +306,10 @@ type Request struct {
 	// which of the reply's counts are estimates, and that its vendor counts
 	// no cache. Both are set by who asked (toldTo).
 	startAlone, marked bool
+	// phaseClient: Codex folds assistant messages by phase. Muse Code
+	// reads a streamed message as final already and rejects a later
+	// commentary (#4324).
+	phaseClient bool
 	// branch, for the Claude bridge, is the session of the run whose
 	// reply made the calls this request answers after another request
 	// did: its run branches off it there (subscriptionBridge.branch).

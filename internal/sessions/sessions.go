@@ -1563,11 +1563,15 @@ func readsVersion(v int) bool { return v == cacheVersion || v == cacheBeforePeak
 // app's tool calls, from its transcript.
 // pi 1, raft 1, cindy 1: a pi-subagents tool result's model work is its
 // subagents', counted from their own files (piSubagentsRead).
+//
+// dsh 4: a parse that skipped a corrupt frame kept what lay behind it; the
+// read stops at the frame now (frames.go), so parses made by the skip are
+// read again.
 // workbuddy 1, workbuddy-ai 1, codebuddy 1: a session's first prompt is
 // its <user_query> when WorkBuddy wrote it in one block with its context
 // (wbTyped).
 // claude 1: a fork subagent's copy of its parent's reply (ForkHead).
-var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 3, "antigravity": 3, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1, "claude": 1}
+var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 4, "antigravity": 3, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1, "claude": 1}
 
 type cacheFile struct {
 	Version int    `json:"version"`

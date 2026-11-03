@@ -1487,10 +1487,43 @@ func readAllowances(agent string) map[string]Allowance {
 	}
 	c.Lock()
 	m, known := c.m[agent]
+	at := c.at[agent]
 	c.Unlock()
 	if !known {
 		// the first reading is still out: what each account said last
 		return lastAllowances(agent)
+	}
+	if at.IsZero() || time.Since(at) <= time.Minute {
+		// Zero: explicitly made stale or renewed. Wait for the new reading
+		// to land before trusting anything else in hand.
+		return m
+	}
+	if pp, ok := pluginOfAgent(agent); ok && usageWithheld[pp.ID] {
+		return m // only what keptForRouting allowed
+	}
+	// After an idle, an account read separately can be ahead of the
+	// snapshot. The first request sets the turn's affinity (#5029).
+	// Look only in memory, without waiting for the pass just begun.
+	var newer map[string]Allowance
+	now := time.Now()
+	for user := range m {
+		e, ok := loginReadingKnown(Login{Agent: agent, User: user})
+		if !ok || e.q.Error != "" || len(e.q.Windows) == 0 {
+			continue
+		}
+		st := e.state()
+		if was, _, read := UsageRead(agent, user); !read || st.failed || !st.at.After(was) {
+			continue
+		}
+		if a, ok := routedAllowance(agent, user, e.q, now); ok {
+			if newer == nil {
+				newer = maps.Clone(m) // never change a map handed out
+			}
+			newer[user] = a
+		}
+	}
+	if newer != nil {
+		return newer
 	}
 	return m
 }

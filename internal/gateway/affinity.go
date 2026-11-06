@@ -113,7 +113,10 @@ type Affinity struct {
 	CacheRead  int       `json:"cacheRead,omitempty"`  // tokens that answer read from the vendor's cache
 	CacheWrite int       `json:"cacheWrite,omitempty"` // and wrote to it, or was sent where none is
 	Kept       bool      `json:"kept,omitempty"`       // Last was put first for it
-	// Why it was kept — "session", "turn", "cache" — or not: "off", "first"
+	// Why it was kept — "session", "turn", "cache", "keep" (a seat a
+	// keeping pool holds through a short rest: affine holds the seat, a
+	// ready one answers meanwhile and takes nothing over, seatKept) —
+	// or not: "off", "first"
 	// (nobody has answered it yet), "new-turn", "no-cache" (the vendor
 	// read and wrote too little of its cache to keep, or was sent too
 	// little for a cache it keeps without saying so), "cold" (too long
@@ -795,6 +798,17 @@ func affine(scope, mode string, rotate, spread, inOrder, hoursOver bool, in http
 			m := pl.order[0]
 			a.Main = &m
 		}
+	case pl.order[at].Rest != nil && pl.order[at].Keeps:
+		// a pool set to keep through a transient rest (#4030): a short
+		// rate limit, or a failure that says nothing of why, is no reason
+		// to move what it answers. The seat holds — restLast holds the
+		// resting one back, so a ready one answers meanwhile and nothing
+		// is asked to death — and once the rest is over the conversation
+		// goes back to the account that has its cache. Ahead of "resting"
+		// below: a keeping pool's seat is the one its conversation stays
+		// with, not one that merely rests (NiroD721's reserve reading is
+		// for pools without the setting)
+		a.Why = "keep"
 	case pl.order[at].Rest != nil:
 		// before "reserve": a kept account that rests is made a reserve
 		// for it (keepAtOnce), and the conversation it answered, going
@@ -893,6 +907,12 @@ func affine(scope, mode string, rotate, spread, inOrder, hoursOver bool, in http
 		a.Why = "cache"
 	}
 	switch a.Why {
+	case "keep":
+		// the seat holds without taking the request's front: the ready one
+		// answers this turn (restLast put the resting seat behind it), and
+		// the answer doesn't take the conversation over (seatKept, at the
+		// ask) — its own account has it back once the rest is over (#4030)
+		a.Kept = true
 	case "session", "turn", "cache":
 		a.Kept = true
 		if at > 0 {
@@ -1359,6 +1379,25 @@ func after(cs []candidate, pl planned, at int) ([]candidate, planned) {
 // (Input 0) counts as no cache, as it did.
 func answered(key string, c candidate, turn int, u Usage) {
 	answeredStanding(key, c, turn, u, false)
+}
+
+// seatKept says the answer c gave stands in for a conversation whose own
+// account rests out of a short 429 its pool keeps through (#4030): the
+// conversation stays on that account — this turn's answer must not take
+// it over, and its own account has it back once the rest is over. A
+// conversation answered by its own account, and every answer to a pool
+// without the setting, is affected by none of this.
+func seatKept(ans candidate, aff *Affinity, cs []candidate) bool {
+	if !aff.Kept || ans.rest == aff.Last {
+		return false
+	}
+	for _, c := range cs {
+		if c.rest == aff.Last {
+			r, ok := restingOf(c)
+			return ok && c.keepsThrough(r)
+		}
+	}
+	return false
 }
 
 // answeredStanding is answered, with whether c stood in for a member

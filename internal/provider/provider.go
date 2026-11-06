@@ -666,6 +666,17 @@ type Provider struct {
 	// copy it routes, and on the accounts and keys taken from it, never
 	// saved. Credits and extra usage set not to be spent still hold.
 	CapsPassed bool `json:"-"`
+	// KeepThroughRest says a transient rest — a rate limit lifted in
+	// seconds, a failure that says nothing of why — is no reason to move
+	// a request off the key or account that its conversation answered:
+	// what the vendor cached of it is worth more than the wait, and a
+	// conversation moved pays its whole prompt again on the next account
+	// (wssz527, #4030: two Kimi Code accounts, a cache read at a rounding
+	// error and an uncached prompt at a large multiple). A rest out of
+	// quota or credit, a restricted account, and one asked to verify
+	// itself still move it, as they do without the setting. Off, the
+	// default. See gateway.restLast.
+	KeepThroughRest bool `json:"keepThroughRest,omitempty"`
 	// AccountNames is, for a subscription, the name the user gave each
 	// account they named (#1515: a team's seats told apart by who holds
 	// them, not by a masked email), by the account's name in lower case.
@@ -1380,6 +1391,7 @@ func accountSettings(a, pk Provider) Provider {
 	a.CapStop, a.CapCareful = pk.CapStop, pk.CapCareful
 	a.UseFirst = pk.UseFirst
 	a.NoStandIn = pk.NoStandIn
+	a.KeepThroughRest = pk.KeepThroughRest
 	a.AccountNames = pk.AccountNames
 	a.AgentAccounts = pk.AgentAccounts // the account each agent uses
 	a.MaxConcurrency, a.PinUpstream = pk.MaxConcurrency, pk.PinUpstream

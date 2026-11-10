@@ -40,6 +40,7 @@ import (
 	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/codexcat"
 	"github.com/yetone/magpie/internal/desktopiso"
+	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/fonts"
 	"github.com/yetone/magpie/internal/fx"
@@ -5109,6 +5110,9 @@ func agyRunningSaid(r provider.AgyRunning) string {
 	return "The Antigravity CLI plugin's agy (pid {plugin}) is still on agy's account; it ends by itself within ten minutes, then switch. Nothing was changed"
 }
 
+// busyKey is the i18n.js key of filelock.BusyError's words.
+const busyKey = "another magpie is changing {file} right now, so this change wasn't saved: try again in a moment"
+
 func fail(rw http.ResponseWriter, err error) {
 	rw.Header().Set("Content-Type", "application/json")
 	// a plugin's options over their limit, a documented one a plugin's
@@ -5216,6 +5220,12 @@ func fail(rw http.ResponseWriter, err error) {
 	if errors.As(err, &allHidden) {
 		out["code"] = "all_hidden"
 		out["agent"] = allHidden.Agent
+	}
+	// a change refused while another magpie held the file: said
+	// in the reader's language, for the user to make it again
+	var busy *filelock.BusyError
+	if errors.As(err, &busy) {
+		out["error"], out["said"], out["file"] = busy.Error(), busyKey, busy.File()
 	}
 	var signedIn *provider.SignedInError
 	if errors.As(err, &signedIn) {

@@ -203,11 +203,14 @@ func SetRefreshEvery(id, every string) error {
 	}
 	// off is kept as said: none set is a schedule of magpie's for every
 	// provider with a list (RefreshSchedule), KeptListEvery at least
-	p.RefreshEvery = "off"
+	refresh := "off"
 	if d > 0 {
-		p.RefreshEvery = strings.ToLower(strings.TrimSpace(every))
+		refresh = strings.ToLower(strings.TrimSpace(every))
 	}
-	return Save(*p)
+	return editFound(p, func(q *Provider) error {
+		q.RefreshEvery = refresh
+		return nil
+	})
 }
 
 // CleanAutoInclude are AutoInclude's patterns as they are kept: trimmed,
@@ -247,8 +250,10 @@ func SetAutoInclude(id string, rules []string) ([]string, error) {
 	if !p.ownList() {
 		return nil, errNotOwnList(*p)
 	}
-	p.AutoInclude = rules
-	if err := Save(*p); err != nil {
+	if err := editFound(p, func(q *Provider) error {
+		q.AutoInclude = rules
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	if len(rules) == 0 {
@@ -295,6 +300,10 @@ func takeMatching(id string, isNew func(string) bool, stamps stampMode) ([]strin
 	if len(taken) == 0 {
 		return nil, nil
 	}
+	if err := providersMu.Take(); err != nil {
+		return nil, err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return nil, err

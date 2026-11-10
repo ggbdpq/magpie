@@ -54,8 +54,10 @@ func SetNativeCompaction(id string, on bool) error {
 	if on && !p.CarriesCompaction() {
 		return fmt.Errorf("%s can't carry Codex's native compaction: a Responses provider or account must support compaction, and plugins must declare it", p.Name)
 	}
-	p.NativeCompaction = on
-	return Save(*p)
+	return editFound(p, func(q *Provider) error {
+		q.NativeCompaction = on
+		return nil
+	})
 }
 
 // NativeCompactionOf says, for many model or group ids an agent's config

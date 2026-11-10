@@ -28,6 +28,10 @@ func Stored() ([]Provider, error) {
 // one without an access key or balance token keeps those (KeepSecrets). It
 // returns how many were new and how many replaced one here.
 func Restore(ps []Provider) (added, replaced int, err error) {
+	if err := providersMu.Take(); err != nil {
+		return 0, 0, err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return 0, 0, err
@@ -76,6 +80,10 @@ func RestoreGroups(gs []Group) error {
 	if len(gs) == 0 {
 		return nil
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -125,6 +133,10 @@ func Mirror(ps []Provider, gs []Group) error { return mirror(ps, gs, false) }
 func MirrorKeepingSettings(ps []Provider, gs []Group) error { return mirror(ps, gs, true) }
 
 func mirror(ps []Provider, gs []Group, settingsHere bool) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err

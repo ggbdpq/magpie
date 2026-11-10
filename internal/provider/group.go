@@ -964,6 +964,16 @@ func AutoGroupsOn() bool { return !storedFile().NoAutoGroups }
 // taken out, as DeleteGroup keeps it: the user's group would lose it
 // unsaid.
 func SetAutoGroups(on bool) error {
+	var entries []Entry
+	var all []Group
+	if !on {
+		entries = providerEntries() // read before providersMu is taken
+		all = groupsIn(entries)
+	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -972,8 +982,7 @@ func SetAutoGroups(on bool) error {
 		return nil
 	}
 	if !on {
-		entries := providerEntries()
-		if err := foundHeld(entries, groupsIn(entries), func(Group) bool { return true }); err != nil {
+		if err := foundHeld(entries, all, func(Group) bool { return true }); err != nil {
 			return err
 		}
 	}
@@ -1502,6 +1511,10 @@ func AutoGroupSkip() []string { return slices.Clone(storedFile().AutoGroupSkip) 
 // are the user's. A request still naming a found group skipping took away
 // goes to its model from one provider (AutoStandIn).
 func SetAutoGroupSkip(ids []string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -2867,10 +2880,21 @@ func saveGroup(g Group, whole bool) error {
 	if err != nil {
 		return err
 	}
+	// what cleanGroup checks reads the accounts (providerEntries, Resolve,
+	// ResolveAccount), never under providersMu: the group is put in the
+	// file as it is then
 	if g, err = cleanGroup(g, f, whole); err != nil {
 		return err
 	}
 	g.Disabled, g.Pinned, g.First = false, false, ""
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	f, err = read() // as it is now: another save meanwhile is kept
+	if err != nil {
+		providersMu.Unlock()
+		return err
+	}
 	dropFormer(f.Groups, g.ID)
 	for i := range f.Groups {
 		if f.Groups[i].ID == g.ID {
@@ -2883,13 +2907,22 @@ func saveGroup(g Group, whole bool) error {
 			was := f.Groups[i].ListedAs
 			f.Groups[i] = g
 			if err := store(f); err != nil {
+				providersMu.Unlock()
 				return err
 			}
+			providersMu.Unlock()
+			// the agent lists are renamed outside providersMu: they are
+			// settings', not this file's
 			return relistGroupPicks(g.ID, was, g.ListedAs)
 		}
 	}
 	f.Groups = append(f.Groups, g)
-	return store(f)
+	if err := store(f); err != nil {
+		providersMu.Unlock()
+		return err
+	}
+	providersMu.Unlock()
+	return nil
 }
 
 // relistGroupPicks moves what each agent's list says of group id from the
@@ -3362,10 +3395,6 @@ func memberGroupsIn(entries []Entry) map[string][]string {
 // to come back with ShowGroup. A group another has in it, or classifies
 // with, stays until it is taken out of that one.
 func DeleteGroup(id string) error {
-	f, err := read()
-	if err != nil {
-		return err
-	}
 	if in := GroupsWith(id); len(in) > 0 {
 		var names []string
 		for _, g := range in {
@@ -3378,6 +3407,16 @@ func DeleteGroup(id string) error {
 			return fmt.Errorf("%s is %s's classifier: choose another first", id, g.Name)
 		}
 	}
+	// read before providersMu is taken
+	foundHere := slices.ContainsFunc(foundGroups(providerEntries()), func(g Group) bool { return g.ID == id })
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
+	f, err := read()
+	if err != nil {
+		return err
+	}
 	found := false
 	f.Groups = slices.DeleteFunc(f.Groups, func(g Group) bool {
 		if g.ID == id {
@@ -3386,7 +3425,7 @@ func DeleteGroup(id string) error {
 		}
 		return false
 	})
-	if slices.ContainsFunc(foundGroups(providerEntries()), func(g Group) bool { return g.ID == id }) {
+	if foundHere {
 		f.Groups = append(f.Groups, Group{ID: id, Hidden: true})
 		found = true
 	}
@@ -3475,16 +3514,35 @@ func DeleteGroups(ids []string) error {
 // switched off; and one that classifies for another stays on, or that
 // group's rules would have no one to ask.
 func SwitchGroup(id string, on bool) error {
+	err := switchGroupRead(id, on)
+	if errors.Is(err, errNoGroup) {
+		// told apart outside providersMu: reading the groups found reads
+		// the accounts
+		if g, ok := groupOf(groupsIn(providerEntries()), id); ok && g.Auto {
+			return fmt.Errorf("%s was found by magpie: remove it, or change it to make it yours, to switch it off", g.Name)
+		}
+		return fmt.Errorf("magpie has no group %q", id)
+	}
+	return err
+}
+
+// errNoGroup is no group of the user's under an id.
+var errNoGroup = errors.New("no such group")
+
+// switchGroupRead is SwitchGroup's change to providers.json, under
+// providersMu: errNoGroup when the user has no group id.
+func switchGroupRead(id string, on bool) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(f.Groups, func(g Group) bool { return g.ID == id && !g.Hidden })
 	if i < 0 {
-		if g, ok := groupOf(groupsIn(providerEntries()), id); ok && g.Auto {
-			return fmt.Errorf("%s was found by magpie: remove it, or change it to make it yours, to switch it off", g.Name)
-		}
-		return fmt.Errorf("magpie has no group %q", id)
+		return errNoGroup
 	}
 	if f.Groups[i].Disabled == !on {
 		return nil
@@ -3529,6 +3587,10 @@ func PinGroup(id string, on bool) error {
 // from wherever the user switches it: the tray panel (#2489) too. Nothing
 // else of the group changes, and only a Manual group can be switched so.
 func PickGroup(id, pick string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -3647,6 +3709,10 @@ func RemovedGroups() []string {
 
 // ShowGroup brings back a group magpie found that the user had removed.
 func ShowGroup(id string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -3668,23 +3734,42 @@ func RenameGroup(from, to string) error {
 	if to == from {
 		return nil
 	}
-	f, err := read()
+	// read before providersMu is taken
+	all := groupsIn(providerEntries())
+	found := slices.ContainsFunc(foundGroups(providerEntries()), func(o Group) bool { return o.ID == from })
+	refs, now, err := renameGroupRead(from, to, all, found)
 	if err != nil {
 		return err
 	}
-	all := groupsIn(providerEntries())
+	// the lists name it as the catalog does: by its listed name, which
+	// stays the group's, or else its new id
+	return renameGroupPicks(from, refs, now)
+}
+
+// renameGroupRead is RenameGroup's change to providers.json, under
+// providersMu: all are the groups read before it, found whether from is
+// one magpie found. It returns the refs the agents' lists name the group
+// by, taken before the rename, and the ref they name it by now.
+func renameGroupRead(from, to string, all []Group, found bool) ([]string, string, error) {
+	if err := providersMu.Take(); err != nil {
+		return nil, "", err
+	}
+	defer providersMu.Unlock()
+	f, err := read()
+	if err != nil {
+		return nil, "", err
+	}
 	g, ok := groupOf(all, from)
 	if !ok {
-		return fmt.Errorf("no group %q", from)
+		return nil, "", fmt.Errorf("no group %q", from)
 	}
 	if slices.ContainsFunc(all, func(o Group) bool { return o.ID == to }) ||
 		slices.ContainsFunc(f.Groups, func(o Group) bool { return o.ID == to }) {
-		return fmt.Errorf("there is a group %q already", to)
+		return nil, "", fmt.Errorf("there is a group %q already", to)
 	}
 	if err := listedTaken(to, slices.DeleteFunc(slices.Clone(f.Groups), func(o Group) bool { return o.ID == from })); err != nil {
-		return err
+		return nil, "", err
 	}
-	found := slices.ContainsFunc(foundGroups(providerEntries()), func(o Group) bool { return o.ID == from })
 	// what agents' lists know it by before: a found group's auto/<model>
 	// too, which the renamed group no longer answers to
 	refs := groupRefs(g)
@@ -3758,11 +3843,11 @@ func RenameGroup(from, to string) error {
 		})
 	}
 	if err := store(f); err != nil {
-		return err
+		return nil, "", err
 	}
 	// the lists name it as the catalog does: by its listed name, which
 	// stays the group's, or else its new id
-	return renameGroupPicks(from, refs, ListedRef(to, g.ListedAs))
+	return refs, ListedRef(to, g.ListedAs), nil
 }
 
 // groupRefs are the refs an agent's list names g by: group/<id>, and a

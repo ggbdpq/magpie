@@ -393,32 +393,36 @@ func SetWindowCaps(id, ref string, windows []string, cap float64) error {
 	}
 	k := accountKey(r)
 	pm := permilleOf(cap)
-	if !slices.ContainsFunc(ws, func(w string) bool {
-		return permilleOf(capsOfKey(*p, k).Window(w)) != pm || p.AccountWindowAmounts[k][w] > 0
-	}) {
-		return nil
-	}
-	p.AccountWindowAmounts = withoutAmounts(p.AccountWindowAmounts, k, ws)
-	all, fine := cloneNested(p.AccountWindowCaps), cloneNested(p.AccountWindowCapsPermille)
-	for _, w := range ws {
-		switch {
-		case cap == 0:
-			setNested(all, k, w, 0)
-			setNested(fine, k, w, 0)
-		case cap == 100:
-			setNested(all, k, w, 100)
-			setNested(fine, k, w, 0)
-		default:
-			setNested(all, k, w, wholeCap(pm))
-			fpm := 0
-			if pm%10 != 0 {
-				fpm = pm // only a share with a decimal
-			}
-			setNested(fine, k, w, fpm)
+	// the windows' caps as they are stored when the cap is set, not as
+	// they were read: another set meanwhile stays
+	return editStored(p.ID, func(q *Provider) bool {
+		if !slices.ContainsFunc(ws, func(w string) bool {
+			return permilleOf(capsOfKey(*q, k).Window(w)) != pm || q.AccountWindowAmounts[k][w] > 0
+		}) {
+			return false
 		}
-	}
-	p.AccountWindowCaps, p.AccountWindowCapsPermille = nilIfEmpty(all), nilIfEmpty(fine)
-	return Save(*p)
+		q.AccountWindowAmounts = withoutAmounts(q.AccountWindowAmounts, k, ws)
+		all, fine := cloneNested(q.AccountWindowCaps), cloneNested(q.AccountWindowCapsPermille)
+		for _, w := range ws {
+			switch {
+			case cap == 0:
+				setNested(all, k, w, 0)
+				setNested(fine, k, w, 0)
+			case cap == 100:
+				setNested(all, k, w, 100)
+				setNested(fine, k, w, 0)
+			default:
+				setNested(all, k, w, wholeCap(pm))
+				fpm := 0
+				if pm%10 != 0 {
+					fpm = pm // only a share with a decimal
+				}
+				setNested(fine, k, w, fpm)
+			}
+		}
+		q.AccountWindowCaps, q.AccountWindowCapsPermille = nilIfEmpty(all), nilIfEmpty(fine)
+		return true
+	})
 }
 
 // cloneNested is a deep copy of m, never nil.
@@ -483,37 +487,41 @@ func SetWindowAmount(id, ref string, windows []string, amount float64) error {
 		return fmt.Errorf("%s has no account %q", p.Name, ref)
 	}
 	k := accountKey(r)
-	if !slices.ContainsFunc(ws, func(w string) bool {
-		_, own := p.AccountWindowCaps[k][w]
-		return p.AccountWindowAmounts[k][w] != amount || own
-	}) {
-		return nil
-	}
-	amts := withoutAmounts(p.AccountWindowAmounts, k, nil)
-	if amount > 0 {
-		if amts == nil {
-			amts = map[string]map[string]float64{}
+	// on the windows' caps and amounts as they are stored then, not as
+	// they were read: another set meanwhile stays
+	return editStored(p.ID, func(q *Provider) bool {
+		if !slices.ContainsFunc(ws, func(w string) bool {
+			_, own := q.AccountWindowCaps[k][w]
+			return q.AccountWindowAmounts[k][w] != amount || own
+		}) {
+			return false
 		}
-		if amts[k] == nil {
-			amts[k] = map[string]float64{}
+		amts := withoutAmounts(q.AccountWindowAmounts, k, nil)
+		if amount > 0 {
+			if amts == nil {
+				amts = map[string]map[string]float64{}
+			}
+			if amts[k] == nil {
+				amts[k] = map[string]float64{}
+			}
+			for _, w := range ws {
+				amts[k][w] = amount
+			}
+		} else {
+			amts = withoutAmounts(amts, k, ws)
 		}
-		for _, w := range ws {
-			amts[k][w] = amount
+		q.AccountWindowAmounts = normalWindowAmounts(amts)
+		// an amount stands in for the window's own share
+		if q.AccountWindowCaps[k] != nil || q.AccountWindowCapsPermille[k] != nil {
+			all, fine := cloneNested(q.AccountWindowCaps), cloneNested(q.AccountWindowCapsPermille)
+			for _, w := range ws {
+				setNested(all, k, w, 0)
+				setNested(fine, k, w, 0)
+			}
+			q.AccountWindowCaps, q.AccountWindowCapsPermille = nilIfEmpty(all), nilIfEmpty(fine)
 		}
-	} else {
-		amts = withoutAmounts(amts, k, ws)
-	}
-	p.AccountWindowAmounts = amts
-	// an amount stands in for the window's own share
-	if p.AccountWindowCaps[k] != nil || p.AccountWindowCapsPermille[k] != nil {
-		all, fine := cloneNested(p.AccountWindowCaps), cloneNested(p.AccountWindowCapsPermille)
-		for _, w := range ws {
-			setNested(all, k, w, 0)
-			setNested(fine, k, w, 0)
-		}
-		p.AccountWindowCaps, p.AccountWindowCapsPermille = nilIfEmpty(all), nilIfEmpty(fine)
-	}
-	return Save(*p)
+		return true
+	})
 }
 
 // withoutAmounts is a copy of m with account k's amounts on windows ws
@@ -557,27 +565,31 @@ func SetAccountCap(id, ref string, cap float64) error {
 	}
 	k := accountKey(r)
 	pm := permilleOf(cap)
-	if permilleOf(p.AccountCap(r)) == pm && (cap != 0 || p.AccountCaps[k] == 0) {
-		return nil
-	}
-	caps, fine := maps.Clone(p.AccountCaps), maps.Clone(p.AccountCapsPermille)
-	if caps == nil {
-		caps = map[string]int{}
-	}
-	if fine == nil {
-		fine = map[string]int{}
-	}
-	delete(fine, k)
-	if cap == 0 {
-		delete(caps, k)
-	} else {
-		caps[k] = wholeCap(pm)
-		if pm%10 != 0 {
-			fine[k] = pm // a share with a decimal
+	// the caps as they are stored when the cap is set, not as they were
+	// read: another set meanwhile stays
+	return editStored(p.ID, func(q *Provider) bool {
+		if permilleOf(q.AccountCap(r)) == pm && (cap != 0 || q.AccountCaps[k] == 0) {
+			return false
 		}
-	}
-	p.AccountCaps, p.AccountCapsPermille = caps, nilIfEmpty(fine)
-	return Save(*p)
+		caps, fine := maps.Clone(q.AccountCaps), maps.Clone(q.AccountCapsPermille)
+		if caps == nil {
+			caps = map[string]int{}
+		}
+		if fine == nil {
+			fine = map[string]int{}
+		}
+		delete(fine, k)
+		if cap == 0 {
+			delete(caps, k)
+		} else {
+			caps[k] = wholeCap(pm)
+			if pm%10 != 0 {
+				fine[k] = pm // a share with a decimal
+			}
+		}
+		q.AccountCaps, q.AccountCapsPermille = caps, nilIfEmpty(fine)
+		return true
+	})
 }
 
 // capTyped is a share as typed: digits, with one decimal place at most,
@@ -812,6 +824,40 @@ func (a Allowance) extraCapped(model string, caps WindowCaps, now time.Time) Win
 		return caps
 	}
 	return caps
+}
+
+// Room is how many points of its allowance, as last known, an account has
+// for model at now before something holds it: of every window that
+// counts model, its own share of caps (WindowCaps.Of), else 100, less
+// what it has used, the least of those; a pool's window holds at a cap
+// only. A window whose reset has passed is empty again.
+func (a Allowance) Room(model string, caps WindowCaps, now time.Time) float64 {
+	model = strings.ToLower(model)
+	room := 100.0
+	at := func(l Limit, pool bool) {
+		share, _ := caps.Of(l.Name)
+		limit := 100.0
+		if share > 0 {
+			limit = float64(share)
+		} else if pool {
+			return
+		}
+		used := l.Used
+		if !l.Resets.IsZero() && !l.Resets.After(now) {
+			used = 0
+		}
+		room = min(room, limit-used)
+	}
+	for _, l := range a {
+		if !l.applies(model) {
+			continue
+		}
+		at(l, false)
+		for _, q := range l.pool {
+			at(q, true)
+		}
+	}
+	return max(room, 0)
 }
 
 // NearCap says whether an allowance, as last known, has some window

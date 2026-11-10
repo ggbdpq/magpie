@@ -169,35 +169,30 @@ func (p *Provider) giveOwnLists(own map[string][]string) int {
 	}
 	// read again: the user may have set a key's models, or removed it,
 	// while its list was asked for
-	learnMu.Lock()
-	defer learnMu.Unlock()
-	q, err := Find(p.ID)
-	if err != nil {
-		return 0
-	}
-	has := map[string]bool{}
-	for _, k := range q.KeyList() {
-		has[k.ID] = true
-	}
-	am := map[string][]string{}
-	for k, v := range q.AccountModels {
-		am[k] = v
-	}
 	n := 0
-	for kid, ms := range own {
-		if len(ms) == 0 || len(ms) == len(every) {
-			continue // unknown, or it serves all the provider has: a list adds nothing
+	if err := editFound(p, func(q *Provider) error {
+		has := map[string]bool{}
+		for _, k := range q.KeyList() {
+			has[k.ID] = true
 		}
-		if k := accountKey(kid); has[kid] && am[k] == nil && !q.AccountModelsAll[k] {
-			am[k] = ms
-			n++
+		am := map[string][]string{}
+		for k, v := range q.AccountModels {
+			am[k] = v
 		}
-	}
-	if n == 0 {
-		return 0
-	}
-	q.AccountModels = am
-	if Save(*q) != nil {
+		for kid, ms := range own {
+			if len(ms) == 0 || len(ms) == len(every) {
+				continue // unknown, or it serves all the provider has: a list adds nothing
+			}
+			if k := accountKey(kid); has[kid] && am[k] == nil && !q.AccountModelsAll[k] {
+				am[k] = ms
+				n++
+			}
+		}
+		if n > 0 {
+			q.AccountModels = am
+		}
+		return nil
+	}); err != nil {
 		return 0
 	}
 	return n

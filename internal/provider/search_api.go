@@ -445,6 +445,10 @@ func SetSearchAPI(a SearchAPI) error {
 	a.Key, a.URL = strings.Join(a.Keys(), ","), strings.TrimSpace(a.URL)
 	pick := strings.ToLower(strings.TrimSpace(a.Pick))
 	depth := strings.ToLower(strings.TrimSpace(a.Depth))
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -492,6 +496,10 @@ func SetSearchAPI(a SearchAPI) error {
 
 // RemoveSearchAPI takes the vendor's search API away.
 func RemoveSearchAPI(vendor string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -507,6 +515,10 @@ func RemoveSearchAPI(vendor string) error {
 // SwitchSearchAPI switches the vendor's search API on or off (#2286),
 // keeping its key, address and place.
 func SwitchSearchAPI(vendor string, on bool) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -552,6 +564,10 @@ func MixSearchAPIs(vendors []string) error {
 // after them; a name of none set up is refused, so an order sent from a
 // page drawn before one was removed changes nothing.
 func ArrangeSearchAPIs(order []string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -584,6 +600,10 @@ func RestoreSearchAPIs(as []SearchAPI) error {
 	if len(as) == 0 {
 		return nil
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -610,6 +630,10 @@ func RestoreSearchAPIs(as []SearchAPI) error {
 // MirrorSearchAPIs makes the search APIs exactly these, as sync brings
 // them; one that came without a key keeps the key it has here.
 func MirrorSearchAPIs(as []SearchAPI) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err

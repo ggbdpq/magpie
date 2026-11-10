@@ -686,32 +686,33 @@ func providerCmd(args []string) error {
 		if len(rest) < 2 {
 			return fmt.Errorf("magpie provider set <id> k=v…\n\n%s", providerUsage)
 		}
-		p, err := provider.Find(rest[0])
+		// id= renames it: the rest is saved under the id it has, then the
+		// groups and agents on its models move to the new one. Only the
+		// pairs given are written, on providers.json as it is then
+		var to string
+		// models= is picks the user makes now, from the list as it is,
+		// though they are the ones saved before (provider.SavePicks): the
+		// groups routing to them are recorded before the edit rebuilds
+		// found groups and pattern matches (#9080)
+		var groupsByModel map[string][]string
+		if slices.ContainsFunc(rest[1:], func(kv string) bool { return strings.HasPrefix(kv, "models=") }) {
+			if cur, err := provider.Find(rest[0]); err == nil {
+				groupsByModel = routingGroupsByModel(cur.ID)
+			}
+		}
+		before, saved, err := editProvider(rest[0], func(p *provider.Provider) error {
+			from := p.ID
+			if err := applyPairs(p, rest[1:]); err != nil {
+				return err
+			}
+			to = strings.ToLower(strings.TrimSpace(p.ID))
+			p.ID = from
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		// id= renames it: the rest is saved under the id it has, then the
-		// groups and agents on its models move to the new one
-		from := p.ID
-		before := *p
-		if err := applyPairs(p, rest[1:]); err != nil {
-			return err
-		}
-		to := strings.ToLower(strings.TrimSpace(p.ID))
-		p.ID = from
-		// models= is picks the user makes now, from the list as it is,
-		// though they are the ones saved before (provider.SavePicks)
-		save := provider.Save
-		if slices.ContainsFunc(rest[1:], func(kv string) bool { return strings.HasPrefix(kv, "models=") }) {
-			save = provider.SavePicks
-		}
-		var groupsByModel map[string][]string
-		if !slices.Equal(before.Models, p.Models) {
-			groupsByModel = routingGroupsByModel(before.ID)
-		}
-		if err := save(*p); err != nil {
-			return err
-		}
+		p, from := &saved, saved.ID
 		if to != from {
 			moved, err := agent.RenameProvider(from, to)
 			if err != nil {
@@ -735,16 +736,15 @@ func providerCmd(args []string) error {
 		if len(rest) != 2 {
 			return fmt.Errorf("magpie provider key <id> <key | ->")
 		}
-		p, err := provider.Find(rest[0])
-		if err != nil {
-			return err
-		}
 		key, err := keyArg(rest[1], "magpie provider key <id> <key | ->")
 		if err != nil {
 			return err
 		}
-		p.Key = key
-		if err := provider.Save(*p); err != nil {
+		_, p, err := editProvider(rest[0], func(p *provider.Provider) error {
+			p.Key = key
+			return nil
+		})
+		if err != nil {
 			return err
 		}
 		fmt.Println(green.Render("✓"), p.Name, "key", muted.Render(provider.Mask(p.Key)))
@@ -753,21 +753,20 @@ func providerCmd(args []string) error {
 		if len(rest) != 2 {
 			return fmt.Errorf("magpie provider icon <id> <picture file | built-in name | \"\">")
 		}
-		p, err := provider.Find(rest[0])
+		_, p, err := editProvider(rest[0], func(p *provider.Provider) error {
+			if p.Account != nil || p.Preset != "" {
+				return fmt.Errorf("%s has its own icon; only a custom provider takes one", p.Name)
+			}
+			p.Icon = rest[1]
+			if err := applyPairs(p, []string{"icon=" + rest[1]}); err != nil {
+				return err
+			}
+			if p.Icon == "" {
+				p.Icon = "generic"
+			}
+			return nil
+		})
 		if err != nil {
-			return err
-		}
-		if p.Account != nil || p.Preset != "" {
-			return fmt.Errorf("%s has its own icon; only a custom provider takes one", p.Name)
-		}
-		p.Icon = rest[1]
-		if err := applyPairs(p, []string{"icon=" + rest[1]}); err != nil {
-			return err
-		}
-		if p.Icon == "" {
-			p.Icon = "generic"
-		}
-		if err := provider.Save(*p); err != nil {
 			return err
 		}
 		fmt.Println(green.Render("✓"), p.Name, "icon", muted.Render(p.Icon))
@@ -783,7 +782,7 @@ func providerCmd(args []string) error {
 			return err
 		}
 		if len(rest) > 1 {
-			p.Fallback = nil
+			var fallback []string
 			if !(len(rest) == 2 && rest[1] == "none") {
 				for _, id := range rest[1:] {
 					// a routing group's id ("group/<id>") resolves too: the
@@ -791,10 +790,13 @@ func providerCmd(args []string) error {
 					if _, _, ok := provider.Resolve(id); !ok {
 						return fmt.Errorf("magpie knows no model or group %q (magpie models lists them)", id)
 					}
-					p.Fallback = append(p.Fallback, id)
+					fallback = append(fallback, id)
 				}
 			}
-			if err := provider.Save(*p); err != nil {
+			if _, _, err := editProvider(p.ID, func(p *provider.Provider) error {
+				p.Fallback = fallback
+				return nil
+			}); err != nil {
 				return err
 			}
 			if p, err = provider.Find(p.ID); err != nil {
@@ -952,15 +954,22 @@ func providerCmd(args []string) error {
 		if len(rest) != 1 && (len(rest) != 2 || !slices.Contains([]string{"yes", "no", "ungrouped"}, rest[1])) {
 			return fmt.Errorf("magpie provider listed <id> yes|no|ungrouped")
 		}
-		p, err := provider.Find(rest[0])
-		if err != nil {
-			return err
-		}
+		var p provider.Provider
 		if len(rest) == 2 {
-			p.Unlisted, p.HideGrouped = rest[1] == "no", rest[1] == "ungrouped"
-			if err := provider.Save(*p); err != nil {
+			_, saved, err := editProvider(rest[0], func(p *provider.Provider) error {
+				p.Unlisted, p.HideGrouped = rest[1] == "no", rest[1] == "ungrouped"
+				return nil
+			})
+			if err != nil {
 				return err
 			}
+			p = saved
+		} else {
+			cur, err := provider.Find(rest[0])
+			if err != nil {
+				return err
+			}
+			p = *cur
 		}
 		said := "its models are listed"
 		switch {
@@ -1080,7 +1089,6 @@ func providerCmd(args []string) error {
 			return fmt.Errorf("magpie provider %s <id> fetches its list · magpie provider models <id> <ids…> picks from it", verb)
 		}
 		if len(rest) > 1 {
-			before := *p
 			// none: no model served at all, the provider kept for its
 			// balance and usage (#1818); best: the newest of each family
 			// the vendor lists (Best in family); free: the models it lists
@@ -1088,27 +1096,32 @@ func providerCmd(args []string) error {
 			none := len(rest) == 2 && rest[1] == "none"
 			best := len(rest) == 2 && rest[1] == "best"
 			free := len(rest) == 2 && rest[1] == "free"
-			picks, err := editPicks(*p, rest[1:])
-			if none || best || free {
-				picks, err = nil, nil
-			}
+			// the groups routing to its models, recorded before the edit
+			// rebuilds found groups and pattern matches (#9080)
+			groupsByModel := routingGroupsByModel(p.ID)
+			before, saved, err := editProvider(p.ID, func(q *provider.Provider) error {
+				picks, err := editPicks(*q, rest[1:])
+				if none || best || free {
+					picks, err = nil, nil
+				}
+				if err != nil {
+					return err
+				}
+				q.Models, q.NoModels, q.BestInFamily, q.FreeOnly = picks, none, best, free
+				if len(picks) == 0 {
+					q.DropAway()
+				}
+				q.ByHand = append(q.ByHand, namedPicks(q.ID, picks, rest[1:])...)
+				return nil
+			})
 			if err != nil {
 				return err
 			}
-			groupsByModel := routingGroupsByModel(p.ID)
-			p.Models, p.NoModels, p.BestInFamily, p.FreeOnly = picks, none, best, free
-			if len(picks) == 0 {
-				p.DropAway() // all asks for the list, not for the picks it lacks now
-			}
-			p.ByHand = append(p.ByHand, namedPicks(p.ID, picks, rest[1:])...)
-			if err := provider.Save(*p); err != nil {
+			printPicksChange(before, saved, rest[1:], groupsByModel)
+			if err := joinPicks(saved, &before); err != nil {
 				return err
 			}
-			printPicksChange(before, *p, rest[1:], groupsByModel)
-			if err := joinPicks(*p, &before); err != nil {
-				return err
-			}
-			return showProvider(*p)
+			return showProvider(saved)
 		}
 		ctx, cancel := context.WithTimeout(plugin.UserRefresh(context.Background()), 30*time.Second)
 		defer cancel()
@@ -1148,6 +1161,13 @@ func providerCmd(args []string) error {
 	}
 	return showProvider(*p)
 }
+
+// editProvider is provider.Edit: a command's change to a provider written
+// on providers.json as it is then, so a change made meanwhile (the GUI,
+// another magpie) stays. A change refused because another magpie
+// holds providers.json says so (filelock.BusyError), and nothing is
+// written. A test puts a change meanwhile in.
+var editProvider = provider.Edit
 
 // addProvider: `magpie provider add <preset> [key]` or `magpie provider add <name> k=v…`
 func addProvider(rest []string) error {

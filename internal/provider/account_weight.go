@@ -52,16 +52,18 @@ func SetAccountWeight(id, ref string, weight float64) error {
 	}
 	k := accountKey(r)
 	weight = cmp.Or(weight, 1)
-	if WeightTenths(p.AccountWeight(r)) == WeightTenths(weight) {
+	return editFound(p, func(q *Provider) error {
+		if WeightTenths(q.AccountWeight(r)) == WeightTenths(weight) {
+			return nil
+		}
+		m := q.AccountWeightsShown()
+		if m == nil {
+			m = map[string]float64{}
+		}
+		m[k] = weight
+		q.AccountWeights, q.AccountWeightTenths = splitWeights(m)
 		return nil
-	}
-	m := p.AccountWeightsShown()
-	if m == nil {
-		m = map[string]float64{}
-	}
-	m[k] = weight // 1, the default, is left out
-	p.AccountWeights, p.AccountWeightTenths = splitWeights(m)
-	return Save(*p)
+	})
 }
 
 // normalAccountWeights is the weights kept as whole and tenths as they are

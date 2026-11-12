@@ -123,6 +123,30 @@ filtering and updates. A repository group without an icon, or whose icon
 fails to load, shows its display name's initial, as the market's `logo`
 does (`mark` with a name).
 
+## Skills published by a website
+
+`ProbeSkills` also accepts an HTTP(S) website address, including one pasted
+as `npx skills add <address>`. A website can publish the skills CLI's
+well-known file-list index: `skills` entries with `name`, `description` and
+`files`, served under `/.well-known/skills/`. This is a separate source
+(`kind: well-known`), not a git repository. See
+[`skillwellknown.go`](../../internal/library/skillwellknown.go).
+
+The website address is kept as the source; discovery never visits its home
+page to replace it with a redirect's destination. A scoped address stays in
+that scope. Every listed supporting file is installed with `SKILL.md`, after
+the manifest's paths and limits have been checked. No downloaded content is
+executed, and no GitHub token or agent credential is sent to the website.
+
+These skills are grouped by their website, with a source link and the same
+update controls as repository skills. Checks compare the fetched content
+with the installed hash. Updates retain the existing protection for local
+edits and the existing backup and replacement path. An unreadable or invalid
+index, an incomplete download or an invalid skill is an error, not evidence
+that the skill was removed. A skill is marked removed only after its source
+was read successfully without it. Archive-based discovery manifests are not
+supported by this file-list reader.
+
 ## Runtime path
 
 Find skills and the Discover repository sheet group probe results by the

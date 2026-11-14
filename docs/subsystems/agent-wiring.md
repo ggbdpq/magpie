@@ -8,6 +8,15 @@ supported agent: where its config lives, which fields matter and which
 values to offer. It also records what magpie set, so a later change made by
 something else shows up as drift.
 
+A failed restore keeps the originals for a retry (#6601). The agy
+migration keeps both the model and its provider until both writes succeed.
+Antigravity restores the gateway and its model list, source and default
+model together; a tier keeps its own original until written. AstrBot keeps
+the original pick. A failed Disconnect leaves those two apps switched off
+for Sync: only another Disconnect can finish restoring wiring that is
+still magpie's. Claude Desktop keeps the modes and profile records through
+the restore, and the copied MCP server records until removal succeeds.
+
 `magpie <agent>` shows the current settings. `magpie <agent> disconnect` puts
 a connected agent back on its previous settings and leaves an already
 disconnected agent alone. The older `magpie <agent> default` still disconnects

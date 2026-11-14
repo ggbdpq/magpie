@@ -320,6 +320,9 @@ type Agent struct {
 	// kept: the endpoint, provider and model the user had. Disconnect runs
 	// it before the fields' defaults.
 	Unwire func() error
+	// retryOff says a failed Disconnect still has magpie's own wiring
+	// to remove and the original to put back, despite the switch-off.
+	retryOff func() bool
 	// whole, for an agent whose every change is one write (oneWrite), runs
 	// do, a change of several fields, as one: on the agent do is given.
 	whole func(do func(in *Agent) error) error

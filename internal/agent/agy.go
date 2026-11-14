@@ -376,12 +376,17 @@ func agyIn(at place) *Agent {
 		if usesMagpie(overModel()) {
 			return m, put("model", agyConnectWas())
 		}
-		if err := put("modelProvider", unstash(stashProvider)); err != nil {
+		// Keep both originals until both writes succeed. If the second
+		// fails, the retry still sees magpie's model and repeats the first
+		// write too (#6601).
+		was := peek(stashProvider, stashModel)
+		if err := put("modelProvider", was[stashProvider]); err != nil {
 			return m, err
 		}
-		if err := put("model", unstash(stashModel)); err != nil {
+		if err := put("model", was[stashModel]); err != nil {
 			return m, err
 		}
+		forgetValues(was)
 		ms, err := ownModels()
 		if err != nil {
 			return m, err

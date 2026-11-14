@@ -208,9 +208,11 @@ func astrbotAt(at place) *Agent {
 			return nil
 		}
 		if ours() {
-			if err := setPick(unstash(keyPick)); err != nil {
+			was := peek(keyPick)
+			if err := setPick(was[keyPick]); err != nil {
 				return err
 			}
+			forgetValues(was)
 		} else {
 			forget(keyPick)
 		}
@@ -254,6 +256,10 @@ func astrbotAt(at place) *Agent {
 			return noticeAstrbot.String()
 		},
 		Joined: wired,
+		retryOff: func() bool {
+			e, ok := source()
+			return ok && ours() && e.Get("key.0").String() == key() && unstashPeek(keyPick) != ""
+		},
 		Unwire: func() error {
 			if !wired() {
 				return nil

@@ -327,8 +327,11 @@ func (f agyFile) setTier(path, ref string) error {
 // back what the user had there. A tier magpie never set, or one the user
 // has written since, is theirs and stays.
 func (f agyFile) untier(path string) error {
-	was := unstash(f.stashTier(path))
+	key := f.stashTier(path)
+	saved := peek(key)
+	was := saved[key]
 	if was == "" || f.tier(path) != "" && f.magpieTier(path) == "" {
+		forgetValues(saved)
 		return nil
 	}
 	if was == "-" {
@@ -337,6 +340,7 @@ func (f agyFile) untier(path string) error {
 	if err := f.putRaw(path, was); err != nil {
 		return err
 	}
+	forgetValues(saved)
 	return antigravityTidy(f.path)
 }
 
@@ -408,22 +412,31 @@ func (f agyFile) leave(v string, always bool) error {
 				return err
 			}
 		}
-		if err := f.putRaw("gateway", unstash(f.stashGateway)); err != nil {
-			return err
-		}
-		if err := f.putRaw(antigravityList, unstash(f.stashList)); err != nil {
-			return err
-		}
-		if err := f.putRaw(antigravitySource, unstash(f.stashSrc)); err != nil {
-			return err
-		}
-		if v == "" {
-			if err := f.putRaw(antigravityModel, unstash(f.stashModel)); err != nil {
+		// Once the gateway is back the file no longer looks wired, so
+		// the rest of the restore would be skipped on a retry. Write
+		// the whole change together before forgetting anything (#6601).
+		saved := peek(f.stashGateway, f.stashList, f.stashSrc, f.stashModel)
+		if err := edit.Once(f.path, func(file string) error {
+			draft := f
+			draft.path = file
+			if err := draft.putRaw("gateway", saved[f.stashGateway]); err != nil {
 				return err
 			}
-			return antigravityTidy(f.path)
+			if err := draft.putRaw(antigravityList, saved[f.stashList]); err != nil {
+				return err
+			}
+			if err := draft.putRaw(antigravitySource, saved[f.stashSrc]); err != nil {
+				return err
+			}
+			if v != "" {
+				return edit.SetJSON(file, edit.KV{Path: antigravityModel, Value: v})
+			}
+			return draft.putRaw(antigravityModel, saved[f.stashModel])
+		}); err != nil {
+			return err
 		}
-		forget(f.stashModel)
+		forgetValues(saved)
+		return antigravityTidy(f.path)
 	} else if !always && !isFile(f.path) {
 		// nothing of the user's to change, and no file to make for it
 		return nil
@@ -526,6 +539,22 @@ func antigravityIn(at place) *Agent {
 	return &Agent{
 		ID: "antigravity", Name: "Antigravity", Icon: "antigravity-color", Aliases: []string{"antigravity-app", "agy-app"},
 		Spelled: prefixed,
+		retryOff: func() bool {
+			for _, f := range files {
+				if !f.wired() {
+					continue
+				}
+				if len(peek(f.stashGateway, f.stashModel, f.stashList, f.stashSrc)) != 0 {
+					return true
+				}
+				for _, t := range antigravityTierFields {
+					if unstashPeek(f.stashTier(t.path)) != "" {
+						return true
+					}
+				}
+			}
+			return false
+		},
 		// ~/.antigravity is also where Antigravity IDE (a VS Code fork) and
 		// agy keep theirs, so it says nothing of the app: the app is its
 		// bundle (2.15 or later, the first to take a gateway) or the file
@@ -652,7 +681,12 @@ func antigravityIn(at place) *Agent {
 						}
 					}
 				} else {
+					// A previous try may have restored one of the files.
+					off := v == "" && wired()
 					for _, f := range files {
+						if off && !f.wired() {
+							continue
+						}
 						if err := f.leave(v, f.path == legacy.path); err != nil {
 							return err
 						}

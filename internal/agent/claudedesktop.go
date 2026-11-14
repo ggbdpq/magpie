@@ -1205,9 +1205,15 @@ func desktopMCPDue(p desktopPaths) bool {
 // desktopUncarryMCP takes the servers desktopCarryMCP copied out of
 // Claude-3p again, each only while it is still as copied: one the user
 // changed since is theirs. An mcpServers left empty goes with them.
-func desktopUncarryMCP(p desktopPaths) error {
-	forget(desktopMCPFrom + p.key)
-	prev := unstash(desktopMCP + p.key)
+func desktopUncarryMCP(p desktopPaths) (err error) {
+	// Keep the record of the copies until their removal succeeds (#6601).
+	saved := peek(desktopMCPFrom+p.key, desktopMCP+p.key)
+	defer func() {
+		if err == nil {
+			forgetValues(saved)
+		}
+	}()
+	prev := saved[desktopMCP+p.key]
 	var carried map[string]json.RawMessage
 	if prev == "" || json.Unmarshal([]byte(prev), &carried) != nil || len(carried) == 0 {
 		return nil
@@ -1305,10 +1311,13 @@ func desktopOff(p desktopPaths) error {
 		return err
 	}
 	k := p.key
-	stashed := unstash(desktopStashed+k) != ""
-	mode, mode3p, applied := unstash(desktopMode+k), unstash(desktopMode3p+k), unstash(desktopApplied+k)
+	// A retry after a later write failed still needs the original
+	// deployment modes, applied id and list of files magpie made.
+	saved := peek(desktopStashed+k, desktopMode+k, desktopMode3p+k, desktopApplied+k, desktopMade+k, desktopLocale+k)
+	stashed := saved[desktopStashed+k] != ""
+	mode, mode3p, applied := saved[desktopMode+k], saved[desktopMode3p+k], saved[desktopApplied+k]
 	var made []string
-	if m := unstash(desktopMade + k); m != "" {
+	if m := saved[desktopMade+k]; m != "" {
 		made = strings.Split(m, "\n")
 	}
 	if !stashed && !slices.ContainsFunc(entries, desktopOurs) {
@@ -1377,7 +1386,7 @@ func desktopOff(p desktopPaths) error {
 
 	// Claude-3p's config.json magpie made only to carry the language:
 	// gone again when it still holds nothing but that language
-	if loc := unstash(desktopLocale + k); loc != "" && slices.Contains(made, p.app3p) {
+	if loc := saved[desktopLocale+k]; loc != "" && slices.Contains(made, p.app3p) {
 		if b, err := os.ReadFile(p.app3p); err == nil {
 			var m map[string]json.RawMessage
 			var only string
@@ -1402,6 +1411,7 @@ func desktopOff(p desktopPaths) error {
 			os.Remove(f)
 		}
 	}
+	forgetValues(saved)
 	return nil
 }
 

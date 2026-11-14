@@ -1154,7 +1154,9 @@ func (a *Agent) Disconnect() (err error) {
 		}
 		return a.Native.Execute(plan)
 	}
-	if !a.Wired() {
+	// A failed restore left the user's switch off. Keep it off for
+	// Sync; only a retry of Disconnect can finish that restore (#6601).
+	if !a.Wired() && !(a.retryOff != nil && a.Disconnected() && a.retryOff()) {
 		// nothing of magpie's in its config, but what magpie remembers
 		// setting would still show it changed outside magpie, among those
 		// connected: that goes, as at the end of a Disconnect (Alex on

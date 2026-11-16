@@ -2417,7 +2417,8 @@ type chatEncoder struct {
 	created int64
 	started bool
 	tool    int
-	sigs    int // reasoning_details entries given
+	noArgs  bool // an ordinary function call is still waiting for arguments
+	sigs    int  // reasoning_details entries given
 	col     collector
 	// named are the request's custom tools, whose calls are given their
 	// input as arguments (chat_custom_tool.go), and custom the open
@@ -2518,9 +2519,10 @@ func (e *chatEncoder) event(ev Event) {
 			e.sigs++
 		}
 	case KToolStart:
-		e.endCustom()
+		e.closeArgs()
 		e.tool++
 		e.custom.on = customTool(e.named, ev.Name)
+		e.noArgs = !e.custom.on
 		id := ev.ID
 		if id == "" {
 			id = "call_" + newID()
@@ -2529,6 +2531,7 @@ func (e *chatEncoder) event(ev Event) {
 			"function": map[string]any{"name": ev.Name, "arguments": ""}}}}, nil, nil)
 	case KToolArgs:
 		if e.tool >= 0 && ev.Text != "" {
+			e.noArgs = false
 			text := ev.Text
 			if e.custom.on {
 				// a custom tool's input, as it is read out of the
@@ -2540,6 +2543,7 @@ func (e *chatEncoder) event(ev Event) {
 			e.deltaChunk(`{"tool_calls":[{"function":{"arguments":`, text, e.tool)
 		}
 	case KError:
+		e.noArgs = false
 		e.custom = chatCustomArgs{}
 		failed := map[string]any{"message": ev.Text, "type": streamErrorType(ev)}
 		if code := cmp.Or(ev.Code, ev.VendorCode); code != "" {
@@ -2558,13 +2562,18 @@ func (e *chatEncoder) event(ev Event) {
 // Completions stream alive; its readers skip one.
 func (e *chatEncoder) keepalive() { e.w.comment("keepalive") }
 
-// endCustom gives the rest of the open custom tool call's input, which
-// its arguments gave only once read whole.
-func (e *chatEncoder) endCustom() {
-	if !e.custom.on {
-		return
+// closeArgs finishes the open call before the next call or the reply's end.
+// Function arguments need valid JSON even if no delta came (#6832), but a
+// custom tool's input is free-form and may legitimately be empty.
+func (e *chatEncoder) closeArgs() {
+	var rest string
+	if e.custom.on {
+		rest = e.custom.end()
+	} else if e.noArgs {
+		e.noArgs = false
+		rest = "{}"
 	}
-	if rest := e.custom.end(); rest != "" && e.tool >= 0 {
+	if rest != "" && e.tool >= 0 {
 		e.deltaChunk(`{"tool_calls":[{"function":{"arguments":`, rest, e.tool)
 	}
 }
@@ -2573,7 +2582,7 @@ func (e *chatEncoder) finish() {
 	if !e.started {
 		e.start(Event{})
 	}
-	e.endCustom()
+	e.closeArgs()
 	res := e.col.finish()
 	res.Usage.marked = e.marked
 	e.chunk(nil, stopToChat(res.Stop), nil)

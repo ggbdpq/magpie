@@ -559,7 +559,21 @@ func codexOn(at place, path, catalogPath, deskPath string) (a *Agent, threads fu
 		if !filepath.IsAbs(c) {
 			c = filepath.Join(dir, c)
 		}
-		return filepath.Clean(c) == filepath.Clean(deskFile)
+		if filepath.Clean(c) == filepath.Clean(deskFile) {
+			return true
+		}
+		// CODEX_HOME and the config may name the same home through
+		// different paths (#7014). Compare the folders: the list itself
+		// may be gone, and a file of the same name elsewhere isn't ours.
+		if filepath.Base(c) != filepath.Base(deskFile) {
+			return false
+		}
+		parent, err := os.Stat(filepath.Dir(c))
+		if err != nil {
+			return false
+		}
+		home, err := os.Stat(filepath.Dir(deskFile))
+		return err == nil && os.SameFile(parent, home)
 	}
 	deskGone := func() bool { return edit.Gone(deskPath) }
 	// deskWanted: this machine's Codex reaches magpie by the base URL

@@ -75,6 +75,7 @@ func busy(status int, body []byte) bool {
 			!historyRefused(status, body) &&
 			!bodyHas(body, didNotStream) &&
 			!bodyHas(body, cutVoidWords) &&
+			!bodyHas(body, wrongProtocolReply) &&
 			!queued(body)
 	case status == 429 || concurrentLimit(status, body):
 		return failure(status, body) == failRate && !moneySaid(body) && !walled(body)

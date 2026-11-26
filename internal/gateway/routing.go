@@ -150,7 +150,7 @@ func plainUnavailable(c candidate, status int, body []byte) bool {
 	_, refused := policyRefusal(body)
 	return failureOf(c, status, body) == failOther && !vendorOverloaded(status, body) &&
 		!modelRefused(status, body) && !codexReset(status, body) && !protectionRefused(status, body) && !refused &&
-		!bodyHas(body, didNotStream) && !unansweredWords.Match(body) && refusalWords(status, body) != ""
+		!bodyHas(body, didNotStream) && !bodyHas(body, wrongProtocolReply) && !unansweredWords.Match(body) && refusalWords(status, body) != ""
 }
 
 // unansweredWords are the error Go's client gives a request that had no reply

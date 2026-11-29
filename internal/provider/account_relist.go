@@ -68,6 +68,14 @@ func relistAccounts(ctx context.Context, now time.Time) []string {
 			continue
 		}
 		at, ok := p.Fetched()
+		if ok && p.Account != nil && p.Account.Agent == "codex" {
+			// the account's own list, not the shared list's fetch: a
+			// switch to it doesn't move the shared time, and its own can
+			// be much older than its plan (#8198)
+			if _, at2, ok2 := catalog.Live(accountModels("codex", p.Account.User)); ok2 && at2.Before(at) {
+				at = at2
+			}
+		}
 		if !ok || now.Sub(at) < accountListAge {
 			continue
 		}

@@ -1667,6 +1667,17 @@ func switchSavedLogin(agent, user string) (from string, _ error) {
 	}
 	loginsSeenAt.Store(0)
 	forgetAccountCaches()
+	if agent == "codex" && from != "" {
+		// the account's own model list is kept by its name alone, so it
+		// can be older than its plan: a lapsed account's list kept three
+		// models, and after it upgraded, the stale list left the account
+		// out of every model the plan had gained — unlisted — while
+		// failover went on asking the account that was spent (#8198).
+		// Taken off, the account is taken to serve its plan until its
+		// list is asked for again (an account with none is asked at
+		// once).
+		catalog.SaveLive(accountModels("codex", user), CodexBase, nil)
+	}
 	return from, nil
 }
 

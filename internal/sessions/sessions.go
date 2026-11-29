@@ -1531,6 +1531,8 @@ const cacheVersion = 29
 // request still answering carried and has no reply id for yet.
 // agy 1: a step's tokens are counted under the model its conversation's
 // database names (agyStepModels), not "agy".
+// agy 3: a step its database names no model for is counted under what its
+// own line names (#8084), as agy 1.5.19 writes it.
 // agy 2, antigravity 3: the skills a prompt calls up (/<name>) and a
 // model's read of a SKILL.md calls up (agyAskedSkills, agyTools); the
 // app's tool calls, from its transcript.
@@ -1539,7 +1541,7 @@ const cacheVersion = 29
 // workbuddy 1, workbuddy-ai 1, codebuddy 1: a session's first prompt is
 // its <user_query> when WorkBuddy wrote it in one block with its context
 // (wbTyped).
-var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 3, "antigravity": 3, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1}
+var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 3, "antigravity": 3, "agy": 3, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1}
 
 type cacheFile struct {
 	Version int    `json:"version"`

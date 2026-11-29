@@ -3,6 +3,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -35,12 +36,15 @@ import (
 // began, to the second. A transcript an older agy wrote has the same lines
 // without the token fields; they are left out, not counted as zero.
 //
-// The step names no model, nor the account. The model is in the
+// The step names no account. The model is in the
 // conversation's database, conversations/<conversation id>.db beside
 // brain/, the layout the Antigravity app keeps (antigravity_app.go: agy's
 // language server is the app's): a step's metadata field 20.3 is its
 // generator's gen_metadata idx, and the generator's field 1.19 the served
 // model's id ("gemini-4-argon"; agy 1.5.6's real rows on #3147 and #4805).
+// agy 1.5.19 also writes the served model on the step's own line, which
+// stands when the database has nothing to read — a conversation kept in a
+// .pb file, its tables empty (#8084).
 // A generator also names the step it answered in its field 1.20, a list of
 // {1 key, 2 value}: "last_step_index" n is step n+1, which stands when the
 // step's own row can't be read. A call whose model can't be read keeps
@@ -261,6 +265,11 @@ type agyStep struct {
 	Step      *int   `json:"step_index"`
 	Source    string `json:"source"`
 	CreatedAt string `json:"created_at"`
+	// Model is the model that served the step, as agy 1.5.19 writes it on
+	// a model's step (#8084). The conversation's database names it first;
+	// one whose database has nothing to read — a conversation agy kept in
+	// a .pb file, its tables empty — names it in its transcript.
+	Model     string `json:"model"`
 	Input     *int   `json:"input_tokens"`
 	CacheRead *int   `json:"cache_read_tokens"`
 	Output    *int   `json:"output_tokens"`
@@ -306,7 +315,10 @@ func readAgyCalls(f file) (*callFile, bool) {
 		models, times := agyStepsOf(agyConversationDB(f.path))
 		for step, i := range at {
 			if models != nil {
-				st.Calls[i].Model = models[step]
+				// the database names the model first; what it doesn't
+				// name, the step's own line does — an empty row there
+				// leaves it, not the other way round (#8084)
+				st.Calls[i].Model = cmp.Or(models[step], st.Calls[i].Model)
 			}
 			t := times[step]
 			st.Calls[i].TTFT, st.Calls[i].Millis = t.ttft, t.millis
@@ -324,7 +336,7 @@ func agyCall(st *callFile, s agyStep) (Call, bool) {
 	if err != nil {
 		return Call{}, false
 	}
-	c := Call{Agent: "agy", Time: t, Session: st.Session, Tokens: Tokens{Input: *s.Input, Output: *s.Output}}
+	c := Call{Agent: "agy", Time: t, Session: st.Session, Model: s.Model, Tokens: Tokens{Input: *s.Input, Output: *s.Output}}
 	if s.CacheRead != nil {
 		c.CacheRead = *s.CacheRead
 	}

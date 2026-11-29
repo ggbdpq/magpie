@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"net/url"
@@ -43,10 +44,11 @@ import (
 // preview (what the app lists the conversation as: the user's own words
 // until it has a title, the title after) and workspace_uris, a JSON list
 // of file:// URIs. The Antigravity app's language server is agy's, and
-// keeps the same database in its own data folder (antigravity_app.go). The steps name no model:
-// a conversation's tokens are counted under the model its database,
-// conversations/<id>.db, names for each step (agyStepModels), as its calls
-// are, and under "agy" when it names none. `agy --conversation <id>` picks one up again, from any
+// keeps the same database in its own data folder (antigravity_app.go). A
+// step's model is what its database names for it (agyStepModels), or,
+// when it names nothing there — a conversation agy kept in a .pb file,
+// its tables empty (#8084) — what the step's own line names, as agy
+// 1.5.19 writes it; a step neither names is counted under "agy". `agy --conversation <id>` picks one up again, from any
 // folder; started on magpie's gateway, it needs the variables and --model
 // the agent's row gives (AgyStart).
 
@@ -358,6 +360,12 @@ type agyLine struct {
 	Source    string `json:"source"`
 	Type      string `json:"type"`
 	CreatedAt string `json:"created_at"`
+	// Model is the model that served the step, as agy 1.5.19 writes it on
+	// a model's step. The conversation's database names it first; one
+	// whose database has nothing to read — a conversation agy kept in a
+	// .pb file, its tables empty — is counted under the transcript's
+	// (#8084), and one neither names under agyModel.
+	Model     string `json:"model"`
 	Content   string `json:"content"`
 	Thinking  string `json:"thinking"`
 	Input     *int   `json:"input_tokens"`
@@ -389,8 +397,8 @@ type agyCounted struct {
 	Model string `json:"m,omitempty"`
 }
 
-// agyModel is the name a step's tokens are counted under when its
-// conversation's database names no model for it.
+// agyModel is the name a step's tokens are counted under when neither its
+// conversation's database nor its transcript names a model for it.
 const agyModel = "agy"
 
 // agyModelOr is the name a step of model m is counted under.
@@ -399,6 +407,14 @@ func agyModelOr(m string) string {
 		return agyModel
 	}
 	return m
+}
+
+// agyModelOf is the model a step of a transcript is counted under: what
+// its conversation's database names for its index, else what the step's
+// own line names (#8084: a .pb conversation's database has no rows to
+// read, and its transcript carries the model), else "".
+func agyModelOf(step int, line string, db func(int) string) string {
+	return cmp.Or(db(step), line)
 }
 
 // parseAgy reads a transcript, on from where the read before left off when
@@ -490,7 +506,7 @@ func agyCount(s *state, c *agyCarry, b []byte, model func(int) string) {
 			if c.Steps == nil {
 				c.Steps = map[int]agyCounted{}
 			}
-			m := model(i)
+			m := agyModelOf(i, l.Model, model)
 			c.Steps[i] = agyCounted{dateOf(at), t, m}
 			s.use(dateOf(at), agyModelOr(m), t)
 		} else {

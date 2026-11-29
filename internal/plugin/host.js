@@ -1379,8 +1379,16 @@ async function settle(provider, key) {
       const was = all[k]
       const other = uidOf(now) && uidOf(was) && uidOf(now) !== uidOf(was)
       const renamed = renamedBy(now, was)
-      if ((who && whoOf(was) === who && !other) || renamed || (!who && !whoOf(was) && secret && secretOf(was) === secret)) {
-        all[k] = renamed && typeof was.accountId === "string" && was.accountId ? { ...now, accountId: was.accountId } : now
+      // superseded: a tokenless marker of the desktop app's sign-in
+      // (source "desktop", nothing of the plugin's own to keep) of the
+      // account now signed in, by the uid the built-in kept beside it.
+      // It stays hidden in the UI, but plugins reading plugin-auth.json
+      // saw two accounts for one uid, the tokenless one first (their
+      // find hit it and every request answered 401, #8145). The sign-in
+      // takes its place.
+      const superseded = was?.source === "desktop" && !secretOf(was) && !!uidOf(now) && uidOf(was) === uidOf(now)
+      if ((who && whoOf(was) === who && !other) || renamed || superseded || (!who && !whoOf(was) && secret && secretOf(was) === secret)) {
+        all[k] = (renamed || superseded) && typeof was.accountId === "string" && was.accountId ? { ...now, accountId: was.accountId } : now
         delete all[key]
         return k
       }

@@ -1984,7 +1984,10 @@ magpie.plugin("sessions", (ctx) => {
       go.classList.add("busy");
       let out;
       try {
-        out = await api("sessions/delete", { agent: data.agent, ids: list.map((s) => s.id) });
+        // which of the ids are gateway recordings (#7982): a recording
+        // sharing its id with a native session of the same agent is taken
+        // alone, and the native session's files are not touched
+        out = await api("sessions/delete", { agent: data.agent, ids: list.map((s) => s.id), gateway: list.filter((s) => s.gateway).map((s) => s.id) });
       } catch (err) {
         go.disabled = false;
         go.classList.remove("busy");

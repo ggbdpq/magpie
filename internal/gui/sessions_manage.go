@@ -314,23 +314,35 @@ func sessionManageRoutes(mux *http.ServeMux, w Windows) {
 	// delete moves the sessions named to magpie's trash, one by one; one
 	// still being written is left, and said so. One seen only through the
 	// gateway, of any agent, has what magpie keeps of it moved there.
+	// Gateway names the ids that are gateway recordings (#7982): a session
+	// of another computer may share its id with a native one of the same
+	// agent, and one so named never takes the native session's files; an
+	// id named there with no recording kept is refused, not deleted. An
+	// id named in ids alone is the native session's, as before.
 	mux.HandleFunc("POST /api/sessions/delete", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Agent string   `json:"agent"`
-			IDs   []string `json:"ids"`
+			Agent   string   `json:"agent"`
+			IDs     []string `json:"ids"`
+			Gateway []string `json:"gateway"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
 			return
 		}
-		// the gateway sessions as listed: those with no native session
-		native := sessions.NativeIDs(map[string]bool{in.Agent: true})[in.Agent]
+		gatewayIDs := map[string]bool{}
+		for _, id := range in.Gateway {
+			gatewayIDs[id] = true
+		}
+		// the gateway sessions as listed, the agent's every one: which of
+		// them is a row of its own is the list's business, not the delete's
 		listed := map[string]usage.GatewaySession{}
 		for _, g := range listedGateway(usage.GatewaySessions(time.Time{}, nil)) {
-			if g.Agent == in.Agent && !native[g.ID] {
+			if g.Agent == in.Agent {
 				listed[g.ID] = g
 			}
 		}
+		// the ids the gateway knows a native session by
+		native := sessions.NativeIDs(map[string]bool{in.Agent: true})[in.Agent]
 		type refused struct {
 			ID     string `json:"id"`
 			Error  string `json:"error"`
@@ -342,15 +354,21 @@ func sessionManageRoutes(mux *http.ServeMux, w Windows) {
 		}{Deleted: []string{}, Refused: []refused{}}
 		for _, id := range in.IDs {
 			var err error
-			if g, ok := listed[id]; ok {
+			g, isGateway := listed[id]
+			switch {
+			case gatewayIDs[id] && isGateway:
 				_, err = sessions.DeleteGateway(g.Agent, g.ID, g.ID, g.Last)
-			} else if sessions.Forgettable(in.Agent) {
+			case isGateway && !native[id]:
+				_, err = sessions.DeleteGateway(g.Agent, g.ID, g.ID, g.Last)
+			case gatewayIDs[id]:
+				err = errors.New("no gateway recording of " + id + " is kept; the native session of the same id is left alone")
+			case sessions.Forgettable(in.Agent):
 				// an uninstalled agent's rows of a database magpie only
 				// reads: they leave the list, its files are not touched
 				_, err = sessions.Forget(in.Agent, id)
-			} else if !sessions.Deletable(in.Agent) {
+			case !sessions.Deletable(in.Agent):
 				err = errors.New("magpie can't delete this agent's sessions")
-			} else {
+			default:
 				_, err = sessions.Delete(in.Agent, id)
 			}
 			if err != nil {

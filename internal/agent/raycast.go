@@ -42,8 +42,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // raycastApp is Raycast's macOS bundle.
@@ -123,13 +125,14 @@ type raycastProvider struct {
 // gw. Every ability is said, as Raycast assumes tools and vision off and
 // temperature on when one isn't: tools on, as every model magpie serves an
 // agent takes them and Raycast's AI Extensions need them; vision on a model
-// that takes images; temperature off on one that refuses it; reasoning
-// effort on a model with effort levels.
+// that takes images; temperature off on one that refuses it or that picks
+// its model per request (Copilot's Auto, #8146); reasoning effort on a
+// model with effort levels.
 func raycastProviderYAML(gw string) raycastProvider {
 	ms := []raycastModel{}
 	for _, m := range sharedModels("raycast") {
 		ms = append(ms, raycastModel{ID: m.ID, Name: cmp.Or(m.Name, m.ID), Context: m.Context, Abilities: raycastAbilities{
-			Temperature:     raycastSupported{m.Temperature == nil || *m.Temperature},
+			Temperature:     raycastSupported{raycastTemperature(m)},
 			Vision:          raycastSupported{m.Images},
 			SystemMessage:   raycastSupported{true},
 			Tools:           raycastSupported{true},
@@ -138,6 +141,28 @@ func raycastProviderYAML(gw string) raycastProvider {
 	}
 	return raycastProvider{ID: magpieID, Name: "magpie", BaseURL: gw + "/v1",
 		APIKeys: map[string]string{magpieID: agentKeyAt("raycast", gw)}, Models: ms}
+}
+
+// raycastTemperature says whether temperature may be sent for the model the
+// catalog lists: one its catalog refuses it for is sent none (what the
+// gateway drops before it goes out), and one that picks its model per
+// request — Copilot's Auto, the only model magpie lists whose target is
+// not known until it answers — promises no ability at all, the model
+// picked (an Individual account's gpt-6-luna) refusing it, Copilot turning
+// the whole request away with 400 "Unsupported parameter: 'temperature'
+// is not supported with this model." (#8146). A model nothing is known of
+// keeps the on Raycast assumes when magpie says nothing.
+func raycastTemperature(m catalog.Model) bool {
+	if m.Temperature != nil {
+		return *m.Temperature
+	}
+	if p, model, ok := provider.Resolve(m.ID); ok {
+		if a := p.Account; a != nil && a.Agent == "copilot" && model == provider.CopilotAuto {
+			return false
+		}
+		return !p.RejectsTemperature(model)
+	}
+	return true
 }
 
 // raycastWired says whether providers.yaml has magpie's entry.

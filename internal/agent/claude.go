@@ -1295,6 +1295,20 @@ func claudeIn(at place) *Agent {
 		// provider the label already says is left "via magpie".
 		labels := listLabels("claude")
 		rows := []any{}
+		// tierWord is the word a tier's row says. WriteTiers marks the main
+		// model [1m] and says it as the alias of the tier that carries it
+		// (mainWord), so settings.json's "model" reads "sonnet[1m]" while
+		// the row said the bare word: no row was the default as the file
+		// says it, and the model's own row goes, being on a tier — /model
+		// and the SDK pickers that read the rows (T3 Code's) could not
+		// match or select the model set as default (#8151). A tier's word
+		// carries the mark its model carries.
+		tierWord := func(t, v string) string {
+			if strings.HasSuffix(spell(v), "[1m]") {
+				return t + "[1m]"
+			}
+			return t
+		}
 		// named is the label and description of o's row
 		named := func(o Option) (label, note string) {
 			label, note = cmp.Or(labels[o.Ref], o.Label, o.Value), o.Note
@@ -1323,7 +1337,7 @@ func claudeIn(at place) *Agent {
 			if i := slices.IndexFunc(via, func(o Option) bool { return sameAs(v, o) }); i >= 0 {
 				label, note = named(via[i])
 			}
-			rows = append(rows, map[string]any{"model": t, "label": label, "description": strings.ToUpper(t[:1]) + t[1:] + " · " + note})
+			rows = append(rows, map[string]any{"model": tierWord(t, v), "label": label, "description": strings.ToUpper(t[:1]) + t[1:] + " · " + note})
 		}
 		for _, o := range via {
 			if slices.ContainsFunc(onTier, func(v string) bool { return sameAs(v, o) }) {

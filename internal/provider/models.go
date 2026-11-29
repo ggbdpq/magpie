@@ -4181,9 +4181,11 @@ func sharedEntry(p *Provider, m catalog.Model, s settings.Settings) Entry {
 		Images: images, ImageInput: imageInput, Context: ctx, WindowSet: p.ContextOf(m.ID) > 0, MaxContext: m.MaxContext, Output: output, OutputSet: outputOf(s, p.ID, m.ID) > 0, Free: m.Free, Rate: m.Rate, RateWas: m.RateWas, Tag: m.Tag, Tiers: m.Tiers, Released: m.Released,
 		Inputs: InputsOf(m), Outputs: m.OutputModalities, Codex: m.Codex,
 		AlwaysThinks: m.AlwaysThinks, DynamicTools: m.DynamicTools, DefaultEffort: m.DefaultEffort}
-	if lv, ok := catalog.CodexLevels(m.Codex); ok {
+	if lv, ok := catalog.CodexLevels(m.Codex); ok && len(lv) > 0 {
 		// the levels the vendor lists the model at in Codex's shape are
-		// its word, over models.dev's for the same id (Decorate)
+		// its word, over models.dev's for the same id (Decorate); an empty
+		// supported_reasoning_levels (a relay that leaves it [] on every
+		// entry) says nothing, so it keeps effortsOf(m)
 		e.Efforts = lv
 	}
 	if n, ok := modelNameIn(s.ModelNames, p.ID, m.ID); ok {

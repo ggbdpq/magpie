@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -335,5 +337,43 @@ func TestAntigravityStartModelKeepsItsLevels(t *testing.T) {
 				t.Errorf("AntigravityMenuModels() = %d with %d models listed", n, len(bases))
 			}
 		})
+	}
+}
+
+// A custom relay whose ?client_version= list returns Codex-shaped entries
+// with empty supported_reasoning_levels: [] (as LiteLLM does when
+// requested with client_version) keeps the model's borrowed levels from
+// models.dev in Entry.Efforts, so /v1/models and /v1/models?format=antigravity
+// still expose effort variants instead of dropping them to [].
+func TestAntigravityCatalogEmptyCodexLevelsKeepsBorrowedEfforts(t *testing.T) {
+	t.Cleanup(provider.AntigravityBuiltinForTest())
+	setup(t, provider.Anthropic, &fake{})
+	os.MkdirAll(filepath.Dir(catalog.CachePath()), 0o755)
+	if err := os.WriteFile(catalog.CachePath(), []byte(`{"google":{"id":"google","models":{
+	  "gemini-4-hydrogen":{"id":"gemini-4-hydrogen","reasoning":true,"reasoning_options":[{"type":"effort","values":["low","medium","high","xhigh"]}]}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Reset()
+	t.Cleanup(catalog.Reset)
+	codexShape := json.RawMessage(`{"slug":"gemini-4-hydrogen","display_name":"gemini-4-hydrogen","supported_reasoning_levels":[],"shell_type":"unified_exec","base_instructions":"You are a coding agent."}`)
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gemini-4-hydrogen"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveLive("relay", "http://127.0.0.1:1/v1", []catalog.Model{{
+		ID:      "gemini-4-hydrogen",
+		Context: 1048576,
+		Output:  65536,
+		Codex:   codexShape,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got := antigravityListed(t, "relay/gemini-4-hydrogen")
+	for _, want := range []string{"relay/gemini-4-hydrogen:low", "relay/gemini-4-hydrogen:medium", "relay/gemini-4-hydrogen:high", "relay/gemini-4-hydrogen:xhigh"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %s in antigravity list: %v", want, got)
+		}
+	}
+	if slices.Contains(got, "relay/gemini-4-hydrogen") {
+		t.Errorf("listed bare beside its levels: %v", got)
 	}
 }

@@ -262,7 +262,13 @@ func renewClaude(ctx context.Context, r Renewal) Renewal {
 			r.Lapsed, r.Err = true, why
 			return r
 		}
-		if err != nil {
+		if err != nil && !(ran && claudeUsageUnknown.MatchString(err.Error())) {
+			// a reading that says unknown — the panel couldn't load its
+			// figures, or the -p run answered with its session stats alone
+			// (#8193) — leaves the run the renewal it is: Claude Code went
+			// through the sign-in, and the card keeps what it told
+			// (keepCardRead). A failure that says nothing went through
+			// still fails the renewal, to be tried again in six hours.
 			r.Err = err.Error()
 			return r
 		}

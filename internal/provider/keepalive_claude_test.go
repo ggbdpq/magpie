@@ -151,6 +151,51 @@ func TestRenewLoginsKeepsSavedClaudeSignedIn(t *testing.T) {
 	}
 }
 
+// #8193: a /usage run that answers with Claude Code's -p session stats
+// alone ("Estimated cost: … · Total duration … · Usage: 0 input, …") drew
+// no panel and tells nothing of the account, while the run itself went
+// through — and a run that went through is the renewal, refreshed or not.
+// An account whose quota reads fine kept failing every `magpie accounts
+// refresh` ("✗ … Claude Code's /usage showed no usage figures: Estimated
+// cost: …", "1 of 1 accounts couldn't be renewed"), to be retried in six
+// hours, and the row kept saying to sign in again.
+func TestRenewLoginsSessionStatsOnlyUsageRenews(t *testing.T) {
+	claudeThree(t)
+	keepAliveClean(t)
+	var text atomic.Value
+	text.Store("Estimated cost:        $0.0000\n" +
+		"Total duration (API):  0s\n" +
+		"Total duration (wall): 0s\n" +
+		"Total code changes:    0 lines added, 0 lines removed\n" +
+		"Usage:                 0 input, 0 output, 0 cache read, 0 cache write")
+	runs := fakeClaudeUsage(t, &text, nil)
+	max, team := "max@x.com", "team@x.com · Acme"
+	of := func(rs []Renewal) map[string]Renewal {
+		m := map[string]Renewal{}
+		for _, r := range rs {
+			m[r.User] = r
+		}
+		return m
+	}
+	rs := of(RenewLogins(context.Background(), 0))
+	for _, u := range []string{max, team} {
+		if r := rs[u]; !r.Renewed || r.Err != "" || r.Lapsed {
+			t.Fatalf("renew %s with a session-stats-only /usage: %+v", u, rs[u])
+		}
+	}
+	for _, lg := range Logins("claude") {
+		if lg.User == max && lg.Lapsed != "" {
+			t.Fatalf("a readable account was marked signed out: %+v", lg)
+		}
+	}
+	// recorded renewed: Claude Code runs on neither again within its eight
+	// days, as after any renewal
+	before := runs.Load()
+	if rs := of(RenewLogins(context.Background(), keepAliveEvery)); rs[max].Renewed || rs[team].Renewed || runs.Load() != before {
+		t.Fatalf("run again within its eight days: %+v (runs %d)", rs, runs.Load())
+	}
+}
+
 // resetsAhead moves a /usage text's "resets Nov 6 at 11am" three days past
 // now: these tests read at the real time, and once that hour went by the
 // week read as reset, Used 0 (#5481).

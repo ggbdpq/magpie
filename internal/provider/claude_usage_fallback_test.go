@@ -354,6 +354,33 @@ func TestClaudeUsageWithoutFiguresIsUnknown(t *testing.T) {
 	}
 }
 
+// #8193: a Claude Code -p /usage run that drew no panel answers with its
+// own session stats alone ("Estimated cost: …", "Total duration …",
+// "Usage: 0 input, …"): the session's cost and token counts say nothing of
+// the account's allowance, so the read is unknown — the family a panel
+// that couldn't load is in — not an unclassified failure, which turned a
+// readable account's every renewal into "1 of 1 accounts couldn't be
+// renewed". A panel that drew but shows no figures is still told as it
+// showed (the chrome of TestClaudeUsageWithoutFiguresIsUnknown).
+func TestClaudeUsageSessionStatsOnlyIsUnknown(t *testing.T) {
+	stats := "Estimated cost:        $0.0000\n" +
+		"Total duration (API):  0s\n" +
+		"Total duration (wall): 0s\n" +
+		"Total code changes:    0 lines added, 0 lines removed\n" +
+		"Usage:                 0 input, 0 output, 0 cache read, 0 cache write"
+	_, err := parseClaudeUsage(stats, time.Now())
+	if !errors.Is(err, errClaudeUsageUnavailable) {
+		t.Fatalf("the session stats alone read as %v, want unknown", err)
+	}
+	// stats beside a panel's words are still told as they showed
+	mixed := "❯ /usage ──────────── Settings Status Config Usage\n" + stats
+	_, err = parseClaudeUsage(mixed, time.Now())
+	if err == nil || errors.Is(err, errClaudeUsageUnavailable) ||
+		!strings.HasPrefix(err.Error(), "Claude Code's /usage showed no usage figures") {
+		t.Fatalf("stats beside a panel's words read as %v", err)
+	}
+}
+
 // An interactive /usage panel with none of the account's windows (a Claude
 // Enterprise account with a five-hour window only, idle) is an account
 // whose windows haven't started, never a failure: it was told as the

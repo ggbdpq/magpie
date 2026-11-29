@@ -185,6 +185,15 @@ var claudeNotYourLimit = lazyre.New(`(?i)\(not your usage limit\)`)
 // separators ("1,403 requests") are counts too.
 var claudeUsageCounts = lazyre.New(`(?: · )?Last [0-9]+[a-z]+ · [0-9][0-9,]* requests? · [0-9][0-9,]* sessions?`)
 
+// claudeSessionStats is a line of Claude Code's own -p session stats
+// ("Estimated cost: $0.0000", "Total duration (API): 0s", "Total code
+// changes: 0 lines added, 0 lines removed", "Usage: 0 input, 0 output,
+// …"), which a /usage run that drew no panel prints as its whole result
+// (laweit-lxy, #8193): the session's cost and token counts, not the
+// account's allowance. "Total cost" is 2.1.316's spelling of the first
+// line (the chrome of TestClaudeUsageWithoutFiguresIsUnknown).
+var claudeSessionStats = lazyre.New(`(?i)^(?:Estimated|Total) cost:|^Total duration|^Total code changes|^Usage:\s*[0-9]+ input`)
+
 // claudeOverages is /usage's line for an account past its plan's limits
 // and billed for what it uses ("You are currently using your overages to
 // power your Claude Code usage. We will automatically switch you back to
@@ -324,14 +333,26 @@ func parseClaudeUsage(text string, now time.Time) ([]QuotaWindow, error) {
 		// read as a 401 or 403 where the error is matched again
 		// (claudeUsageDenied)
 		var said []string
+		stats := true
 		for _, line := range lines {
 			line = strings.TrimSpace(claudeUsageCounts.ReplaceAllString(line, ""))
-			if line != "" {
-				said = append(said, line)
+			if line == "" {
+				continue
+			}
+			said = append(said, line)
+			if !claudeSessionStats.MatchString(line) {
+				stats = false
 			}
 		}
 		if len(said) == 0 {
 			return out, errors.New("Claude Code's /usage showed no usage figures")
+		}
+		if stats {
+			// nothing but the -p run's own session stats: Claude Code drew
+			// no panel, and the session's cost and token counts say nothing
+			// of the account's allowance (laweit-lxy, #8193) — unknown, as
+			// a panel that couldn't load is
+			return out, errClaudeUsageUnavailable
 		}
 		return out, errors.New("Claude Code's /usage showed no usage figures: " + clipReason(strings.Join(said, " · ")))
 	}

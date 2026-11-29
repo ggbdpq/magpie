@@ -458,16 +458,16 @@ func claudePlan(sub, tier string) string { return claudePlanShown(sub, tier, "")
 // claudePlanShown is claudePlan with the name Claude itself shows the
 // plan by: /api/oauth/profile's organization.plan_display_name, which
 // Claude Code keeps as oauthAccount.planDisplayName and shows as
-// "Claude <name>" ("Ultra" for a Max 20x account, none for Max 5x). A
-// known tier decides; the name is read only when the tier doesn't say,
-// so a profile left from another account can't rename this one.
+// "Claude <name>" ("Ultra" for a Max 20x account, none for Max 5x).
 //
-// The tier decides a Pro account too: Claude Code keeps the subscription
-// type it was signed in with (subscriptionType, "the stored login plan")
-// and renews only the tier from the profile, so an account upgraded from
-// Pro to Max still says "pro" beside a Max tier (CoderMaurice on X: the
-// editor read "Claude Pro" while the account drew Max's Fable window).
-// A Team or Enterprise seat is named as it is, whatever its seat's tier.
+// A tier that names a Max plan decides. Otherwise the name Claude
+// itself shows decides: Claude Code keeps the subscription type it was
+// signed in with (subscriptionType, "the stored login plan") and leaves
+// even the tier at default_claude_ai across an upgrade, so an account
+// upgraded from Pro to Max still says "pro" beside the Max plan name
+// (L0NE-6, #8150: the editor read "Claude Pro" while the account drew
+// Max's Fable window). A Team or Enterprise seat is named as it is,
+// whatever its seat's tier.
 func claudePlanShown(sub, tier, shown string) string {
 	if sub != "max" && sub != "pro" {
 		return sub
@@ -479,10 +479,8 @@ func claudePlanShown(sub, tier, shown string) string {
 		return "max"
 	}
 	switch name := strings.ToLower(strings.TrimSpace(shown)); {
-	case name == "ultra" && (sub == "max" || tier == ""):
-		return "ultra"
-	case name == "max" && tier == "":
-		return "max"
+	case name == "ultra" || name == "max":
+		return name
 	}
 	return sub
 }

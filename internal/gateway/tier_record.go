@@ -87,10 +87,14 @@ func noteWireTier(ctx context.Context, to provider.Protocol, body []byte) {
 // upstreamTier is the service tier a reply (a JSON body, or one event of
 // its stream) says it ran at: a top-level service_tier (a Chat body and
 // its chunks, a Responses body), a Responses stream's response.service_tier,
-// an Anthropic usage's service_tier. "" when it says none, which is never
-// read as the tier that was asked.
+// an Anthropic usage's service_tier, and an Anthropic usage's speed, whose
+// "fast" is the fast mode the call was served at (#8148): there
+// service_tier stays "standard" for a fast reply, so the speed is the
+// tier the maker served and bills, and it is taken before a
+// service_tier beside it. "" when it says none, which is never read as
+// the tier that was asked.
 func upstreamTier(b []byte) string {
-	if !bodyHas(b, `"service_tier"`) {
+	if !bodyHas(b, `"service_tier"`) && !bodyHas(b, `"speed"`) {
 		return ""
 	}
 	var v struct {
@@ -99,16 +103,24 @@ func upstreamTier(b []byte) string {
 			Tier json.RawMessage `json:"service_tier"`
 		} `json:"response"`
 		Usage struct {
-			Tier json.RawMessage `json:"service_tier"`
+			Tier  json.RawMessage `json:"service_tier"`
+			Speed json.RawMessage `json:"speed"`
 		} `json:"usage"`
 		Message struct {
 			Usage struct {
-				Tier json.RawMessage `json:"service_tier"`
+				Tier  json.RawMessage `json:"service_tier"`
+				Speed json.RawMessage `json:"speed"`
 			} `json:"usage"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(b, &v) != nil {
 		return ""
+	}
+	for _, raw := range []json.RawMessage{v.Usage.Speed, v.Message.Usage.Speed} {
+		var s string
+		if json.Unmarshal(raw, &s) == nil && tierWord(s) == "fast" {
+			return "fast"
+		}
 	}
 	for _, raw := range []json.RawMessage{v.Tier, v.Response.Tier, v.Usage.Tier, v.Message.Usage.Tier} {
 		var s string

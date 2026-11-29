@@ -1026,7 +1026,10 @@ func PriceOf(providerID, modelID string) (Price, bool) {
 // standard price there: a price a user, a relay or another vendor set is
 // theirs, and isn't moved. The tier is OpenAI's service_tier word
 // ("priority", Fast's; "ultrafast"; "flex") or "fast", Claude's speed
-// (bodyTier). OpenAI's pricing page has gpt-6.1-sol's Fast (Priority
+// (bodyTier). A tier said as "fast" reads as "priority" on OpenAI's
+// maker (the same mode, PlanTierTimes), so a call the ask or a record
+// named Fast is priced there too (#8148). OpenAI's pricing page has
+// gpt-6.1-sol's Fast (Priority
 // processing until 2026-07-30) at $4/$20/$0.20 cached, twice its standard,
 // and Ultrafast at six times; Anthropic's has Claude Opus 5.5's fast mode
 // at $8/$40, twice too, "across the full context window". A mode lists no
@@ -1047,14 +1050,21 @@ func TierPrice(std Price, model, tier string, at time.Time) (Price, bool) {
 		if !ok || m.Cost == nil || !m.Cost.Same(std) {
 			continue
 		}
+		// the tier the ask and a Claude reply say it in is "fast", what a
+		// client writes and Claude's speed says (bodyTier); OpenAI's own
+		// word for the same mode is "priority" (PlanTierTimes, codex_tier)
+		word := tier
+		if maker == "openai" && word == "fast" {
+			word = "priority"
+		}
 		if maker == "openai" {
-			if x, _ := TierTimes(model, tier, at); x > 0 {
+			if x, _ := TierTimes(model, word, at); x > 0 {
 				return std.Times(x), true
 			}
 		}
 		for _, mode := range m.Experimental.Modes {
 			c, body := mode.Cost, mode.Provider.Body
-			if c == nil || !(strings.EqualFold(body.ServiceTier, tier) || tier == "fast" && body.Speed == "fast") {
+			if c == nil || !(strings.EqualFold(body.ServiceTier, word) || word == "fast" && body.Speed == "fast") {
 				continue
 			}
 			ratio := func(mode, base float64) float64 {

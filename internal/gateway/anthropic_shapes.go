@@ -93,28 +93,37 @@ import (
 // a deferred block there (or a tool_definition in a tool_result, the newer
 // ToolSearch answer) marks the deferred blocks refused. A message N with
 // neither is over something else, and the 400 goes back as it came.
+//
+// From 2026-11-26 Command Code's Anthropic endpoint also turns a top-level
+// thinking field away with 400 "Invalid input at thinking", whatever the
+// model or effort asked (#8255, iyuzhu): a DeepSeek V4.1 Flash turn at max
+// and a GLM-5.3 Flash turn at low both failed with it. A provider that
+// refuses one is sent no thinking field from then on; the thinking blocks
+// in its messages stay, so a tool turn still carries its reasoning.
 
 // The refusals, remembered in unfit under the provider's id as betas are.
 const (
-	shapeDisplayNew = "shape:thinking.display=new" // a display other than summarized or omitted
-	shapeDisplay    = "shape:thinking.display"     // display at all
-	shapeTurnEffort = "shape:messages[].output_config"
-	shapeTurnSystem = "shape:messages[].role=system"
-	shapeSafeguards = "shape:safeguards"
-	shapeDeferred   = "shape:messages[].content[].tool_addition"
-	shapeRefsOnly   = "shape:tool_result.content=tool_reference"
-	shapeRefs       = "shape:tool_result.content[].tool_reference"
+	shapeDisplayNew    = "shape:thinking.display=new" // a display other than summarized or omitted
+	shapeDisplay       = "shape:thinking.display"     // display at all
+	shapeThinkingField = "shape:thinking field"       // the whole top-level thinking field
+	shapeTurnEffort    = "shape:messages[].output_config"
+	shapeTurnSystem    = "shape:messages[].role=system"
+	shapeSafeguards    = "shape:safeguards"
+	shapeDeferred      = "shape:messages[].content[].tool_addition"
+	shapeRefsOnly      = "shape:tool_result.content=tool_reference"
+	shapeRefs          = "shape:tool_result.content[].tool_reference"
 )
 
 var (
-	displayValueRefused = lazyre.New(`thinking\.(?:adaptive|enabled)\.display:? Input should be`)
-	displayRefused      = lazyre.New(`thinking\.(?:adaptive|enabled)\.display:? Extra inputs are not permitted`)
-	turnEffortRefused   = lazyre.New(`messages\.\d+\.output_config:? Extra inputs are not permitted|Mid-conversation reasoning effort \(configuration_update\) is not supported`)
-	turnRoleRefused     = lazyre.New(`messages\.(\d+)\.role\b`)
-	turnContentRefused  = lazyre.New(`messages\.(\d+)\.content(?:$|[^.\[\w])`)
-	safeguardsRefused   = lazyre.New(`\bsafeguards:? Extra inputs are not permitted`)
-	deferredRefused     = lazyre.New("messages\\[\\d+\\]\\.content: unknown variant `(?:tool_addition|tool_removal|tool_definition|tool_reference)`")
-	refsOnlyRefused     = lazyre.New("missing field `content`")
+	displayValueRefused  = lazyre.New(`thinking\.(?:adaptive|enabled)\.display:? Input should be`)
+	displayRefused       = lazyre.New(`thinking\.(?:adaptive|enabled)\.display:? Extra inputs are not permitted`)
+	thinkingFieldRefused = lazyre.New(`Invalid input at thinking(?:$|[^.\w])`)
+	turnEffortRefused    = lazyre.New(`messages\.\d+\.output_config:? Extra inputs are not permitted|Mid-conversation reasoning effort \(configuration_update\) is not supported`)
+	turnRoleRefused      = lazyre.New(`messages\.(\d+)\.role\b`)
+	turnContentRefused   = lazyre.New(`messages\.(\d+)\.content(?:$|[^.\[\w])`)
+	safeguardsRefused    = lazyre.New(`\bsafeguards:? Extra inputs are not permitted`)
+	deferredRefused      = lazyre.New("messages\\[\\d+\\]\\.content: unknown variant `(?:tool_addition|tool_removal|tool_definition|tool_reference)`")
+	refsOnlyRefused      = lazyre.New("missing field `content`")
 	// a refusal of tool_reference in words, not in a request echoed back
 	// (no brace between); refsRefused leaves out one that names it as what
 	// was expected (DeepSeek's "expected `tool_reference`" is about a
@@ -149,6 +158,12 @@ func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
 	}
 	if safeguardsRefused.Match(errBody) && topGet(body, "safeguards").Exists() {
 		mark(shapeSafeguards)
+	}
+	// the field itself, not one of its members: a refusal of
+	// thinking.display is that shape's, and DeepSeek's demand for an
+	// earlier turn's thinking block is about a message's content
+	if thinkingFieldRefused.Match(errBody) && topGet(s.sentShapes(p, body), "thinking").Exists() {
+		mark(shapeThinkingField)
 	}
 	if deferredRefused.Match(errBody) && hasDeferredTools(body) {
 		mark(shapeDeferred)
@@ -243,6 +258,9 @@ func (s *Server) withoutRefusedShapes(p provider.Provider, body []byte) []byte {
 	}
 	if !s.fits(p.ID, shapeSafeguards, provider.Anthropic) && topGet(body, "safeguards").Exists() {
 		body = withoutFields(body, "safeguards")
+	}
+	if !s.fits(p.ID, shapeThinkingField, provider.Anthropic) {
+		body = withoutFields(body, "thinking")
 	}
 	if !bodyHas(body, `"display"`) && !bodyHas(body, `"output_config"`) {
 		return body

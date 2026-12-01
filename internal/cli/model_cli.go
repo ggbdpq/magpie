@@ -1234,7 +1234,18 @@ func modelContext(args []string) error {
 		case p.Contexts["*"] > 0:
 			fmt.Println(faint.Render("  · what you set for every model of this provider"))
 		default:
-			fmt.Println(faint.Render("  · what the vendor's list and models.dev say · magpie model context " + typedRef(id) + " <tokens> to change it"))
+			// A tiered window is the default price tier's, not the
+			// vendor's list's or models.dev's: Copilot keeps the default
+			// tier's prompt and names the most the model takes in
+			// MaxContext, with a price tier starting at that prompt.
+			// Without that hint a Long conversations size above it is
+			// held at the lower tier with no explanation (#6590).
+			price, priced := provider.EffectivePrice(p.ID, model)
+			if e.MaxContext > e.Context && priced && slices.ContainsFunc(price.Tiers, func(t catalog.Tier) bool { return t.Above == e.Context }) {
+				fmt.Println(faint.Render("  · the default price tier's " + tokenCount(e.Context) + " · takes up to " + tokenCount(e.MaxContext) + " at the long-context price · magpie model context " + typedRef(id) + " <tokens> to change it"))
+			} else {
+				fmt.Println(faint.Render("  · what the vendor's list and models.dev say · magpie model context " + typedRef(id) + " <tokens> to change it"))
+			}
 		}
 		return nil
 	}

@@ -18071,8 +18071,10 @@ function panelQuotaCard(q, first = false) {
       const at = new Date(w.resetsAt);
       // the first deadline named as one: a bare "↻ 14:26" read as a
       // refresh to click (#840, hhh2210)
-      const n = i || w.members ? ringName(w) + " " : "";
-      return n + (at <= Date.now() || !n ? resetText(at) : resetClock(at));
+      // a window at 100 is named as used up, not left to read as the
+      // account's whole allowance: another window may still have room
+      const up = to100(w.used) >= 100, n = i || w.members || up ? ringName(w) + " " : "";
+      return n + (up ? t("Used up") + " · " : "") + (at <= Date.now() || !n ? resetText(at) : resetClock(at));
     }).join(" · ")
     : ws.some((w) => w.used > 0) ? "" : t("Not used yet"));
   // the first window's own pace too, while its line is drawn and the

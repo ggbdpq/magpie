@@ -285,3 +285,39 @@ func TestGitErrorsSaid(t *testing.T) {
 		}
 	}
 }
+
+// A skill installed from a git address keeps the repository's bytes and
+// executable bits whatever the user's git config says on their platform.
+// On Windows, core.autocrlf=true (the default) rewrites LF to CRLF on
+// checkout and core.filemode=false drops 100755: a shell/Python entry point
+// then fails with "python3\r: No such file or directory" in WSL, and every
+// text file of the skill differs from its source (#8490). magpie runs git
+// with its own -c pins so the checkout is byte-for-byte the repository's.
+func TestGitInstallKeepsBytesWithAutocrlf(t *testing.T) {
+	sandbox(t)
+	addr, _ := gitRepo(t, map[string]string{
+		"skills/run/SKILL.md": "---\nname: run\ndescription: Runs\n---\n",
+		"skills/run/run.sh":   "#!/bin/sh\necho hi\n",
+		"skills/run/run.py":   "#!/usr/bin/env python3\nprint(1)\n",
+	})
+	// A Windows user's git config: git turns LF into CRLF on checkout.
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	write(t, cfg, "[core]\n\tautocrlf = true\n\tfilemode = false\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if _, err := InstallSkills(addr, []string{"skills/run"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := skillDir("run")
+	for name, want := range map[string]string{
+		"run.sh": "#!/bin/sh\necho hi\n",
+		"run.py": "#!/usr/bin/env python3\nprint(1)\n",
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != want {
+			t.Errorf("%s: got %q, want the repository's LF bytes %q", name, b, want)
+		}
+	}
+}

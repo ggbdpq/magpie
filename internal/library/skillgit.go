@@ -245,7 +245,13 @@ func gitEnv(git string) []string {
 // runGit runs git with args in dir, and gives back its output, or an
 // error saying plainly what went wrong for src.
 func runGit(ctx context.Context, git string, env []string, dir string, src Source, args ...string) ([]byte, error) {
-	cmd := proc.CommandContext(ctx, git, append([]string{"-c", "protocol.ext.allow=never", "-c", "core.symlinks=false"}, args...)...)
+	// The checkout must hold the repository's bytes and modes, whatever the
+	// user's git config says. On Windows core.autocrlf=true (the default)
+	// rewrites LF to CRLF on checkout, and core.filemode=false drops 100755:
+	// a skill's shell/Python entry point then fails in WSL with
+	// "python3\r: No such file or directory", and every text file differs
+	// from its source (#8490). Pin them here, as with core.symlinks=false.
+	cmd := proc.CommandContext(ctx, git, append([]string{"-c", "protocol.ext.allow=never", "-c", "core.symlinks=false", "-c", "core.autocrlf=false", "-c", "core.filemode=true"}, args...)...)
 	cmd.Dir, cmd.Env = dir, env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

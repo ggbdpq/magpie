@@ -67,6 +67,46 @@ func byteCapRefusal(status int, errBody []byte) bool {
 	return status == http.StatusRequestEntityTooLarge || bodyCapWords.MatchString(words)
 }
 
+// codexBareCapLeast is where a Codex turn starts weighing enough that
+// ChatGPT's backend answers a bare 400 when it refuses the bytes. The
+// reporter's sweep bracketted it: 879,968 B was read and answered,
+// 899,968 B was refused with "Codex: Bad Request" and nothing else
+// (guanwenpeng2001-bot, #6214). It is a trigger for reading the refusal,
+// not a cap to enforce: magpie learns the cap from what it sent.
+const codexBareCapLeast = 880_000
+
+// codexBareCapRefusal is ChatGPT's own 400 to an oversized Codex turn:
+// the body says only that the request was bad, with an
+// invalid_request_error and no field naming what was wrong. Along with
+// the request's size and Codex's own headers, that is enough to read it
+// as the bytes, as other vendors say in words (byteCapRefusal). A small
+// request's bare 400 stays the vendor's refusal; so does one from
+// another client, which may mean something quite different.
+func codexBareCapRefusal(status int, errBody []byte, sent int, in http.Header) bool {
+	if status != http.StatusBadRequest || sent < codexBareCapLeast || !fromCodex(in) {
+		return false
+	}
+	var v struct {
+		Error struct {
+			Message string          `json:"message"`
+			Type    string          `json:"type"`
+			Code    json.RawMessage `json:"code"`
+			Param   json.RawMessage `json:"param"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(errBody, &v) != nil {
+		return false
+	}
+	msg := strings.TrimSpace(strings.TrimPrefix(v.Error.Message, "Codex: "))
+	nilField := func(b json.RawMessage) bool {
+		s := strings.TrimSpace(string(b))
+		return s == "" || s == "null"
+	}
+	return msg == http.StatusText(http.StatusBadRequest) &&
+		(v.Error.Type == "" || v.Error.Type == "invalid_request_error") &&
+		nilField(v.Error.Code) && nilField(v.Error.Param)
+}
+
 // pageCapLeast is the least a request weighs before a proxy's page in
 // place of the API's answer is read as a refusal of its bytes.
 const pageCapLeast = 4 << 20
@@ -193,13 +233,17 @@ func (s *Server) refitOverCap(ctx context.Context, p provider.Provider, to provi
 			return res, nil
 		}
 		b := peekError(res)
+		sent := s.capSent(p, to, path, body)
 		// body as it came is never smaller than what was sent: a page
-		// to a small one is ruled out before body is fitted
-		page := !byteCapRefusal(res.StatusCode, b)
-		if page && !pageOverSize(res.StatusCode, b, len(body)) {
+		// to a small one is ruled out before body is fitted. Codex's
+		// bare 400 at a body this size is the same refusal in fewer
+		// words, so it is fitted as a cap, not read as a proxy's page.
+		capped := byteCapRefusal(res.StatusCode, b)
+		bare := codexBareCapRefusal(res.StatusCode, b, sent, in)
+		page := !capped && !bare
+		if page && !pageOverSize(res.StatusCode, b, sent) {
 			return res, nil
 		}
-		sent := s.capSent(p, to, path, body)
 		if page && sent < pageCapLeast {
 			return res, nil
 		}
@@ -230,8 +274,11 @@ func (s *Server) refitOverCap(ctx context.Context, p provider.Provider, to provi
 	}
 	if res.StatusCode >= 400 {
 		b := peekError(res)
-		page := !byteCapRefusal(res.StatusCode, b)
-		if !page || pageOverSize(res.StatusCode, b, len(body)) && s.capSent(p, to, path, body) >= pageCapLeast {
+		sent := s.capSent(p, to, path, body)
+		capped := byteCapRefusal(res.StatusCode, b)
+		bare := codexBareCapRefusal(res.StatusCode, b, sent, in)
+		page := !capped && !bare
+		if !page || pageOverSize(res.StatusCode, b, sent) && sent >= pageCapLeast {
 			// refused as often as it was asked smaller: said as a 413, so
 			// Codex's compaction asks as text (summaryTooLarge)
 			res.Body.Close()

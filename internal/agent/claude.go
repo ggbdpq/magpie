@@ -1546,7 +1546,10 @@ func claudeIn(at place) *Agent {
 			again := gateway.DesktopTierAliases()
 			for _, e := range shown {
 				for _, id := range append([]string{gateway.DesktopID(e)}, again[e.ID]...) {
-					if claudeName(id) == "" {
+					// a model Claude Code knows as Claude's has its own
+					// window, unless the user set a threshold on it, which
+					// is theirs (#8421)
+					if claudeName(id) == "" || provider.CompactSet(e.ID) > 0 {
 						long := gateway.DesktopListed1M(e)
 						models = append(models, claudeBudget{id: id, window: e.Context, long: long, compact: work(e.ID, long && e.Context >= claudeLong), behaves: behaves[id] != ""})
 					}
@@ -1569,7 +1572,10 @@ func claudeIn(at place) *Agent {
 			for _, v := range refs {
 				m, _ := tierAt(v)
 				bare := strings.TrimSuffix(m, "[1m]")
-				if v == "" || claudeModel(bare) || provider.ClaudeGroup(bare) {
+				// a Claude model is left to its own window (#1741) unless
+				// the user set a threshold on it: that one is theirs, as
+				// writeCompact writes it when no model has an entry (#8421)
+				if v == "" || (claudeModel(bare) || provider.ClaudeGroup(bare)) && provider.CompactSet(bare) == 0 {
 					continue
 				}
 				models = append(models, claudeBudget{id: spell(v), window: window[bare], long: strings.HasSuffix(v, "[1m]"), compact: work(bare, false)})

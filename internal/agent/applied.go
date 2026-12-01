@@ -434,6 +434,14 @@ func magpieValueIn(a *Agent, f Field, v string, vals map[string]string, opts fie
 	if v == "" || f.Own {
 		return false
 	}
+	// an app whose one setting is magpie itself names it by its provider
+	// id, with no model ref for isMagpie or an Option.Ref to match. Wired
+	// and setUp already read this as magpie; drift must too, or a config
+	// changed outside magpie is seen as unset and Reapply has nothing to
+	// put back (#8428).
+	if v == magpieID {
+		return true
+	}
 	v, _, one := a.split(v)
 	if !one || a.Spelled != nil && !a.Spelled(v) {
 		return false

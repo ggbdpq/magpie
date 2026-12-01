@@ -470,3 +470,76 @@ func TestObsidianDirsPerOS(t *testing.T) {
 		t.Errorf("here: %v", got)
 	}
 }
+
+// Copilot holds its settings while Obsidian runs and writes them whole when
+// it saves, so the provider magpie wrote can disappear while the user never
+// touched magpie's switch. The row then reads unset; drift must say so,
+// Reapply (POST /api/agents/reapply/obsidian) must put it back, and the next
+// catalog sync must heal it on its own — unless the user disconnected in
+// magpie, which is their say and stays off (#8428).
+func TestObsidianCopilotRecoversAfterCopilotSave(t *testing.T) {
+	home := syncHome(t)
+	cfg := filepath.Join(home, ".config")
+	if err := provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k", Models: []string{"pro", "flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	odir := obsidianDirs(home, cfg)[0]
+	notes := filepath.Join(home, "Documents", "Notes")
+	path := obsidianVault(t, odir, "a1b2c3d4e5f60718", notes, "4.0.19", obsCopilotUser)
+	a := obsidian(home, cfg)
+
+	// the Agents page's switch and `magpie obsidian provider magpie` both
+	// go through Apply, which records what magpie set
+	if err := a.Apply("provider", magpieID); err != nil {
+		t.Fatal(err)
+	}
+	if !obsCopilotWired(path) {
+		t.Fatal("wiring didn't write magpie's provider")
+	}
+	copilotSave := func() {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(obsCopilotUser), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copilotSave()
+	if obsCopilotWired(path) || a.Field("provider").Get() != "" {
+		t.Fatal("Copilot's save didn't take magpie's provider out")
+	}
+	if d := a.Drift(); d == nil || d.Kind != "replaced" || d.Field != "provider" || d.Want != magpieID {
+		t.Fatalf("drift after Copilot's save: %+v, want replaced provider -> magpie", d)
+	}
+	if err := a.Reapply(); err != nil {
+		t.Fatal(err)
+	}
+	if !obsCopilotWired(path) {
+		t.Fatal("reapply left magpie's provider out")
+	}
+	if d := a.Drift(); d != nil {
+		t.Fatalf("drift after reapply: %+v", d)
+	}
+
+	// a later save is healed by the catalog sync without a click
+	copilotSave()
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if !obsCopilotWired(path) {
+		t.Fatal("sync left magpie's provider out")
+	}
+
+	// Disconnect is the user's own say: a later save must stay as they left it
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if obsCopilotWired(path) {
+		t.Fatal("disconnect left magpie's provider in")
+	}
+	copilotSave()
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if obsCopilotWired(path) {
+		t.Fatal("sync put magpie back after the user disconnected")
+	}
+}

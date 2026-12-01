@@ -133,7 +133,8 @@ func obsidian(home, cfg string) *Agent {
 		}
 		return errors.Join(errs...)
 	}
-	return atomic(&Agent{
+	var a *Agent
+	a = &Agent{
 		ID: "obsidian", Name: "Obsidian", Icon: "obsidian", Aliases: []string{"obsidian-copilot"},
 		Dir: dir, Path: filepath.Join(dir, "obsidian.json"),
 		// Obsidian has no AI of its own: it is listed when a vault has
@@ -151,12 +152,18 @@ func obsidian(home, cfg string) *Agent {
 			}
 			return ""
 		},
-		// a sync brings magpie's models up to date in each vault it is in,
-		// and wires no vault the user hasn't asked for
+		// A sync brings magpie's models up to date in each vault it is in,
+		// and wires no vault the user hasn't asked for. Copilot writes its
+		// settings whole when it saves, so a vault magpie wired can lose
+		// magpie's provider without the user disconnecting in magpie:
+		// applied.json still says magpie set it up, so that vault is put
+		// back too (a Disconnect forgets the record and stays off).
 		Sync: func() error {
+			kept := !a.Disconnected() && appliedOf(a.ID).Fields["provider"] == magpieID
 			var errs []error
 			for _, v := range vaults {
-				if p := obsCopilotData(v); obsCopilotWired(p) {
+				p := obsCopilotData(v)
+				if obsCopilotWired(p) || kept && obsCopilotHere(v) {
 					errs = append(errs, obsCopilotWire(p, gateway.URL()))
 				}
 			}
@@ -176,7 +183,8 @@ func obsidian(home, cfg string) *Agent {
 				return []Option{{Value: magpieID, Label: "magpie", Icon: "magpie", Note: "every magpie model in Copilot for Obsidian, in each vault that has it"}}
 			},
 		}},
-	}, paths...)
+	}
+	return atomic(a, paths...)
 }
 
 // obsidianDirs are the folders Obsidian may keep obsidian.json in here,

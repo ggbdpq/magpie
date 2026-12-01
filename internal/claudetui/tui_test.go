@@ -31,6 +31,11 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("MAGPIE_TUI_TEST") {
 	case "shim":
+		// FAKE_SENT_WAIT: shorten the Enter/submit window so a test can
+		// show a paste still taken in outlasts it (#6126)
+		if w, err := time.ParseDuration(os.Getenv("FAKE_SENT_WAIT")); err == nil {
+			sentWait = w
+		}
 		// FAKE_IMAGE_PAD: imagePad, as another system's
 		if pad := os.Getenv("FAKE_IMAGE_PAD"); pad != "" {
 			imagePad, _ = strconv.Atoi(pad)
@@ -413,6 +418,11 @@ func fakeClaude(args []string) {
 		time.AfterFunc(d, func() { _ = os.WriteFile(listed, nil, 0o600) })
 	}
 	streams := 0
+	// FAKE_INGEST: after a paste is drawn as a chip, Claude Code is still
+	// taking it in for this long; an Enter that lands meanwhile is part of
+	// the paste and the transcript gains no row (#6126)
+	ingestFor, _ := time.ParseDuration(os.Getenv("FAKE_INGEST"))
+	var ingestUntil time.Time
 	// FAKE_HISTORY: a resumed conversation's history is drawn above the
 	// prompt, and it talks of the dialogs. Its first part is drawn alone
 	// for a moment, as a long history reaches the helper in pieces: the
@@ -454,6 +464,11 @@ func fakeClaude(args []string) {
 	takeText := func(p string) {
 		mu.Lock()
 		defer mu.Unlock()
+		if ingestFor > 0 {
+			// the chip is drawn, but Claude Code is still taking the
+			// paste in: Enters now are part of it, not a send (#6126)
+			ingestUntil = time.Now().Add(ingestFor)
+		}
 		// FAKE_CUT: a paste over 1024 bytes loses its whole blocks, as
 		// Windows 10's own ConPTY lost them (#5205): the tail is left
 		if os.Getenv("FAKE_CUT") == "1" && len(p) > 1024 {
@@ -549,10 +564,13 @@ func fakeClaude(args []string) {
 			continue
 		}
 		mu.Lock()
-		if taking {
+		if taking || time.Now().Before(ingestUntil) {
+			// an Enter while the pasted words are still being taken in is
+			// part of them, so no transcript row yet (#6126)
 			mu.Unlock()
 			continue
 		}
+		ingestUntil = time.Time{} // one held Enter is enough to show it
 		line := typed.String()
 		asTyped := line // what the transcript records, as Claude Code does (fakeUserRow)
 		typed.Reset()
@@ -1964,6 +1982,28 @@ func TestUsageText(t *testing.T) {
 		if got := usageText(screen); got != want {
 			t.Errorf("usageText(%q) = %q, want %q", screen, got, want)
 		}
+	}
+}
+
+// A whole-conversation paste is still being taken in when send presses
+// Enter: the chip is drawn, but the transcript gains no row until the
+// take-in finishes. The submit window must grow with the paste instead of
+// giving up after four 3s Enters (#6126).
+func TestShimSendsWhilePasteStillTakenIn(t *testing.T) {
+	msg := strings.Repeat("a line of a long conversation\n", 1200) // ~36KB
+	out := runShim(t, []string{"FAKE_INGEST=800ms", "FAKE_SENT_WAIT=100ms"}, append([]string{fakePath(t)}, pArgs...), []string{msg}, 3)
+	var said string
+	for _, m := range out[1:] {
+		if m["type"] == "assistant" {
+			c, _ := m["message"].(map[string]any)["content"].([]any)
+			said, _ = c[0].(map[string]any)["text"].(string)
+		}
+	}
+	if !strings.Contains(said, "echo:") {
+		t.Fatalf("a paste still taken in was reported unsent: %v", out)
+	}
+	if out[2]["type"] != "result" || out[2]["is_error"] != false {
+		t.Fatalf("ended %v, want answered", out[2])
 	}
 }
 

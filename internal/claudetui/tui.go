@@ -1514,7 +1514,7 @@ func (s *shim) send(pieces []piece) error {
 		}
 	}
 	time.Sleep(150 * time.Millisecond)
-	for try := 0; try < 4; try++ {
+	for try := 0; try < sentTries(pasted.Len()); try++ {
 		if _, err := io.WriteString(s.Term, "\r"); err != nil {
 			return err
 		}
@@ -1537,6 +1537,16 @@ func (s *shim) send(pieces []piece) error {
 		}
 	}
 	return fmt.Errorf("Claude Code did not take the message: %s", s.LastScreen())
+}
+
+// sentTries is how many Enters send presses before it gives up on a paste
+// of n bytes: 15 at the 3s sentWait (45s) plus one more for every 24KB,
+// i.e. a second per 8KB. An Enter that lands while Claude Code is still
+// taking a paste in is part of it, so a whole-conversation replay needs far
+// longer than a short turn. This matches how shownWait and typedWait
+// already scale (#6126).
+func sentTries(n int) int {
+	return 15 + n/(24<<10)
 }
 
 var imageShown = lazyre.New(`\[Image #(\d+)\]`)

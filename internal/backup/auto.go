@@ -595,11 +595,21 @@ func AutoRestore(name, app string) (Result, AutoBackup, error) {
 	if err != nil {
 		return Result{}, AutoBackup{}, fmt.Errorf("couldn't back up the setup here first, so nothing was put back: %w", err)
 	}
-	before, err := writeAuto(dir, ReasonRestore, cur, si, now)
-	if err != nil {
-		return Result{}, AutoBackup{}, fmt.Errorf("couldn't back up the setup here first, so nothing was put back: %w", err)
+	// Restoring the version that is already here changes nothing, and a
+	// backup of it first would only fill what is kept with the same bytes
+	// and push out the one that still holds a different state, the undo of
+	// the restore that changed something (three restores of one backup with
+	// nothing changed between them lost it, #8396). Only a restore that
+	// replaces something is backed up first; a sum that can't be read is
+	// unknown, and is backed up, never taken for unchanged.
+	var before AutoBackup
+	if _, curSum, cerr := bundleBytes(cur); cerr != nil || curSum != f.Sum || si.sum != f.SignInsSum {
+		before, err = writeAuto(dir, ReasonRestore, cur, si, now)
+		if err != nil {
+			return Result{}, AutoBackup{}, fmt.Errorf("couldn't back up the setup here first, so nothing was put back: %w", err)
+		}
+		pruneAuto(dir, ReasonRestore, c.keep(), now)
 	}
-	pruneAuto(dir, ReasonRestore, c.keep(), now)
 	r, err := Restore(b, All)
 	r.SignInsLocked = locked
 	return r, before, err

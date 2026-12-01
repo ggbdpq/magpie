@@ -184,6 +184,13 @@ func TestAutoBackupRoutes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(picked, name)); err != nil {
 		t.Fatal(err)
 	}
+	// a change since the backup: restoring it replaces this, so what is
+	// here is backed up first (a restore of the version already here
+	// keeps nothing, #8396)
+	text := "Be brief."
+	if _, err := library.SaveInstructions(library.InstructionsChange{Shared: &text}); err != nil {
+		t.Fatal(err)
+	}
 	r := call("/api/autobackup/restore", `{"name":"`+name+`"}`)
 	before, _ := r["before"].(string)
 	if !strings.HasSuffix(before, "-restore.json") || len(r["view"].(map[string]any)["backups"].([]any)) != 2 {

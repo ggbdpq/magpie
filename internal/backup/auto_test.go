@@ -382,6 +382,75 @@ func TestAutoRestoreRoundTripAndUndo(t *testing.T) {
 	}
 }
 
+// A restore of the version that is already here changes nothing, so it
+// keeps no new backup of what was here: three restores of the same backup
+// with nothing changed between them used to fill what is kept with the
+// same bytes and push out the one that still held a different state, the
+// only way to undo the first restore (#8396).
+func TestAutoRestoreNoChangeKeepsUndo(t *testing.T) {
+	autoHome(t)
+	if err := SaveAuto(AutoConfig{Keep: 3}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := AutoTick(t0, "test")
+	if err != nil || a == nil {
+		t.Fatal(a, err)
+	}
+	// a change the backup doesn't hold: the first restore has something
+	// to undo, and keeps it
+	setTheme(t, "light")
+	_, undo, err := AutoRestore(a.Name, "test")
+	if err != nil || undo.Name == "" || undo.Reason != ReasonRestore {
+		t.Fatalf("the first restore kept %+v, %v", undo, err)
+	}
+	// the same backup again, three times, with nothing changed: none of
+	// them is a new state, so none may take the undo above away
+	for i := range 3 {
+		if _, _, err := AutoRestore(a.Name, "test"); err != nil {
+			t.Fatalf("restore %d: %v", i+2, err)
+		}
+	}
+	l := autoList(t)
+	if !slices.ContainsFunc(l, func(b AutoBackup) bool { return b.Name == undo.Name }) {
+		t.Fatalf("restores that changed nothing pruned the undo of the first: %+v", l)
+	}
+	// and it still puts the light theme back
+	if _, _, err := AutoRestore(undo.Name, "test"); err != nil {
+		t.Fatalf("the undo is listed but not restorable: %v", err)
+	}
+	if s := settings.Load(); s.Theme != "light" {
+		t.Fatalf("theme after the undo %q", s.Theme)
+	}
+}
+
+// A restore over a real change still backs up what it replaces first, so
+// the change is not lost (#8396's other half: the fix must not stop the
+// backup a restore makes when there is something to undo).
+func TestAutoRestoreAfterChangeKeepsUndo(t *testing.T) {
+	autoHome(t)
+	a, err := AutoTick(t0, "test")
+	if err != nil || a == nil {
+		t.Fatal(a, err)
+	}
+	setTheme(t, "light")
+	if _, _, err := AutoRestore(a.Name, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// a real change since: restoring the backup replaces it, so what is
+	// here is backed up first
+	setTheme(t, "system")
+	if _, before, err := AutoRestore(a.Name, "test"); err != nil {
+		t.Fatal(err)
+	} else if before.Name == "" || before.Reason != ReasonRestore {
+		t.Fatalf("a restore over a change kept no backup of what it replaced: %+v", before)
+	} else if _, _, err := AutoRestore(before.Name, "test"); err != nil {
+		t.Fatalf("the backup of the replaced setup isn't restorable: %v", err)
+	}
+	if s := settings.Load(); s.Theme != "system" {
+		t.Fatalf("theme after undoing the restore %q", s.Theme)
+	}
+}
+
 // A setup here that can't be read can't be backed up first, so nothing is
 // put back over it.
 func TestAutoRestoreNeedsTheBackupFirst(t *testing.T) {

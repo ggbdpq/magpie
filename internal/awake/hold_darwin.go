@@ -2,6 +2,7 @@ package awake
 
 import (
 	"os"
+	"os/exec"
 	"strconv"
 
 	"github.com/yetone/magpie/internal/proc"
@@ -9,16 +10,16 @@ import (
 
 // takeHold runs caffeinate -i, which keeps the Mac from idle sleep while it
 // runs, with -d its display from sleeping too; -w ends it with magpie should
-// magpie end without letting go.
+// magpie end without letting go. It is looked up on PATH, as systemd-inhibit
+// is on Linux, so that a test can stand a helper that quits at once in its
+// place (#8482).
 func takeHold(display bool) (func(), error) {
-	cmd := proc.Command("/usr/bin/caffeinate", caffeinateArgs(display, os.Getpid())...)
-	if err := cmd.Start(); err != nil {
+	path, err := exec.LookPath("caffeinate")
+	if err != nil {
 		return nil, err
 	}
-	return func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}, nil
+	cmd := proc.Command(path, caffeinateArgs(display, os.Getpid())...)
+	return holdHelper(cmd, func() error { return cmd.Process.Kill() })
 }
 
 // caffeinateArgs is what takeHold runs caffeinate with.

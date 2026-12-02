@@ -41,6 +41,38 @@ func TestWSLProbeLinks(t *testing.T) {
 	}
 }
 
+// Claude Code's sessions live under ~/.claude/projects. When that child is
+// the link and ~/.claude itself is a real folder, the probe has to ask about
+// the child too: Windows can't follow the link through \\wsl.localhost.
+// TestWSLClaudeLinkedProjects uses the result to list the sessions.
+func TestWSLClaudeLinkedProjectsProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the probe is a shell script")
+	}
+	home := filepath.Join(t.TempDir(), "home", "me")
+	to := filepath.Join(t.TempDir(), "claude-history", "projects")
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, filepath.Join(home, ".claude", "projects")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", wslProbeScript())
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	out, _ := cmd.Output()
+	d := parseProbe("U", string(out))
+	real, _ := filepath.EvalSymlinks(to)
+	if d == nil || d.Links[".claude/projects"] != real {
+		t.Fatalf("the probe didn't follow ~/.claude/projects:\n%s\nread as %+v", out, d)
+	}
+	if _, ok := d.Links[".claude"]; ok {
+		t.Fatalf("a folder that isn't a link is listed: %v", d.Links)
+	}
+}
+
 // What the probe says of links and drives, and where magpie opens a path
 // below each: a link to Windows' C: on C: itself, one elsewhere in the
 // distro through its root, and one it couldn't resolve not at all. The

@@ -898,10 +898,17 @@ func parallel(n, per int, one func(i int)) {
 // its workflows (ultracode) in <id>/subagents/workflows/<run>/agent-*.jsonl
 // — beside each run's journal.jsonl, which isn't a transcript.
 func ccFiles(agent, dir string) []file {
+	return ccFilesIn(agent, dir, filepath.Join(dir, "projects"))
+}
+
+// ccFilesIn is ccFiles for a projects folder magpie opens from elsewhere,
+// as a WSL distro's link to it (#8672). The listing and its cache still
+// belong to the agent's config folder, so its sessions keep their place.
+func ccFilesIn(agent, dir, projects string) []file {
 	if !Reads(agent) {
 		return nil
 	}
-	return heldFiles("cc\x00"+agent+"\x00"+dir, func() []file { return listCCFiles(agent, dir) })
+	return heldFiles("cc\x00"+agent+"\x00"+dir, func() []file { return listCCFilesIn(agent, dir, projects) })
 }
 
 // ccListed is each folder's last listCCFiles' paths and keys, in its
@@ -983,8 +990,11 @@ func joinedIs(s, a, b string, sep ...byte) bool {
 func bridged(agent, id string) bool { return agent == "claude" && bridgesid.Is(id) }
 
 func listCCFiles(agent, dir string) []file {
-	projects := filepath.Join(dir, "projects")
-	watch(dir) // statFiles reads only the projects that changed
+	return listCCFilesIn(agent, dir, filepath.Join(dir, "projects"))
+}
+
+func listCCFilesIn(agent, dir, projects string) []file {
+	watch(filepath.Dir(projects)) // statFiles reads only the projects that changed
 	last, _ := ccListed.Load(dir)
 	names := ccNames{last: func() []ccName { l, _ := last.([]ccName); return l }()}
 	// listed into a list of its own kept from the last pass, and given as

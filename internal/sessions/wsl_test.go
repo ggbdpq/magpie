@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,6 +165,110 @@ func TestWSLSessionDeleted(t *testing.T) {
 	}
 	if m, ok := findManaged(ListAgent("claude"), id); !ok || m.WSL != "Ubuntu" {
 		t.Fatalf("restored session listed as %+v, %v", m, ok)
+	}
+}
+
+// ~/.claude can be a real folder while ~/.claude/projects is a link into
+// another folder in the distro. Windows can't follow that link through
+// \\wsl.localhost (ENOENT), so the resolved folder is what magpie must list,
+// while the session keeps its distro and its state stays in ~/.claude.
+func TestWSLClaudeLinkedProjects(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, "own-claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(root, "own-codex"))
+	home := filepath.Join(root, "Ubuntu", "home", "me")
+	claude := filepath.Join(home, ".claude")
+	copyTree(t, "testdata/claude", claude)
+	linked := filepath.Join(claude, "projects")
+	projects := filepath.Join(home, "claude-history", "projects")
+	if err := os.MkdirAll(filepath.Dir(projects), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(linked, projects); err != nil {
+		t.Fatal(err)
+	}
+	const id = "11111111-2222-3333-4444-555555555555"
+	history := filepath.Join(claude, "file-history", id, "a@v1")
+	if err := os.MkdirAll(filepath.Dir(history), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(history, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Open is what internal/agent hands over: a path at or below the
+	// distro's link is read where readlink -f there said it leads. The
+	// original path stays unopenable, as it does through WSL's 9P share.
+	WSLHomes = func() []WSLHome {
+		return []WSLHome{{Distro: "Ubuntu", Home: home, Running: true, Open: func(p string) string {
+			if p == linked {
+				return projects
+			}
+			if rest, ok := strings.CutPrefix(p, linked+string(filepath.Separator)); ok {
+				return filepath.Join(projects, rest)
+			}
+			return p
+		}}}
+	}
+	t.Cleanup(func() { wslSettle(); WSLHomes = nil; Reset() })
+	was := wslFirstWait
+	wslFirstWait = time.Minute
+	t.Cleanup(func() { wslFirstWait = was })
+	Reset()
+
+	List(0)
+	wslSettle()
+	m, ok := findManaged(ListAgent("claude"), id)
+	if !ok || m.WSL != "Ubuntu" {
+		t.Fatalf("the linked session isn't listed: %+v, %v", m, ok)
+	}
+	if !strings.HasPrefix(m.Path, projects+string(filepath.Separator)) {
+		t.Fatalf("the session wasn't read where ~/.claude/projects leads: %s", m.Path)
+	}
+	if m.Resume == "" {
+		t.Fatal("the WSL session has no resume command")
+	}
+	// The fresh transcript must still be guarded: a running Claude Code
+	// would keep writing it, even though its folder is linked away.
+	if _, err := Delete("claude", id); !errors.Is(err, ErrActive) {
+		t.Fatalf("a recently written session wasn't guarded: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(projects, "-work-app", id+".jsonl")); err != nil {
+		t.Fatalf("the active session was moved anyway: %v", err)
+	}
+	old := time.Now().Add(-time.Hour)
+	filepath.WalkDir(home, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, old, old) })
+	wslSess.Lock()
+	wslSess.at = time.Time{}
+	wslSess.Unlock()
+	List(0)
+	wslSettle()
+	m, ok = findManaged(ListAgent("claude"), id)
+	if !ok {
+		t.Fatalf("the aged linked session isn't listed: %+v, %v", m, ok)
+	}
+	tr, err := Delete("claude", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{m.Path, filepath.Dir(history)} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Fatalf("%s is still there", p)
+		}
+	}
+	if _, ok := findManaged(ListAgent("claude"), id); ok {
+		t.Fatal("the deleted session is still listed")
+	}
+	if _, err := Restore(tr.Key); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{m.Path, history} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s wasn't restored", p)
+		}
+	}
+	if m, ok := findManaged(ListAgent("claude"), id); !ok || m.WSL != "Ubuntu" || !strings.HasPrefix(m.Path, projects+string(filepath.Separator)) {
+		t.Fatalf("restored linked session listed as %+v, %v", m, ok)
 	}
 }
 

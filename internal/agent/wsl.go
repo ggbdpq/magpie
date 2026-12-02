@@ -2083,7 +2083,10 @@ var wslProbeScript = sync.OnceValue(func() string {
 // they lead (distro.Links): each agent's folder and its skills, and the
 // folders and files the agents keep beside theirs.
 func wslLinkPaths() []string {
-	out := []string{".config", ".local", ".local/share", ".agents", ".agents/skills", ".gemini", ".gemini/config", ".gemini/skills", ".kimi", ".reasonix", ".claude.json", ".slock", ".kimi-code/sessions", wslCopilotDir}
+	out := []string{".config", ".local", ".local/share", ".agents", ".agents/skills", ".gemini", ".gemini/config", ".gemini/skills", ".kimi", ".reasonix", ".claude.json", ".slock", ".kimi-code/sessions", wslCopilotDir,
+		// Claude Code keeps its transcripts here; ~/.claude itself may be
+		// a real folder while this child is the link (#8672).
+		".claude/projects"}
 	for _, k := range wslKinds {
 		if k.dir != "" {
 			out = append(out, k.dir, k.dir+"/skills")

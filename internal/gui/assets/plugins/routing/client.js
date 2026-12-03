@@ -1191,7 +1191,20 @@ function routingPage(part) {
   // has left can't be read (Unread), it says that is unknown, never that
   // it is at its cap (chen on Discord: a Raccoon account whose sign-in
   // its vendor refused read "held at its 90% usage cap")
-  const unlistedWord = (w) => w.refused ? t("refused this conversation earlier") : w.heldOwn ? t("another account is named for this model in {group}", { group: w.heldBy }) : w.heldBy ? t("not an account {group} may use", { group: w.heldBy }) : w.held ? t("not an account the gateway key may use") : (w.capped || w.noCredits) && signedOut(w) ? t("Sign-in required") : spendHeld(w) ? spendWord(w) + (w.spendUnread ? "" : " · " + spendUsed(w)) : w.noCredits ? t(w.wallet ? "held: its allowance used up, not let spend its wallet balance" : "held: its allowance used up, set not to spend credits") : w.capped && w.unread && !cardOf(w) ? (cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet")) : w.capPace ? t("held: ahead of its pace") : w.capped ? t("held at its {cap}% usage cap", { cap: w.capped }) : w.standIn ? t("set never to be another model's fallback") : w.barred ? t("set to serve other models, not {model}", { model: w.model }) : w.kind === "key" ? t("{name}'s list for this key has no {model}", { name: w.name, model: w.model }) : t("its plan doesn't list {model}", { model: w.model });
+  // A card can still show yesterday's 30% while a careful 90% cap
+  // holds the account for a reading it couldn't get (#5085).
+  function unreadWord(w, story) {
+    if (w.unread.includes("couldn't be read")) return story
+      ? t("{who} is left out: its usage couldn't be read, and an account whose usage is unknown counts as used up until it is read again.", { who: who(w) })
+      : t("held: its usage couldn't be read, and an account whose usage is unknown counts as used up");
+    if (w.unread.includes("hasn't been read")) return story
+      ? t("{who} is left out: its usage hasn't been read yet, and an account whose usage is unknown counts as used up until it is read.", { who: who(w) })
+      : t("held: its usage hasn't been read yet, and an account whose usage is unknown counts as used up");
+    return story
+      ? t("{who} is left out: its usage was last read a while ago, and it is read again before it is used; this request went to another account meanwhile.", { who: who(w) })
+      : t("held: its usage was last read a while ago, and it is read again before it is used");
+  }
+  const unlistedWord = (w) => w.refused ? t("refused this conversation earlier") : w.heldOwn ? t("another account is named for this model in {group}", { group: w.heldBy }) : w.heldBy ? t("not an account {group} may use", { group: w.heldBy }) : w.held ? t("not an account the gateway key may use") : (w.capped || w.noCredits) && signedOut(w) ? t("Sign-in required") : spendHeld(w) ? spendWord(w) + (w.spendUnread ? "" : " · " + spendUsed(w)) : w.noCredits ? t(w.wallet ? "held: its allowance used up, not let spend its wallet balance" : "held: its allowance used up, set not to spend credits") : w.capped && w.unread && !cardOf(w) ? (cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet")) : w.capped && w.unread ? unreadWord(w, false) : w.capPace ? t("held: ahead of its pace") : w.capped ? t("held at its {cap}% usage cap", { cap: w.capped }) : w.standIn ? t("set never to be another model's fallback") : w.barred ? t("set to serve other models, not {model}", { model: w.model }) : w.kind === "key" ? t("{name}'s list for this key has no {model}", { name: w.name, model: w.model }) : t("its plan doesn't list {model}", { model: w.model });
   // noURLWord: its keys are all set to a protocol its provider has no URL
   // for, so it went out on the URLs it has (#1702)
   const noURLWord = (w) => t("key set to {api} only, no {api} URL · sent on the others", { api: API[w.noURL] || w.noURL });
@@ -1648,6 +1661,8 @@ function routingPage(part) {
     ? t("{who} is left out: a usage window is used up, and the account is set not to spend its credits, so it counts as used up until that window renews.", { who: who(x) })
     : x.capped && x.unread && !cardOf(x)
     ? t("{who} is left out: a usage cap is set on it and what it has left can't be read, so it isn't asked until a reading shows it has room.", { who: who(x) })
+    : x.capped && x.unread
+    ? unreadWord(x, true)
     : x.capped && x.capPace
     ? t("{who} is left out: {window} is {n} used with {gone}% of it free so far, and is kept to its pace, so it goes on once more is free.", { who: who(x), window: winWord(x.capWindow), n: pct(x.used), gone: x.capped }) + capSomeWord(x)
     : x.capped

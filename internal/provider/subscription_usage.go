@@ -1522,10 +1522,14 @@ func claudeWindows(ctx context.Context, user string, active bool) ([]QuotaWindow
 	// shortest window is read again as well (claudeStale), as what it
 	// said then tells nothing of the account now
 	spare := !active && spareRead(ctx) && (e.ws == nil || claudeStale(e.ws, e.at, now)) && (e.tried.IsZero() || now.Sub(e.tried) >= e.wait)
+	// A careful cap needs a fresh reading of the saved account, not
+	// the one it just found too old (#5079, #5085). The floor between
+	// attempts and Claude's "When I ask" apply to it too.
+	careful, _ := ctx.Value(carefulReadKey{}).(bool)
 	if ClaudeReadsAsked() {
 		// an ask not answered yet has it run, and nothing else: not its
 		// first reading, its wait, a refusal or the switch
-		due, spare = claudeAskOpen(e.asked, asked, now), false
+		due, spare, careful = claudeAskOpen(e.asked, asked, now), false, false
 	}
 	// nor, with allowances read only when asked, one nobody asked for
 	// and the keep-alive's run on a saved account (renewClaude), an hour
@@ -1537,7 +1541,7 @@ func claudeWindows(ctx context.Context, user string, active bool) ([]QuotaWindow
 	// every allowance refreshed by hand since this saved account's last
 	// read (AskEveryClaudeUsage), as its own card's refresh would
 	every := !active && claudeEveryAsked.Load() > e.asked && now.Sub(time.Unix(0, claudeEveryAt.Load())) < claudeEveryFor
-	read := ((active || savedRefresh(ctx, user) || every) && due || spare || alive != nil) && (now.Sub(e.tried) >= claudeAskFloor || alive != nil) && !holding(ctx) && !takesHeard(ctx)
+	read := ((active || savedRefresh(ctx, user) || every) && due || spare || !active && careful || alive != nil) && (now.Sub(e.tried) >= claudeAskFloor || alive != nil) && !holding(ctx) && !takesHeard(ctx)
 	c.Lock()
 	// one reading an ask or a wait, its first caller's; the others keep
 	// to it
@@ -1654,6 +1658,8 @@ func savedRefresh(ctx context.Context, user string) bool {
 	r, ok := refreshing(ctx)
 	return ok && wasAsked(ctx) && r.wants("claude", user)
 }
+
+type carefulReadKey struct{}
 
 type spareReadKey struct{}
 

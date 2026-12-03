@@ -1721,7 +1721,7 @@ func landAllowances(agent string, readings map[string]SubscriptionQuota, states 
 // whatever pass is out (usage_pace.go), into the allowances known. ok is
 // false when the agent's allowances have never been read: Allowances reads
 // them all then. done closes once they are in.
-func readNamed(agent string, users []string) (done chan struct{}, ok bool) {
+func readNamed(agent string, users []string, careful bool) (done chan struct{}, ok bool) {
 	c := &usedCache
 	c.Lock()
 	defer c.Unlock()
@@ -1738,6 +1738,11 @@ func readNamed(agent string, users []string) (done chan struct{}, ok bool) {
 		only := map[string]bool{}
 		for _, u := range users {
 			only[strings.ToLower(u)] = true
+		}
+		if careful {
+			// Only the named accounts, only on this careful re-read. A
+			// background reading mustn't take the request's place (#5085).
+			ctx = context.WithValue(ctx, carefulReadKey{}, true)
 		}
 		readings, _, states := loginUsageOf(ctx, agent, func(user string) bool { return only[strings.ToLower(user)] })
 		landAllowances(agent, readings, states, landing{began: began, share: share, alone: true})
@@ -1809,7 +1814,7 @@ func ReadUsageNow(ctx context.Context, agent string, users ...string) bool {
 	for _, u := range users {
 		StaleAllowance(agent, u)
 	}
-	if done, ok := readNamed(agent, users); ok {
+	if done, ok := readNamed(agent, users, agent == "claude"); ok {
 		select {
 		case <-done:
 			return true
@@ -1981,7 +1986,7 @@ func AwaitAllowance(ctx context.Context, agent, user string) bool {
 		}
 		return false
 	}
-	if done, ok := readNamed(agent, []string{user}); ok {
+	if done, ok := readNamed(agent, []string{user}, false); ok {
 		select {
 		case <-done:
 		case <-ctx.Done():

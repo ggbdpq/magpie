@@ -1480,6 +1480,19 @@ func sameRefreshToken(b []byte, refresh string) bool {
 	return json.Unmarshal(b, &a) == nil && refresh != "" && a.Tokens.RefreshToken == refresh
 }
 
+// codexRefreshWait is how long a refresh, once sent, waits for its answer.
+// Dial and TLS failures surface at the transport's own timeouts (30 s and
+// 10 s), so the wait past those is the answer's: OpenAI rotates the
+// refresh token as it answers, and an answer dropped at the deadline
+// leaves magpie holding the spent one, which the next refresh is refused
+// for (refresh_token_reused) — the sign-in is dead, and nothing told the
+// loss from a revocation (#8498). codex-rs gives its token endpoint 45 s
+// (login/src/auth/manager.rs TokenEndpoint.timeout); here the answer of a
+// refresh that may already have been processed is waited for minutes,
+// magpie running unattended where nobody is there to sign in again. The
+// cap still bounds the hold of codexMu, kept for the whole wait.
+const codexRefreshWait = 2 * time.Minute
+
 func codexRefresh(ctx context.Context, raw map[string]any, reason string) (string, error) {
 	toks, _ := raw["tokens"].(map[string]any)
 	if toks == nil {
@@ -1496,7 +1509,7 @@ func codexRefresh(ctx context.Context, raw map[string]any, reason string) (strin
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshWait)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"client_id": codexClientID, "grant_type": "refresh_token",
 		"refresh_token": refresh, "refresh_reason": reason})
@@ -1508,6 +1521,13 @@ func codexRefresh(ctx context.Context, raw map[string]any, reason string) (strin
 	codexClientHeaders(req.Header, codexVersion())
 	res, err := Keyed(http.DefaultClient).Do(req)
 	if err != nil {
+		// the wait ran out with no answer: whether OpenAI got to rotate
+		// the refresh token is unknown (#8498) — if it did, the next
+		// refresh is refused refresh_token_reused, which the log then
+		// tells apart from a revocation
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", errors.New("Codex token refresh: " + err.Error() + "; whether the refresh token was rotated is unknown")
+		}
 		return "", errors.New("Codex token refresh: " + err.Error())
 	}
 	defer res.Body.Close()

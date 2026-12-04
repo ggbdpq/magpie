@@ -4333,6 +4333,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		streams = strings.Contains(r.URL.Path, "streamGenerateContent")
 	}
 	gaveWay := map[string]bool{} // keys and accounts that gave way, full, to one free (laneMate, waitMate)
+	// the proxy exits this request saw refuse a connection (failProxy, a
+	// 502 saying proxyconnect or socks connect), keyed by the exit each
+	// member's request resolves to (candidate.exit: a member that goes
+	// direct resolves to "" and is never in it), and what they said: their
+	// other members are skipped, not dialled again (#2682)
+	proxyFailed := map[string]string{}
 	// the slot a request waiting in a full lane took of the key or account
 	// it went to instead (waitMate), for that one's try; given back if it
 	// isn't the one tried next, or when serve ends with it unused
@@ -4506,6 +4512,31 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// nothing is held against this one (lan_reach.go)
 			skipped = append(skipped, c.label()+": "+unreachableSaid)
 			continue
+		}
+		if len(proxyFailed) > 0 {
+			// an exit this request saw refuse a connection is not dialled
+			// again for its other members: asking one dials a listener
+			// already refused within this request, one refused try after
+			// another (eight attempts over 796 seconds, #2682). A member
+			// is skipped, not set aside: the next request dials the proxy
+			// again, so recovery is as quick as #381 kept it. The key is
+			// read only once an exit has failed, so a request whose
+			// members all pass pays a check of the map alone
+			if why, down := proxyFailed[c.exit()]; down {
+				skipped = append(skipped, c.label()+": skipped, its proxy just failed ("+why+")")
+				if i < len(cands)-1 {
+					continue
+				}
+				// every one left shares the exit that was refused: the
+				// agent is told the failure of one asked before
+				if other == nil {
+					other = &Try{Status: http.StatusBadGateway, Error: why}
+				}
+				call.Status, call.Error, call.Usage.ErrType = other.Status, other.Error, other.errType
+				s.trace.update(tr, func(t *Route) { t.Fail = toldFail(other) })
+				failTo(w, kept, from, call.Status, call.Error)
+				break
+			}
 		}
 		if slowAsk != "" && slowAsk != c.restID() {
 			letSlowAsk(slowAsk)
@@ -6115,6 +6146,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the proxy didn't take the connection: the request never got
 			// to the vendor, so this one doesn't rest, and a member that
 			// goes another way (or the proxy back up) may still answer (#381)
+			if exit := c.exit(); exit != "" && proxyDown.Match(hw.errBody()) {
+				// the exit itself refused the connection (#2682): the rest
+				// of the request skips its other members. The failure
+				// classification takes other things that never reached the
+				// vendor for the proxy too (a mangled TLS record, a request
+				// magpie held), and those say nothing of the exit, so the
+				// refused dial alone is remembered
+				proxyFailed[exit] = call.Error
+			}
 			if other == nil {
 				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 			}

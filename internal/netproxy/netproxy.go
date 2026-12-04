@@ -365,10 +365,7 @@ func (d *dispatch) transport(r route) *http.Transport {
 			if err := Held(req.Context()); err != nil {
 				return nil, err
 			}
-			if loopback(req.URL.Hostname()) {
-				return nil, nil
-			}
-			return forChoice(c)
+			return ForChoice(c, req.URL)
 		}
 	}
 	if r.h1 {
@@ -444,6 +441,28 @@ func (d *dispatch) CloseIdleConnections() {
 // For is the proxy a request to u goes through; nil means direct.
 func For(u *url.URL) (*url.URL, error) {
 	return forURL(u, strings.TrimSpace(settings.Shared().Proxy))
+}
+
+// ForChoice is the proxy a request to u goes through when it is made on a
+// provider whose choice is choice (With): nil for direct. It is the one
+// decision ForRequest and Dispatch's per-proxy transports both make —
+// loopback never proxied, the provider's own choice taken as it is, the
+// global one gone around for a host on the user's own network — here for
+// a caller that holds the choice and the URL rather than a request
+// (#2682): the gateway keys the exits a request saw refused on it, so
+// what it names is what the member's request would really dial.
+func ForChoice(choice string, u *url.URL) (*url.URL, error) {
+	if loopback(u.Hostname()) {
+		return nil, nil
+	}
+	if choice != "" {
+		return forChoice(choice)
+	}
+	p, err := For(u)
+	if p != nil && onLAN(u.Hostname()) {
+		return nil, nil
+	}
+	return p, err
 }
 
 func forURL(u *url.URL, s string) (*url.URL, error) {

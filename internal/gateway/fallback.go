@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
@@ -219,6 +220,30 @@ func (c candidate) label() string {
 		return c.p.ID + " (" + c.p.KeyName + ")"
 	}
 	return c.p.ID + " (" + provider.Mask(c.p.Key) + ")"
+}
+
+// exit is the proxy a request from this member goes out through, resolved
+// for its vendor's host the way its own dial resolves one
+// (netproxy.ForChoice on the choice Via puts in the request's ctx,
+// ProxyChoiceFor: the model's own, else the key's or account's, else the
+// provider's): "" when it goes direct. Within one request, candidates
+// share a refused exit by it (#2682): a member that goes direct (loopback,
+// the user's own network, NO_PROXY, a direct setting) resolves to ""
+// whatever its proxy choice says, and never shares an exit. An exit that
+// can't be resolved reads as "" too, so it is never in the refused set: a
+// member the resolution knows nothing about is asked, and its own dial,
+// which fails closed for a proxy gone missing, says what happens.
+func (c candidate) exit() string {
+	u, err := url.Parse(cmp.Or(c.p.Base(provider.Responses), c.p.Base(provider.Chat),
+		c.p.Base(provider.Anthropic), c.p.Base(provider.Gemini), c.p.Base(provider.CodeAssist)))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	p, err := netproxy.ForChoice(c.p.ProxyChoiceFor(c.model), u)
+	if err != nil || p == nil {
+		return ""
+	}
+	return p.String()
 }
 
 // restKey is what a candidate rests by: an account by its user, whether
@@ -2822,6 +2847,12 @@ func passing(status int, header http.Header, body []byte, again int) (time.Durat
 			// minute each for one turn (fwxkogaia on X: 170 to 230s
 			// before the 502). Once more, for a try that was not.
 			return wait, again < 1
+		}
+		if proxyDown.Match(body) {
+			// the proxy itself refused the connection (#381): it refuses
+			// again within this request, however soon it is asked again
+			// (#2682)
+			return 0, false
 		}
 		return wait, again < lastRetries
 	case status == 429:

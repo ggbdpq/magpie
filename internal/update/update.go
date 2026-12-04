@@ -376,12 +376,43 @@ func Homebrew(exe string) bool {
 	return strings.Contains(filepath.ToSlash(exe), "/Cellar/magpie/")
 }
 
-// Executable is the running binary, symlinks resolved. When they can't be
-// (Go's EvalSymlinks fails on the current junction Scoop runs an app from,
-// "The system cannot find the path specified"), it is the path the binary
-// was started from, which still names it.
+// osExecutable is os.Executable; a var for the tests.
+var osExecutable = os.Executable
+
+// started keeps the path this process came up by, taken the first time
+// Executable runs and kept for its lifetime. On NFS (and any system that
+// renames a replaced file that is still running), an update puts the new
+// version where the installed one was and the file this one runs goes on
+// under a name of its own (.nfsXXXX), which os.Executable then names: a
+// restart would run the old version again, agents' configs would be
+// written that name, and the next update would take it for the install
+// location, failing for as long as this one runs (#8946). The path the
+// process came up by is the installed one, and it stays put.
+var (
+	startedMu  sync.Mutex
+	startedExe string
+	startedErr error
+)
+
+// startedExecutable is the running binary's path as the process came up
+// by it.
+func startedExecutable() (string, error) {
+	startedMu.Lock()
+	defer startedMu.Unlock()
+	if startedExe == "" && startedErr == nil {
+		startedExe, startedErr = osExecutable()
+	}
+	return startedExe, startedErr
+}
+
+// Executable is the running binary, symlinks resolved — the path this
+// process came up by, kept past an update that replaced the file it runs
+// (started). When they can't be (Go's EvalSymlinks fails on the current
+// junction Scoop runs an app from, "The system cannot find the path
+// specified"), it is the path the binary was started from, which still
+// names it.
 func Executable() (string, error) {
-	exe, err := os.Executable()
+	exe, err := startedExecutable()
 	if err != nil {
 		return "", err
 	}

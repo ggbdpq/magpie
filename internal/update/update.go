@@ -1079,8 +1079,16 @@ func RelaunchArgs(window bool, view string) []string {
 	return []string{"gui"}
 }
 
-// AwaitPredecessor blocks, for a while at most, until the magpie that
-// relaunched this one has exited.
+// AwaitPredecessorWait is how long the new build waits for the magpie it
+// replaces to end (AwaitPredecessor) before it goes on: the instance lock
+// is the old one's until its process ends, so a replacement still running
+// past this wait is handed back to ("failed to notify first instance")
+// and nothing serves (#5922). A restart's quit is bounded inside it (the
+// gui's leave, restartQuitWait).
+const AwaitPredecessorWait = 20 * time.Second
+
+// AwaitPredecessor blocks, for AwaitPredecessorWait at most, until the
+// magpie that relaunched this one has exited.
 func AwaitPredecessor() {
 	reportStarted() // first: the one that started this waits for it
 	pid, err := strconv.Atoi(os.Getenv("MAGPIE_REPLACES"))
@@ -1088,7 +1096,7 @@ func AwaitPredecessor() {
 	if err != nil || pid <= 0 {
 		return
 	}
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline) && alive(pid); {
+	for deadline := time.Now().Add(AwaitPredecessorWait); time.Now().Before(deadline) && alive(pid); {
 		time.Sleep(100 * time.Millisecond)
 	}
 }

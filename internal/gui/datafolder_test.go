@@ -31,6 +31,7 @@ func (p pickAndQuit) Quit() { p.quit <- struct{}{} }
 // restarts. Cancel forgets it.
 func TestDataFolderMoveRestarts(t *testing.T) {
 	h := sandboxHome(t)
+	noDeadlineExit(t) // the restart's quit arms the deadline (leave)
 	os.MkdirAll(appdir.Config(), 0o700)
 	os.WriteFile(filepath.Join(appdir.Config(), "settings.json"), []byte("{}"), 0o600)
 	disk := filepath.Join(h, "ssd")

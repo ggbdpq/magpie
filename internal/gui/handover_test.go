@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/update"
 )
 
 // A restart that hands the gateway over waits only for the bridge's
@@ -90,6 +91,22 @@ func restartSandbox(t *testing.T) int {
 	return port
 }
 
+// noDeadlineExit keeps the quit deadline leave arms from ending the test
+// process: a quit that comes back leaves the timer live for nothing, and
+// its exit firing later would take the whole test binary with it — the
+// handover sandbox keeps the same guard.
+func noDeadlineExit(t *testing.T) {
+	t.Helper()
+	oldExit := exitNow
+	exitNow = func(int) { t.Error("the quit was exited by its deadline") }
+	t.Cleanup(func() {
+		if d := quitDeadline.Swap(nil); d != nil {
+			d.Stop()
+		}
+		exitNow = oldExit
+	})
+}
+
 // A restart that can't hand the gateway over quits to let the version it
 // started serve in its place, and its quit takes the gateway off the port
 // first (#5922): the port lives exactly as long as the process does, and
@@ -100,6 +117,7 @@ func restartSandbox(t *testing.T) int {
 // runs once the port is free.
 func TestRestartQuitTakesTheGatewayOffThePort(t *testing.T) {
 	port := restartSandbox(t)
+	noDeadlineExit(t)
 	gatewayMu.Lock()
 	gw := serveGatewayLocked()
 	gatewayMu.Unlock()
@@ -128,6 +146,7 @@ func TestRestartQuitTakesTheGatewayOffThePort(t *testing.T) {
 // is in flight as the exit would have cut it.
 func TestRestartQuitRunsPastAGatewayThatWontEnd(t *testing.T) {
 	restartSandbox(t)
+	noDeadlineExit(t)
 	events := make(chan string, 2)
 	oldWait := restartStopWait
 	restartStopWait = 250 * time.Millisecond
@@ -155,5 +174,58 @@ func TestRestartQuitRunsPastAGatewayThatWontEnd(t *testing.T) {
 	}
 	if got := <-events; got != "quit" {
 		t.Fatalf("the gateway's stop came twice: %q again", got)
+	}
+}
+
+// A restart's quit that never comes back is exited by its deadline
+// (#5922): the new build waits at most update.AwaitPredecessorWait for
+// the one it replaces to end, and the old app of an update on Windows
+// whose quit wedged — hung inside ExitProcess — was still holding the
+// instance lock at the end of that wait, the new one only able to hand
+// back to it and quit, nothing left serving. Here the quit is asked for
+// and never comes back, and the deadline's exit fires.
+func TestRestartQuitIsExitedByItsDeadline(t *testing.T) {
+	restartSandbox(t)
+	oldWait := restartQuitWait
+	restartQuitWait = 250 * time.Millisecond
+	t.Cleanup(func() { restartQuitWait = oldWait })
+	oldExit := exitNow
+	exited := make(chan int, 1)
+	exitNow = func(code int) { exited <- code }
+	t.Cleanup(func() {
+		if d := quitDeadline.Swap(nil); d != nil {
+			d.Stop()
+		}
+		exitNow = oldExit
+	})
+	quits := make(chan struct{}, 1)
+	back := make(chan struct{}) // the quit wedged until the deadline's exit ends the process
+	go leave(func() { // as a restart's quit is asked for (go leave)
+		quits <- struct{}{}
+		<-back // wedged: a quit the deadline ends never comes back on its own
+	})
+	select {
+	case <-quits:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restart's quit was never asked for")
+	}
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Fatalf("the deadline exited with %d, not 0", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wedged restart's quit was never exited by its deadline")
+	}
+	close(back)
+}
+
+// And the wall sits inside the wait the new build gives the one it
+// replaces (update.AwaitPredecessorWait): past it the new build finds the
+// instance lock still held, hands back to a process that can't go on, and
+// quits — nothing left serving (#5922).
+func TestRestartQuitWaitSitsInsideThePredecessorsWait(t *testing.T) {
+	if restartQuitWait >= update.AwaitPredecessorWait {
+		t.Fatalf("restartQuitWait %s doesn't sit inside the %s the new build waits (update.AwaitPredecessorWait)", restartQuitWait, update.AwaitPredecessorWait)
 	}
 }

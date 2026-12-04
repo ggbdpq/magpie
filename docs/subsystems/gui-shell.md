@@ -969,7 +969,16 @@ old one still serves its last requests.
 
 Windows has no SCM_RIGHTS for a listening socket in this form, and
 `magpie web` re-executes itself in place; both restart as before, waiting
-for the gateway to be idle (#577). `make dev` keeps its own handover, a
+for the gateway to be idle (#577). A restart's quit there takes the
+gateway it served off the port first (`leave` → `stopServingForRestart`,
+at most `restartStopWait`), and the whole quit is walled (`quitBy`,
+`restartQuitWait`) inside the wait the new build gives the one it
+replaces (`update.AwaitPredecessorWait`): the old app of an update on
+Windows whose quit wedged — hung inside `ExitProcess` — kept the port
+bound and the instance lock held past that wait, and the new build could
+only hand back to it ("failed to notify first instance") and quit,
+leaving nothing serving until the old one was killed by hand (#5922).
+`make dev` keeps its own handover, a
 new backend listening beside the old one (`gateway.Handover`, `devBackend`).
 
 `magpie update` in a terminal restarts the app the same way

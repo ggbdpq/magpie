@@ -145,20 +145,38 @@ func (ho *handover) failed(err error) {
 	(<-ho.quit)()
 }
 
-// leave quits once a handover under way is done, else takes the gateway
-// this one served off the port and quits.
+// leave quits once a handover under way is done, else quits the restart
+// inside a deadline: whatever holds the quit up — the gateway's stop, the
+// app's quit, the exit itself — the process ends by restartQuitWait, and
+// its quit takes the gateway this one served off the port first.
 func leave(quit func()) {
 	if ho := pending.Load(); ho != nil {
 		ho.quit <- quit
 		return
 	}
+	quitBy(restartQuitWait, "the restart's quit")
 	stopServingForRestart()
 	quit()
 }
 
+// restartQuitWait is how long a restart's quit (no handover) has to be
+// done — the gateway off the port and the quit itself — before quitBy
+// exits anyway: the new build waits at most update.AwaitPredecessorWait
+// for the one it replaces to end before it takes the instance lock, and
+// the old app of an update on Windows whose quit wedged — hung inside
+// ExitProcess — was still holding the lock at the end of that wait, the
+// new one only able to hand back to it ("failed to notify first
+// instance") and quit, leaving nothing serving (#5922). The wait sits
+// inside the new build's, so the exit it forces lands while the new one
+// is still waiting and it takes over. A var for tests.
+var restartQuitWait = 15 * time.Second
+
 // restartStopWait bounds how long a restart's quit waits for the gateway
-// it served to be off the port. A var for tests.
-var restartStopWait = 30 * time.Second
+// it served to be off the port, inside the quit's own wall
+// (restartQuitWait): a restart is only asked for once the gateway is idle
+// (#577), so what the wait leaves to the gateway's own end is the cut of
+// a stray late request. A var for tests.
+var restartStopWait = 10 * time.Second
 
 // stopServingForRestart takes the gateway this process serves off the
 // port before a restart's quit (#5922): the port lives exactly as long
@@ -166,11 +184,12 @@ var restartStopWait = 30 * time.Second
 // exit wedged — hung inside ExitProcess, a callback re-entering the
 // runtime while the gateway's Accept and Serve goroutines were still
 // parked — kept :3425 bound and unanswered until it was killed by hand,
-// the new build only able to say the port was taken and wait. A restart
-// is only asked for once the gateway is idle (#577), so what the wait
-// leaves to the gateway's own end is the cut of a stray late request;
-// past restartStopWait the caller quits anyway, cutting it as the exit
-// would have, rather than trade the wedge for a hang of its own.
+// the new build only able to say the port was taken and wait. Past
+// restartStopWait the caller quits anyway, cutting what is in flight as
+// the exit would have, rather than trade the wedge for a hang of its
+// own; and the quit itself is walled by restartQuitWait (leave), so
+// whatever holds it up past that — this wait included — the process ends
+// inside the wait the new build gives it.
 func stopServingForRestart() {
 	gatewayMu.Lock()
 	defer gatewayMu.Unlock()
@@ -238,7 +257,7 @@ func (ho *handover) run() {
 	// and is gone by the end of its drain and a little after, whatever
 	// holds its quit up: the copy an update left lived on hidden for
 	// three hours in #4938, writing beside the new one
-	quitBy(gateway.HandedOffDrain() + quitGrace)
+	quitBy(gateway.HandedOffDrain()+quitGrace, "handing the gateway over")
 	log.Printf("update: magpie %s (pid %d) serves the gateway now; this one finishes its requests and quits", c.Hello.Version, c.Hello.PID)
 	if onHandedOver != nil {
 		onHandedOver()
@@ -264,13 +283,16 @@ var (
 // quitDeadline is the deadline quitBy set, nil before a handover.
 var quitDeadline atomic.Pointer[time.Timer]
 
-// quitBy exits the process after d unless it has ended by then: a
-// magpie that handed the gateway over is hidden, serves nothing, and has
-// nothing left for anyone, and its quit waiting on something that never
-// comes left it running for hours (#4938).
-func quitBy(d time.Duration) {
+// quitBy exits the process after d unless it has ended by then, why says
+// what it was in the middle of: a magpie that handed the gateway over is
+// hidden, serves nothing, and has nothing left for anyone, and its quit
+// waiting on something that never comes left it running for hours
+// (#4938); a restart's quit wedged inside its exit kept the port bound
+// and the instance lock held past the wait the new build gives the one it
+// replaces, leaving nothing serving (#5922).
+func quitBy(d time.Duration, why string) {
 	t := time.AfterFunc(d, func() {
-		log.Printf("update: still running %s after handing the gateway over; exiting", d)
+		log.Printf("update: still running %s after %s; exiting", d, why)
 		exitNow(0)
 	})
 	if old := quitDeadline.Swap(t); old != nil {

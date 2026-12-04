@@ -349,7 +349,7 @@ func TestHandedOverQuitsByItsDeadline(t *testing.T) {
 		}
 		exitNow = oldExit
 	})
-	quitBy(20 * time.Millisecond)
+	quitBy(20*time.Millisecond, "handing the gateway over")
 	select {
 	case code := <-exited:
 		if code != 0 {

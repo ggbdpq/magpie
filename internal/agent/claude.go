@@ -1012,8 +1012,9 @@ func claudeIn(at place) *Agent {
 		return ok && cur != "" && cur == stashShared()[defaultKey]
 	}
 	// writeBudgets puts in entries and the default (0 for none), and takes
-	// out what magpie wrote before that they no longer have
-	writeBudgets := func(def int, entries map[string]int) error {
+	// out what magpie wrote before that they no longer have, and the rows
+	// claimed as magpie's (desktopPlan) that the plan doesn't write
+	writeBudgets := func(def int, entries, claimed map[string]int) error {
 		raw, _ := edit.GetJSON(path, "modelSettings")
 		cur := budgetsRead(raw)
 		var del []string
@@ -1022,6 +1023,15 @@ func claudeIn(at place) *Agent {
 				continue
 			}
 			del = append(del, budgetPath(id))
+		}
+		// a row reclaimed as magpie's stands unless the plan still writes
+		// its model, at the value it was claimed at: gone otherwise, and
+		// kept (or rewritten to the plan's own) with the record back
+		for k, v := range claimed {
+			if _, keep := entries[budgetKey(k)]; keep || cur[k] != strconv.Itoa(v) {
+				continue
+			}
+			del = append(del, budgetPath(k))
 		}
 		if len(del) > 0 {
 			if err := edit.DelJSON(path, del...); err != nil {
@@ -1082,7 +1092,7 @@ func claudeIn(at place) *Agent {
 		}
 		return edit.SetJSON(path, kvs...)
 	}
-	dropBudgets := func() error { return writeBudgets(0, nil) }
+	dropBudgets := func() error { return writeBudgets(0, nil, nil) }
 	dropWindow := func() error {
 		defer forget(windowKey)
 		if err := dropBudgets(); err != nil {
@@ -1551,7 +1561,7 @@ func claudeIn(at place) *Agent {
 	// (claudeBeside), each with its own entry, and the window the main is
 	// held to as the default; every other model runs as writeCompact's
 	// variable ran it, at the window Claude Code is told for the main
-	desktopPlan := func(main string, tiers map[string]string, beside bool) (top, def int, entries map[string]int) {
+	desktopPlan := func(main string, tiers map[string]string, beside bool) (top, def int, entries, claimed map[string]int) {
 		s := settings.Load().ForAgent("claude")
 		// the user's own top-level autoCompactWindow
 		cur, userTop := edit.GetJSON(path, "autoCompactWindow")
@@ -1670,14 +1680,46 @@ func claudeIn(at place) *Agent {
 		raw, _ := edit.GetJSON(path, "modelSettings")
 		ours := budgetsOurs()
 		theirs := map[string]string{}
+		claimed = map[string]int{}
+		// a row whose record is lost reads as the user's own forever: held
+		// out of the plan, it blocks its model's entry, and with the model
+		// the plan was for blocked, no entries are written and the record
+		// never comes back (#4574). The record goes when another magpie's
+		// stash write lands last (stash.json has no lock across
+		// processes), when a stash.json that would not parse is set aside
+		// and the view rewritten from parts, and when the stash is
+		// cleared. A row under an id magpie mints, at a value magpie
+		// writes under one of its settings -- the working window, a typed
+		// Compact at, Long conversations' 1M, a model's own window -- is
+		// magpie's again: out of the plan's way, and writeBudgets takes it
+		// unless the plan still writes it. A row at any other value, or
+		// under an id of the user's, stays theirs.
+		mine := map[int]bool{claudeCompactCap(settings.WorkingWindow): true, claudeLong: true}
+		if n := claudeCompactCap(s.Compact()); n > 0 {
+			mine[n] = true
+		}
+		for _, m := range models {
+			if m.window > 0 {
+				mine[claudeCompactCap(m.window)] = true
+			}
+		}
+		for _, m := range named {
+			if m.window > 0 {
+				mine[claudeCompactCap(m.window)] = true
+			}
+		}
 		for k, v := range budgetsRead(raw) {
 			if n, ok := ours[k]; ok && v == strconv.Itoa(n) {
+				continue
+			}
+			if n, err := strconv.Atoi(v); err == nil && mine[n] && budgetShaped(k) {
+				claimed[k] = n
 				continue
 			}
 			theirs[budgetKey(k)] = v
 		}
 		top, entries = claudePlan(models, base, theirs)
-		return top, def, entries
+		return top, def, entries, claimed
 	}
 	// pickerApart says the main is one of Claude's own models (or a group
 	// of them), which Anthropic runs to its own window, magpie tells
@@ -1785,11 +1827,11 @@ func claudeIn(at place) *Agent {
 			return dropBudgets()
 		}
 		if (desktopOn() || claudeLongMain(main) && claudeWindow(main, tiers) > 0 || pickerApart(main, tiers)) && (env(claudeCompactEnv) == "" || compactOurs()) {
-			top, def, entries := desktopPlan(main, tiers, false)
+			top, def, entries, claimed := desktopPlan(main, tiers, false)
 			if top <= 0 {
 				return dropWindow()
 			}
-			if err := writeBudgets(def, entries); err != nil {
+			if err := writeBudgets(def, entries, claimed); err != nil {
 				return err
 			}
 			budgeted = true
@@ -1804,8 +1846,8 @@ func claudeIn(at place) *Agent {
 		// writeCompact's variable, which every model takes, a Claude
 		// model beside the main too; that one gets its own entry
 		if claudeBeside(main, tiers) && (env(claudeCompactEnv) == "" || compactOurs()) {
-			_, def, entries := desktopPlan(main, tiers, true)
-			if err := writeBudgets(def, entries); err != nil {
+			_, def, entries, claimed := desktopPlan(main, tiers, true)
+			if err := writeBudgets(def, entries, claimed); err != nil {
 				return err
 			}
 			budgeted = def > 0

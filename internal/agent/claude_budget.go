@@ -87,6 +87,44 @@ func budgetPath(id string) string {
 	return "modelSettings." + strings.ReplaceAll(strings.TrimSuffix(id, "[1m]"), ".", `\.`) + ".autoCompactWindow"
 }
 
+// budgetShaped says a modelSettings key is one magpie mints for Claude
+// Desktop (gateway.DesktopID): mythos-magpie-<n>,
+// magpie-<n>.anthropic.<model>, anthropic/magpie-<n>, the <n> the ten
+// digits gateway.aliasNumber makes of the model's id. Nobody else writes
+// under one. Desktop hands Claude Code the minted id, though, so a
+// /autocompact the user types in that session stands under it too --
+// shape alone says nothing without the value it holds (#4574).
+func budgetShaped(k string) bool {
+	l := strings.ToLower(k)
+	rest, ok := strings.CutPrefix(l, "mythos-magpie-")
+	if ok {
+		return aliasDigits(rest)
+	}
+	rest, ok = strings.CutPrefix(l, "anthropic/magpie-")
+	if ok {
+		return aliasDigits(rest)
+	}
+	rest, ok = strings.CutPrefix(l, "magpie-")
+	if !ok {
+		return false
+	}
+	digits, model, dotted := strings.Cut(rest, ".anthropic.")
+	return dotted && aliasDigits(digits) && model != ""
+}
+
+// aliasDigits says s is one of gateway.aliasNumber's numbers: ten digits.
+func aliasDigits(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // claudePlan is the window to tell Claude Code (top) and the
 // auto-compact window to give each model whose own differs from what it
 // would run at without one (entries, by id without "[1m]"). base is the

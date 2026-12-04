@@ -571,3 +571,148 @@ func TestClaudeDesktopMidWindowRunsPast200K(t *testing.T) {
 		t.Fatalf("w/gpt-6 (%s) compacts at %q, want 872000: %s", gateway.DesktopID(e), v, readFile(path))
 	}
 }
+
+// TestClaudeDesktopBudgetUnmarked (#4574): the modelSettings rows magpie
+// writes while Desktop is on it are magpie's only while the stash mark
+// (claude.model_budgets) still says what magpie wrote, and something
+// loses that mark while the rows stand: another magpie's stash write
+// lands last (stash.json has no lock across processes), a stash.json
+// that would not parse is set aside and the view rewritten from parts,
+// or the stash is cleared. The rows then read as the user's own forever:
+// each blocked its model's entry, and with the model the plan was for
+// blocked, no entries are written and the mark never comes back -- the
+// reporter's five 272000 rows held a 1M model at 272K through every
+// Sync. A row under an id magpie mints (mythos-magpie-<n>,
+// magpie-<n>.anthropic.<model>, anthropic/magpie-<n>, the <n> ten
+// digits), at a value magpie writes under one of its settings -- the
+// working window, a typed Compact at, Long conversations' 1M, a model's
+// own window -- is magpie's again: out of the plan's way, and gone
+// unless the plan still writes it. A row at any other value, or under an
+// id of the user's, stays theirs.
+func TestClaudeDesktopBudgetUnmarked(t *testing.T) {
+	home, path := desktopWindowSandbox(t)
+	a := claude(home)
+	desktop := func(v string) {
+		t.Helper()
+		if err := claudeDesktop(home).Field("provider").Set(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]string{}
+	for _, e := range provider.Catalog() {
+		ids[e.ID] = gateway.DesktopID(e)
+	}
+	row := func(k string) string {
+		v, _ := edit.GetJSON(path, budgetPath(k))
+		return v
+	}
+	budget := func(ref string) string { return row(ids[ref]) }
+	put := func(k, v string) {
+		t.Helper()
+		if err := edit.SetJSON(path, edit.KV{Path: budgetPath(k), Value: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	window := func() string { v, _ := edit.GetJSON(path, "env."+claudeContextEnv); return v }
+	if err := a.Field("model").Set("v/plain"); err != nil {
+		t.Fatal(err)
+	}
+	desktop("magpie")
+	s := settings.Load()
+	s.FullContext = true
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	// the plan and its record: gpt and grok held to their own, the 1M
+	// glm run by the window it is told
+	if budget("v/gpt") != "272000" || budget("v/grok") != "256000" || window() != "1000000" {
+		t.Fatalf("the plan: gpt %q grok %q window %q: %s", budget("v/gpt"), budget("v/grok"), window(), readFile(path))
+	}
+	// the record is lost, the rows standing
+	forget("claude.model_budgets")
+	// what the loss leaves: rows of magpie's at the working window, for a
+	// model it still holds (gpt), one it now runs by the window it is
+	// told (glm), one it no longer lists; the user's own /autocompact
+	// under the minted id Desktop hands out, and one under a model name
+	// of theirs
+	put(ids["v/glm"], "272000")
+	put("mythos-magpie-0000000001", "272000")
+	put(ids["v/grok"], "150000")
+	put("claude-opus-4-6", "150000")
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if budget("v/gpt") != "272000" {
+		t.Fatalf("gpt, held at its own: %q: %s", budget("v/gpt"), readFile(path))
+	}
+	if budget("v/glm") != "" || row("mythos-magpie-0000000001") != "" {
+		t.Fatalf("unmarked rows of magpie's own kept: glm %q stale %q", budget("v/glm"), row("mythos-magpie-0000000001"))
+	}
+	if budget("v/grok") != "150000" || row("claude-opus-4-6") != "150000" {
+		t.Fatalf("the user's own taken: grok %q opus %q", budget("v/grok"), row("claude-opus-4-6"))
+	}
+	if window() != "1000000" {
+		t.Fatalf("window %q: %s", window(), readFile(path))
+	}
+	// the record is magpie's again, and a Sync keeps it
+	if len(stashLoad()["claude.model_budgets"]) == 0 {
+		t.Fatalf("no record back: %v", stashLoad())
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if budget("v/glm") != "" || row("mythos-magpie-0000000001") != "" || budget("v/gpt") != "272000" || budget("v/grok") != "150000" {
+		t.Fatalf("second sync: gpt %q glm %q stale %q grok %q", budget("v/gpt"), budget("v/glm"), row("mythos-magpie-0000000001"), budget("v/grok"))
+	}
+}
+
+// TestClaudeDesktopBudgetUserCompact (#4574): a /autocompact the user
+// typed in a session Desktop hands a minted id to stands under exactly
+// that key, so a heal of magpie's own lost rows must leave it there. A
+// value magpie writes under none of its settings is the user's, record
+// or no record.
+func TestClaudeDesktopBudgetUserCompact(t *testing.T) {
+	home, path := desktopWindowSandbox(t)
+	a := claude(home)
+	if err := claudeDesktop(home).Field("provider").Set("magpie"); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, e := range provider.Catalog() {
+		ids[e.ID] = gateway.DesktopID(e)
+	}
+	budget := func(ref string) string {
+		v, _ := edit.GetJSON(path, budgetPath(ids[ref]))
+		return v
+	}
+	if err := a.Field("model").Set("v/plain"); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.Load()
+	s.FullContext = true
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	forget("claude.model_budgets")
+	// the user's /autocompact for the 1M model: magpie writes 272000,
+	// 256000 and 1000000 here, never 150000
+	if err := edit.SetJSON(path, edit.KV{Path: budgetPath(ids["v/glm"]), Value: "150000"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if budget("v/glm") != "150000" {
+		t.Fatalf("the user's /autocompact taken: glm %q: %s", budget("v/glm"), readFile(path))
+	}
+	// and the lost rows of magpie's own still heal beside it
+	if budget("v/gpt") != "272000" || budget("v/grok") != "256000" {
+		t.Fatalf("gpt %q grok %q: %s", budget("v/gpt"), budget("v/grok"), readFile(path))
+	}
+}

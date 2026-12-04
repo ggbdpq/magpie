@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/yetone/magpie/internal/plugin"
 )
@@ -103,7 +104,10 @@ func RestoreGroups(gs []Group) error {
 // one person signs in to a personal account at home and a work account at
 // the office, and sync set each computer to the other's every day. A
 // provider kept on this computer (ThisDevice) is neither replaced nor
-// removed by them.
+// removed by them. The picks here that the copy brought over doesn't have
+// are set aside (Delisted), not forgotten, and come back when a list has
+// them again (relistPicks), the way a list that dropped them does
+// (dropGonePicks); the copy that picks them again takes them out.
 func Mirror(ps []Provider, gs []Group) error { return mirror(ps, gs, false) }
 
 // MirrorKeepingSettings is Mirror with each provider here keeping its own
@@ -141,6 +145,15 @@ func mirror(ps []Provider, gs []Group, settingsHere bool) error {
 			if settingsHere {
 				p = WithSettingsOf(p, h)
 			}
+			// the overwrite is not the user's hand: the picks here its copy
+			// doesn't have are set aside, not forgotten (setAsideWith), and
+			// DelistedAt is kept as a save keeps it (delistedAtWith)
+			p.Delisted = setAsideWith(p, h)
+			if len(p.Models) > 0 || len(p.Delisted) == 0 {
+				p.DelistedAt = time.Time{}
+			} else if p.DelistedAt.IsZero() {
+				p.DelistedAt = h.DelistedAt
+			}
 		} else {
 			p.KeepLoginAs = "" // an account signed in on the other computer
 			p.KeepSelf = false // kept on the other computer, of a magpie that isn't this one
@@ -169,6 +182,38 @@ func mirror(ps []Provider, gs []Group, settingsHere bool) error {
 	}
 	groupsGone(gone)
 	return nil
+}
+
+// setAsideWith is what p.Delisted is saved as when a sync (Mirror) puts
+// another computer's copy of a provider in place of the one here (was):
+// what either computer set aside, and the picks here its copy doesn't
+// have, less what it picks again. The overwrite is not the user's hand: a
+// pick it takes out of Models is set aside (dropGonePicks), not forgotten,
+// and comes back when a list has it again (relistPicks). The copy that
+// came without a record (none at all on the other computer, #8757) left
+// the pick nowhere to be kept, and no list brought it back. None over some
+// is the other computer's Select none: none here too, and nothing set
+// aside.
+func setAsideWith(p, was Provider) []string {
+	if p.ServesNone() || len(p.Models) == 0 && len(was.Models) > 0 {
+		return nil
+	}
+	d := slices.Clone(p.Delisted)
+	for _, m := range was.Delisted {
+		if !slices.Contains(d, m) {
+			d = append(d, m)
+		}
+	}
+	for _, m := range was.Models {
+		if !slices.Contains(p.Models, m) && !slices.Contains(d, m) {
+			d = append(d, m)
+		}
+	}
+	d = slices.DeleteFunc(d, func(id string) bool { return slices.Contains(p.Models, id) })
+	if len(d) == 0 {
+		return nil
+	}
+	return d
 }
 
 // Carried is the plugins a backup or a sync carries: those added from npm

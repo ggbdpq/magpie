@@ -179,6 +179,102 @@ func TestPluginsCarried(t *testing.T) {
 	}
 }
 
+// A sync puts the other computer's copy of a provider in place of the one
+// here, and the picks here its copy doesn't have were dropped with nothing
+// said: the copy came without a Delisted record (#8757), no list ever
+// brought them back, and every sync took a hand-picked model away again.
+// They are set aside now, the way a list that drops them is (dropGonePicks):
+// out of Models, in Delisted, and back when a list has them again
+// (relistPicks).
+func TestMirrorSetsAsidePicksTheOtherLost(t *testing.T) {
+	isolate(t)
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
+	t.Setenv("PATH", h)
+	here := Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1",
+		Key: "sk-here", Models: []string{"m-kept", "m-lost"}}
+	if err := Save(here); err != nil {
+		t.Fatal(err)
+	}
+	// the other computer's copy: its list left m-lost out, and its Delisted
+	// says nothing of it (#8757)
+	other := Provider{ID: "relay", Name: "Relay", Chat: here.Chat, Models: []string{"m-kept"}}
+	mirror := func() {
+		t.Helper()
+		if err := Mirror([]Provider{other}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mirror()
+	ps, err := Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps) != 1 || !slices.Equal(ps[0].Models, []string{"m-kept"}) {
+		t.Fatalf("mirrored: %+v, want the other computer's picks", ps)
+	}
+	if !slices.Equal(ps[0].Delisted, []string{"m-lost"}) {
+		t.Fatalf("mirrored: m-lost gone with %v set aside, want it kept in Delisted until a list has it again (#8757)", ps[0].Delisted)
+	}
+	// the next sync says the same: what was set aside stays set aside
+	mirror()
+	if ps, _ = Stored(); !slices.Equal(ps[0].Delisted, []string{"m-lost"}) {
+		t.Fatalf("mirrored again: %v set aside, want m-lost still kept for a list that has it again", ps[0].Delisted)
+	}
+	// the list has it again: the pick comes back (relistPicks)
+	if _, err := dropGonePicks("relay", nil, map[string]bool{"m-kept": true, "m-lost": true}); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ = Stored(); !slices.Equal(ps[0].Models, []string{"m-kept", "m-lost"}) || len(ps[0].Delisted) != 0 {
+		t.Fatalf("relisted: %+v, want m-lost back among the picks and nothing set aside", ps[0])
+	}
+}
+
+// What a sync sets aside it keeps only until the picks come again: the
+// copy that picks them again takes them out of Delisted, and the other
+// computer's none over some is none here too, with nothing set aside —
+// as every save keeps Delisted (delistedWith).
+func TestMirrorDelistedClearedWhenPickedAgain(t *testing.T) {
+	isolate(t)
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(h, ".cache"))
+	t.Setenv("PATH", h)
+	here := Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example.com/v1",
+		Key: "sk-here", Models: []string{"m-a", "m-b"}}
+	if err := Save(here); err != nil {
+		t.Fatal(err)
+	}
+	other := func(models []string) Provider {
+		return Provider{ID: "relay", Name: "Relay", Chat: here.Chat, Models: models}
+	}
+	if err := Mirror([]Provider{other([]string{"m-a"})}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := Stored(); !slices.Equal(ps[0].Delisted, []string{"m-b"}) {
+		t.Fatalf("mirrored: %v set aside, want m-b", ps[0].Delisted)
+	}
+	// the other computer picks it again: not set aside any more
+	if err := Mirror([]Provider{other([]string{"m-a", "m-b"})}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := Stored(); len(ps[0].Delisted) != 0 {
+		t.Fatalf("mirrored: %v set aside, want nothing: the copy picks m-b again", ps[0].Delisted)
+	}
+	// the other computer picked none over some: none here too, nothing aside
+	if err := Mirror([]Provider{other(nil)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := Stored(); len(ps[0].Models) != 0 || len(ps[0].Delisted) != 0 {
+		t.Fatalf("mirrored: %+v, want the other computer's none, nothing set aside", ps[0])
+	}
+}
+
 // The subscriptions a backup or a sync brings the settings of, with no
 // account here, are named: they show once signed in, and nothing else says
 // so (yapechan on Discord).

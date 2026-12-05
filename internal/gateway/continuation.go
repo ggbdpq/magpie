@@ -671,6 +671,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			}
 		}
 		if err == nil && res.StatusCode < 400 {
+			noteAnsweredThere(w.Header(), res.Header)
 			rd, sse := eventStream(res)
 			if !sse {
 				// the provider ignored stream:true; read the whole reply as

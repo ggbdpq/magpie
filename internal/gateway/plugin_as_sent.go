@@ -184,6 +184,7 @@ func (s *Server) relayAsSent(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	rd, sse := eventStream(res)
 	h := w.Header()
+	noteAnsweredThere(h, res.Header)
 	for _, k := range []string{"Content-Type", "Request-Id", "X-Request-Id"} {
 		if v := res.Header.Get(k); v != "" {
 			h.Set(k, v)

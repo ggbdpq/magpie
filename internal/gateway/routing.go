@@ -2911,6 +2911,20 @@ func keepRetryOut(dst, src http.Header, body []byte) {
 	dst.Del(keyLimitThereHeader)
 }
 
+// noteAnsweredThere notes, from a reply's headers to a try's own, the
+// provider there the reply names (providerHeader), for restAfter. A
+// stream held on the magpie there says it in its headers, kept while the
+// stream runs (keepAlive), and a refusal told in the stream after has no
+// 429 reply for keepRetry to read it from (#9070): the try's own headers
+// are all restAfter reads, and the refusal then rests that provider's
+// model there (remoteModelRest), not the remote whole, whose other models
+// it answers from their own quota domains.
+func noteAnsweredThere(dst, src http.Header) {
+	if who := src.Get(providerHeader); who != "" {
+		dst.Set(answeredThereHeader, who)
+	}
+}
+
 // keyLimitThereHeader carries, from keepRetry to restAfter, that another
 // magpie refused with its gateway key's own limit (remoteKeyLimitHeader).
 const keyLimitThereHeader = "X-Magpie-Key-Limit-There"

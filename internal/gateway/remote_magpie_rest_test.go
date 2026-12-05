@@ -206,6 +206,118 @@ func TestMagpieAddedByHandRateLimitSinksTheModel(t *testing.T) {
 	}
 }
 
+// The same for a magpie added by hand, its quota refusal, not only its rate
+// one: its reply names the provider there (providerHeader), and that
+// model's 429 rests that model alone (remoteModelRest), not the endpoint,
+// whose other models it answers from their own quota domains (ggbdpq,
+// #9070: one gateway key serving codex/gpt-6.2-sol and
+// opencode-go/deepseek-v4.1-flash; ChatGPT out, DeepSeek answered from the
+// cached 429, the remote never asked).
+func TestMagpieAddedByHandQuotaRestsTheModel(t *testing.T) {
+	fresh(t)
+	var mu sync.Mutex
+	var asked []string
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		asked = append(asked, req.Model)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if req.Model == "codex/gpt-6.2-sol" {
+			w.Header().Set(providerHeader, "codex")
+			w.WriteHeader(http.StatusTooManyRequests)
+			io.WriteString(w, `{"error":{"message":"You've hit your usage limit. Your quota resets in 3 hours.","type":"usage_limit_reached"}}`)
+			return
+		}
+		io.WriteString(w, `{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"from `+req.Model+`"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(remote.Close)
+	if err := provider.Save(provider.Provider{ID: "rm", Name: "Remote Magpie", Key: "k",
+		Chat: remote.URL + "/v1", Models: []string{"codex/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	if code, body := postAs(t, s, "", `{"model":"rm/codex/gpt-6.2-sol","messages":[{"role":"user","content":"hi"}]}`); code != 429 {
+		t.Fatalf("codex there: %d %s", code, body)
+	}
+	if r, ok := restOf("rm"); ok {
+		t.Errorf("the hand-added magpie rests whole for one model's quota: %+v", r)
+	}
+	if _, ok := restOf("rm/codex/gpt-6.2-sol"); !ok {
+		t.Errorf("codex/gpt-6.2-sol doesn't rest: %v", rests())
+	}
+	mu.Lock()
+	asked = nil
+	mu.Unlock()
+	if code, body := postAs(t, s, "", `{"model":"rm/opencode-go/deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`); code != 200 || !strings.Contains(body, "from opencode-go/deepseek-v4.1-flash") || len(asked) != 1 {
+		t.Fatalf("deepseek after codex's quota: %d %s; the remote was asked %v", code, body, asked)
+	}
+}
+
+// The same for a stream held past keepHeldAfter (3s) on the magpie there:
+// its keepAlive has the agent the stream's headers already, who answers it
+// among them (noteMember), and the refusal that comes after is told in the
+// stream, an error event with no status of its own — no 429 reply, and
+// keepRetry never runs. The reply's naming (providerHeader) is all
+// restAfter has, noted into the try's own headers, that model's refusal
+// resting that model alone (remoteModelRest), not the remote whole, whose
+// other models it answers from their own quota domains (ggbdpq, #9070).
+func TestMagpieAddedByHandHeldStreamQuotaRestsTheModel(t *testing.T) {
+	fresh(t)
+	var mu sync.Mutex
+	var asked []string
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model  string `json:"model"`
+			Stream bool   `json:"stream"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		asked = append(asked, req.Model)
+		mu.Unlock()
+		if !req.Stream || req.Model != "codex/gpt-6.2-sol" {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"from `+req.Model+`"},"finish_reason":"stop"}]}`)
+			return
+		}
+		// held there past keepHeldAfter: the stream's headers went out,
+		// who answers it among them, and the 429 its upstream said after
+		// is told in the stream, as streamError says it
+		w.Header().Set(providerHeader, "codex")
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, ": keepalive\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		streamError(w, provider.Chat, "", http.StatusTooManyRequests, "ChatGPT: The usage limit has been reached. Your quota resets in 3 hours.")
+	}))
+	t.Cleanup(remote.Close)
+	if err := provider.Save(provider.Provider{ID: "rm", Name: "Remote Magpie", Key: "k",
+		Chat: remote.URL + "/v1", Models: []string{"codex/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	if code, body := postAs(t, s, "", `{"model":"rm/codex/gpt-6.2-sol","stream":true,"messages":[{"role":"user","content":"hi"}]}`); code != 200 || !strings.Contains(body, "usage limit") {
+		t.Fatalf("codex there, held and told in its stream: %d %s", code, body)
+	}
+	if r, ok := restOf("rm"); ok {
+		t.Errorf("the hand-added magpie rests whole for one model's quota told in its stream: %+v", r)
+	}
+	if _, ok := restOf("rm/codex/gpt-6.2-sol"); !ok {
+		t.Errorf("codex/gpt-6.2-sol doesn't rest: %v", rests())
+	}
+	mu.Lock()
+	asked = nil
+	mu.Unlock()
+	if code, body := postAs(t, s, "", `{"model":"rm/opencode-go/deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}`); code != 200 || !strings.Contains(body, "from opencode-go/deepseek-v4.1-flash") || len(asked) != 1 {
+		t.Fatalf("deepseek after codex's quota: %d %s; the remote was asked %v", code, body, asked)
+	}
+}
+
 // UnrestAll lifts a key's own rest and each of its models', and with them
 // each one's sink: a model that sank alone comes back to the front too.
 func TestUnrestAllUnsinksTheModels(t *testing.T) {

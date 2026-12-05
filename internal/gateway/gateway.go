@@ -9216,6 +9216,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		defer kept()
 	}
 	rd, sse := eventStream(res)
+	noteAnsweredThere(w.Header(), res.Header)
 	client := w
 	if gather != nil {
 		w = gather
@@ -11495,6 +11496,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		}
 		return writeVendorErrorFrom(w, from, actual, p, res, msg, b), msg
 	}
+	noteAnsweredThere(w.Header(), res.Header)
 	dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
 	rd, sse := eventStream(res)
 	if !sse {

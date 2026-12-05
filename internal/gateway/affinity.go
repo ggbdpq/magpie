@@ -1942,6 +1942,18 @@ func keptAgain(aff *Affinity, c candidate, hw *holdWriter, asked bool) (time.Dur
 	return passing(hw.code(), hw.header, hw.errBody(), 0)
 }
 
+// staysWithin says whether the request at hand is one affinity keeps on
+// this key or account within the turn (keptAgain's kept): the turn waits
+// in its own lane when it is full rather than give way to another with
+// room (laneMate, waitMate), which would move a turn its vendor or a
+// plugin holds together — the reasoning sealed, or a turn parked on the
+// account (sinsoul #9058: agy-tui replays the whole chat uncached, 15×
+// the tokens of a step on it). Its own QueueWait bounds the wait, as take
+// has always bounded one.
+func staysWithin(aff *Affinity, c candidate) bool {
+	return aff.Kept && aff.Within && c.rest == aff.Last
+}
+
 // cacheHolds says whether what the conversation has cached would keep it
 // where it is: enough written or read (cacheWorth), and not gone cold
 // (coldAfter, or kept for an hour: #2302). The "no-cache" and "cold"

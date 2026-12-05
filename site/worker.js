@@ -1182,7 +1182,6 @@ export async function keepLedger(env, now) {
     .filter((r) => r.v && Date.parse(r.p) >= keep)
     .sort((a, b) => (newer(a.v, b.v) ? -1 : newer(b.v, a.v) ? 1 : 0));
   const next = { list, bottom, ...(hole ? { hole } : {}) };
-  if (JSON.stringify(next) !== JSON.stringify({ list: ix.list, bottom: !!ix.bottom, ...(ix.hole ? { hole: ix.hole } : {}) })) await kv.put("index", JSON.stringify(next));
   // each day's notes, written where they changed
   const days = new Map();
   for (const r of got.values()) {
@@ -1193,6 +1192,11 @@ export async function keepLedger(env, now) {
     if (!days.has(d)) days.set(d, []);
     days.get(d).push(r);
   }
+  // the days' books go first: the index only moves once every book this
+  // run touched was written, so a bucket that couldn't be read or written
+  // leaves the index as it was and the runs after replay those pages and
+  // the notes with them (#9113)
+  let booksOk = true;
   for (const [d, rels] of days) {
     const key = "notes:" + d;
     let book;
@@ -1200,7 +1204,8 @@ export async function keepLedger(env, now) {
       book = (await kv.get(key, { type: "json" })) || {};
     } catch (e) {
       console.log("ledger notes", d, e);
-      continue; // unreadable: left as it is
+      booksOk = false; // unreadable: left as it is
+      continue;
     }
     let changed = false;
     for (const r of rels) {
@@ -1212,8 +1217,16 @@ export async function keepLedger(env, now) {
         changed = true;
       }
     }
-    if (changed) await kv.put(key, JSON.stringify(book), { expirationTtl: (LEDGER_DAYS + 15) * 86400 });
+    if (changed) {
+      try {
+        await kv.put(key, JSON.stringify(book), { expirationTtl: (LEDGER_DAYS + 15) * 86400 });
+      } catch (e) {
+        console.log("ledger notes", d, e);
+        booksOk = false;
+      }
+    }
   }
+  if (booksOk && JSON.stringify(next) !== JSON.stringify({ list: ix.list, bottom: !!ix.bottom, ...(ix.hole ? { hole: ix.hole } : {}) })) await kv.put("index", JSON.stringify(next));
 }
 
 // fromFeed is the newest releases from GitHub's releases feed (Atom), which

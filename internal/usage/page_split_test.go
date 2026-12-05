@@ -272,7 +272,7 @@ func TestPageDiskScannedOnce(t *testing.T) {
 		p := &chunkPart{kept: i, first: cut.AddDate(0, 0, -i)}
 		for j := range i + 1 {
 			none := unique.Make("")
-			p.cells = append(p.cells, pageCell{provider: unique.Make("openai"), agent: none, model: unique.Make(fmt.Sprint("m", j)), kind: none, callerID: none, callerName: none, account: none, computer: none, bits: cellKeep | cellCharted, bucket: int32(20000 + j), n: j + 1, d: Totals{Input: j}})
+			p.cells = append(p.cells, pageCell{provider: unique.Make("openai"), agent: none, model: unique.Make(fmt.Sprint("m", j)), kind: none, callerID: none, callerName: none, account: none, computer: none, served: none, bits: cellKeep | cellCharted, bucket: int32(20000 + j), n: j + 1, d: Totals{Input: j}})
 		}
 		return p
 	}

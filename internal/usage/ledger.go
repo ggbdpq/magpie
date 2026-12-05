@@ -95,9 +95,13 @@ type Filter struct {
 	CallerKey string
 	RouteID   int64
 	Model     string // exact model selected in the ranking
-	Agent     string
-	Provider  string // a provider's id, as the ledger's rows have it
-	Purpose   string // PurposeOf's key; empty keeps every purpose
+	// Served narrows to the calls the served split names by one id: the
+	// member that answered a remote routing group's call, else the model
+	// the call went out on, as the split ranks them (#8753)
+	Served   string
+	Agent    string
+	Provider string // a provider's id, as the ledger's rows have it
+	Purpose  string // PurposeOf's key; empty keeps every purpose
 	// Account narrows to the calls a subscription account answered, by its
 	// name as Record.Account gives it (#557)
 	Account string
@@ -154,14 +158,28 @@ func SourceOf(r Row) string {
 	return SourceGateway
 }
 
-// keepsRow is keeps with the one dimension a Record does not carry: which of
-// the two sources the row is of (Row.Source, not the record's).
+// keepsRow is keeps with the two dimensions a Record does not carry: which
+// of the two sources the row is of (Row.Source, not the record's), and the
+// member that answered a remote routing group's call (Row.Routed).
 func (f Filter) keepsRow(r *Row) bool {
 	if clearedNow().hides(&r.Record) { // the user's clears (cleared.go)
 		return false
 	}
 	if f.Through != "" && SourceOf(*r) != f.Through {
 		return false
+	}
+	if f.Served != "" {
+		// the served pick: a routed call by the member that answered it,
+		// any other by the model it went out on, as the split names them;
+		// a call with no member named is kept with its group's pick, as
+		// the model filter keeps a found group's either id (#8753)
+		if r.Routed {
+			if strings.TrimSpace(r.Served) != f.Served {
+				return false
+			}
+		} else if r.Model != f.Served && !sameGroupModel(r.Model, f.Served) {
+			return false
+		}
 	}
 	return f.keepsRecord(&r.Record, r.SessionRole != "", r.Subagent, r.ParentAgent)
 }
@@ -1171,9 +1189,12 @@ func (r Row) Floor() (tokens int, ms int64) {
 // Dimensions are what calls are told apart by: the provider they went to,
 // the agent that made them, the model, the model at the provider it
 // went to ("modelAt"), so one model's speed at each provider can be compared
-// (inaction on Discord), and the gateway key that made them ("callerKey"),
-// so the clients a shared gateway serves can be compared (#2521).
-var Dimensions = []string{"provider", "agent", "model", "modelAt", "callerKey"}
+// (inaction on Discord), the gateway key that made them ("callerKey"),
+// so the clients a shared gateway serves can be compared (#2521), and the
+// model that answered the call ("served"): a remote routing group's call
+// went out under the group's id and was answered by one of its members,
+// which is who its tokens were spent on (#8753).
+var Dimensions = []string{"provider", "agent", "model", "modelAt", "callerKey", "served"}
 
 // modelAtDim is "modelAt"'s place in Dimensions.
 const modelAtDim = 3
@@ -1203,6 +1224,8 @@ func (f Filter) Without(d string) Filter {
 		f.Model, f.Provider = "", ""
 	case "callerKey":
 		f.CallerKey = ""
+	case "served":
+		f.Served = ""
 	}
 	return f
 }
@@ -1210,6 +1233,17 @@ func (f Filter) Without(d string) Filter {
 // ModelAtKey is a call's "modelAt": its provider's id and its model, as
 // "provider/model" (a provider's id has no "/").
 func ModelAtKey(provider, model string) string { return provider + "/" + model }
+
+// servedKey is a row's "served": the member that answered when a remote
+// routing group routed the call (Row.Routed), else the model it went out
+// on — a group whose reply named no member keeps its calls under itself
+// (#8753).
+func (r *Row) servedKey() string {
+	if s := strings.TrimSpace(r.Served); r.Routed && s != "" {
+		return s
+	}
+	return r.Model
+}
 
 // key is the row's part of a dimension: its provider's id, its agent, its model.
 func (r *Row) key(by string) string {
@@ -1225,6 +1259,8 @@ func (r *Row) key(by string) string {
 			return NoCallerKey
 		}
 		return r.CallerKeyID
+	case "served":
+		return r.servedKey()
 	case "computer":
 		if r.Computer == "" {
 			return ThisComputer
@@ -1248,7 +1284,7 @@ func newKeyer() keyer {
 }
 
 func (m keyer) key(r *Row, by string) string {
-	if by != "modelAt" && by != "model" {
+	if by != "modelAt" && by != "model" && by != "served" {
 		return r.key(by)
 	}
 	model := r.Model
@@ -1259,6 +1295,15 @@ func (m keyer) key(r *Row, by string) string {
 			model = m.public(r.Model)
 			m.models[r.Model] = model
 		}
+	}
+	if by == "served" {
+		// the member a remote routing group's reply named, as the ledger
+		// has it; any other call the model, named as the model split does
+		// (#8753)
+		if s := strings.TrimSpace(r.Served); r.Routed && s != "" {
+			return s
+		}
+		return model
 	}
 	if by == "model" {
 		return model

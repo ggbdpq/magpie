@@ -34,7 +34,11 @@ import (
 // history again on its first start, the cold start's peak (#2278). Raise
 // it with any change to what a row counts as; TestSettledCountedAsVersioned
 // fails until it is raised.
-const settledCountVersion = "12"
+//
+// 13: the cells a page keeps name the member that answered a remote
+// routing group's call, and a cell has a bit for the served dimension,
+// which moved the others' chart bits (#8753).
+const settledCountVersion = "13"
 
 func heatDiskPath() string {
 	return filepath.Join(filepath.Dir(sessions.CachePath()), "heat-v1.json")

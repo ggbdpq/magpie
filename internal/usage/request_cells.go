@@ -23,7 +23,7 @@ import (
 // (#3493).
 
 // cellDims is how many Dimensions there are: a cell has a bit for each.
-const cellDims = 5
+const cellDims = 6
 
 func init() {
 	if len(Dimensions) != cellDims {
@@ -60,8 +60,10 @@ const (
 // cellRow is what a cell tells its rows apart by, as the chunk's strings.
 type cellRow struct {
 	provider, agent, model, kind, callerID, callerName, account, computer string
+	served                                                                string
+	routed                                                                bool
 	source                                                                uint8
-	bits                                                                  uint16
+	bits                                                                  uint32
 	// bucket is the chart's hour from the period's start (-1 before it),
 	// or the row's day (dayNumber) for a chart of days or weeks
 	bucket int32
@@ -71,8 +73,10 @@ type cellRow struct {
 // strings are unique's, so the cells kept hold no chunk's strings.
 type pageCell struct {
 	provider, agent, model, kind, callerID, callerName, account, computer unique.Handle[string]
+	served                                                                unique.Handle[string]
+	routed                                                                bool
 	source                                                                uint8
-	bits                                                                  uint16
+	bits                                                                  uint32
 	bucket                                                                int32
 	n                                                                     int
 	d                                                                     Totals
@@ -206,6 +210,7 @@ func (pass *cellPass) part(ps *pairedRows, rows *chunkRows, c *rowChunk, r *Row)
 			k.bits |= cellUncounted
 		} else {
 			k.model, k.callerID, k.callerName, k.account, k.computer = r.Model, r.CallerKeyID, r.CallerKeyName, r.Account(), r.Computer
+			k.served, k.routed = r.Served, r.Routed
 			switch r.Source {
 			case "log":
 				k.source = cellDirect
@@ -269,6 +274,8 @@ func (pass *cellPass) part(ps *pairedRows, rows *chunkRows, c *rowChunk, r *Row)
 		k, cell := &raw[i], &cells[i]
 		cell.provider, cell.agent, cell.model, cell.kind = unique.Make(k.provider), unique.Make(k.agent), unique.Make(k.model), unique.Make(k.kind)
 		cell.callerID, cell.callerName, cell.account, cell.computer = unique.Make(k.callerID), unique.Make(k.callerName), unique.Make(k.account), unique.Make(k.computer)
+		cell.served = unique.Make(k.served)
+		cell.routed = k.routed
 	}
 	order := make([]int, len(cells))
 	for i := range order {
@@ -288,6 +295,7 @@ func (pass *cellPass) part(ps *pairedRows, rows *chunkRows, c *rowChunk, r *Row)
 func (c *pageCell) row(r *Row) {
 	r.Provider, r.Agent, r.Model = c.provider.Value(), c.agent.Value(), c.model.Value()
 	r.CallerKeyID, r.Computer = c.callerID.Value(), c.computer.Value()
+	r.Served, r.Routed = c.served.Value(), c.routed
 }
 
 var sigSeed = maphash.MakeSeed()

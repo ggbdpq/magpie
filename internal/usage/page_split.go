@@ -443,11 +443,15 @@ type pageDiskCell struct {
 	CallerName string `json:"cn,omitempty"`
 	Account    string `json:"ac,omitempty"`
 	Computer   string `json:"co,omitempty"`
-	Source     uint8  `json:"s,omitempty"`
-	Bits       uint16 `json:"b,omitempty"`
-	Bucket     int32  `json:"u,omitempty"`
-	N          int    `json:"n"`
-	D          Totals `json:"d"`
+	// Served is the member that answered a remote routing group's call,
+	// held only for a routed cell (#8753)
+	Served string `json:"sv,omitempty"`
+	Routed bool   `json:"r,omitempty"`
+	Source uint8  `json:"s,omitempty"`
+	Bits   uint32 `json:"b,omitempty"`
+	Bucket int32  `json:"u,omitempty"`
+	N      int    `json:"n"`
+	D      Totals `json:"d"`
 }
 
 // pageDiskEntry is one page's cells, under the key they were counted
@@ -642,6 +646,7 @@ func pageDiskPart(e pageDiskEntry) *chunkPart {
 		part.cells[i] = pageCell{
 			provider: unique.Make(c.Provider), agent: unique.Make(c.Agent), model: unique.Make(c.Model), kind: unique.Make(c.Kind),
 			callerID: unique.Make(c.CallerID), callerName: unique.Make(c.CallerName), account: unique.Make(c.Account), computer: unique.Make(c.Computer),
+			served: unique.Make(c.Served), routed: c.Routed,
 			source: c.Source, bits: c.Bits, bucket: c.Bucket, n: c.N, d: c.D,
 		}
 	}
@@ -658,6 +663,7 @@ func pageDiskWrite(key string, cut, since time.Time, part *chunkPart) error {
 		e.Cells[i] = pageDiskCell{
 			Provider: c.provider.Value(), Agent: c.agent.Value(), Model: c.model.Value(), Kind: c.kind.Value(),
 			CallerID: c.callerID.Value(), CallerName: c.callerName.Value(), Account: c.account.Value(), Computer: c.computer.Value(),
+			Served: c.served.Value(), Routed: c.routed,
 			Source: c.source, Bits: c.bits, Bucket: c.bucket, N: c.n, D: c.d,
 		}
 	}

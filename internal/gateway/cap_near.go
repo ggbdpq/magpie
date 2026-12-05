@@ -145,7 +145,7 @@ func capWatched(c candidate) (provider.Allowance, provider.WindowCaps, bool) {
 		return nil, provider.WindowCaps{}, false
 	}
 	caps := provider.HoldCaps(c.p, a.Agent, a.User)
-	if a.Agent == "codex" && freeOnChatGPT(c.model, a.Plan) {
+	if a.Agent == "codex" && freeOnChatGPT(c.p.OwnModelID(c.model), a.Plan) {
 		return nil, provider.WindowCaps{}, false // spends nothing a cap keeps (capHeld)
 	}
 	if !caps.Holds() {

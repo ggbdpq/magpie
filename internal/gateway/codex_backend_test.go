@@ -1542,3 +1542,33 @@ func TestCodexOwnSignInSeatNamesItsAccount(t *testing.T) {
 		}
 	}
 }
+
+// Codex's auto-review the user lists by an id of their own (SetModelID) is
+// taken for the review all the same (#8709): a review asked by that id
+// goes on where its conversation's turns went, as one asked by the
+// vendor's own name does; a conversation magpie has seen no turn of
+// leads nowhere, by either id.
+func TestCodexReviewLeadTakesAListedID(t *testing.T) {
+	codexSignedIn(t)
+	listCodexReviewAs(t, "review")
+	p, err := provider.Find("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New()
+	srv.codexLeads.mu.Lock()
+	srv.codexLeads.thread = map[string]codexLead{"t-1": {model: "codex/gpt-5.5", at: time.Now()}}
+	srv.codexLeads.mu.Unlock()
+	r := httptest.NewRequest("POST", CodexPath+"/responses", nil)
+	r.Header.Set(SessionHeader, "t-1")
+	if lead := srv.codexReviewLead(r, *p, "review", nil); lead != "gpt-5.5" {
+		t.Fatalf("the review by its listed id leads to %q, want gpt-5.5", lead)
+	}
+	if lead := srv.codexReviewLead(r, *p, "codex-auto-review", nil); lead != "gpt-5.5" {
+		t.Fatalf("the review by its own id leads to %q, want gpt-5.5", lead)
+	}
+	other := httptest.NewRequest("POST", CodexPath+"/responses", nil)
+	if lead := srv.codexReviewLead(other, *p, "review", nil); lead != "" {
+		t.Fatalf("a conversation magpie has seen no turn of leads to %q", lead)
+	}
+}

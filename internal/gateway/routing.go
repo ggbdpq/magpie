@@ -2328,7 +2328,7 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// and rested for its model's family alone (Anthropic's "You've
 		// hit your Fable limit"), it is out for that family alone: the
 		// switch still takes it as a spare for Claude Code on Opus
-		provider.NoteClaudeModelOut(a.User, c.model, standing, r.said, r.By == "resets" || r.By == "window" || r.By == "retry-after")
+		provider.NoteClaudeModelOut(a.User, c.p.OwnModelID(c.model), standing, r.said, r.By == "resets" || r.By == "window" || r.By == "retry-after")
 	}
 	if id == c.restKey() && (why == failQuota || why == failCredit) {
 		// a pool routed Until used up goes on from it, though it renews
@@ -2507,7 +2507,9 @@ func claudeFamilyLimit(c candidate, model string, words []byte) bool {
 	case "usage", "session", "weekly", "monthly", "daily", "hourly", "rate", "plan", "message", "credit", "credits", "free", "extra", "overage":
 		return false
 	default:
-		return strings.Contains(model, fam)
+		// the family is named in the vendor's own id too, when the user
+		// lists the model by an id of their own (SetModelID)
+		return strings.Contains(model, fam) || strings.Contains(strings.ToLower(c.p.OwnModelID(c.model)), fam)
 	}
 }
 
@@ -2720,7 +2722,7 @@ func (c candidate) full(now time.Time) time.Time {
 	// warm-up, a /usage run or a refusal it wrote) is full for that
 	// family's models till the reset it named, and not for the others
 	if acct := c.p.Account; acct != nil && acct.UsageAgent() == "claude" {
-		if t := provider.ClaudeModelOutUntil(acct.User, c.model, now); t.After(full) {
+		if t := provider.ClaudeModelOutUntil(acct.User, c.p.OwnModelID(c.model), now); t.After(full) {
 			full = t
 		}
 	}
@@ -2768,7 +2770,7 @@ func spendsCredits(p provider.Provider, a provider.Allowance) bool {
 // the subscription's credits.
 func (c candidate) creditsLast(now time.Time) bool {
 	acct := c.p.Account
-	if acct == nil || acct.UsageAgent() != "codex" || !provider.CodexCreditsLast(acct.User) || freeOnChatGPT(c.model, acct.Plan) {
+	if acct == nil || acct.UsageAgent() != "codex" || !provider.CodexCreditsLast(acct.User) || freeOnChatGPT(c.p.OwnModelID(c.model), acct.Plan) {
 		return false
 	}
 	return c.pastWindows(now)

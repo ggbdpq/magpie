@@ -361,3 +361,27 @@ func TestCapHoldsWithAPauseBeforeTheCheck(t *testing.T) {
 	t.Cleanup(func() { nearPlanned = nil })
 	TestCapHoldsUnderParallelSessions(t)
 }
+
+// Codex's auto-review the user lists by an id of their own (SetModelID)
+// spends nothing a usage cap keeps (#8709): an account within its cap is
+// not taken as near it for the review by that id, as it is not for
+// codex-auto-review, while its other models read as they did.
+func TestNearCapLeavesAListedAutoReviewOut(t *testing.T) {
+	codexSignedIn(t)
+	listCodexReviewAs(t, "review")
+	capUsage(t, map[string]float64{"me@example.com": 92})
+	acct := func(model string) candidate {
+		return candidate{p: provider.Provider{ID: "codex", AccountCaps: map[string]int{"me@example.com": 90},
+			Account: &provider.Account{Agent: "codex", User: "me@example.com", Plan: "plus"}}, model: model, rest: "codex"}
+	}
+	srv := New()
+	if _, _, near := srv.nearCapOf(acct("review"), time.Now()); near {
+		t.Fatal("the listed review id read as near its usage cap")
+	}
+	if _, _, near := srv.nearCapOf(acct("codex-auto-review"), time.Now()); near {
+		t.Fatal("codex-auto-review read as near its usage cap")
+	}
+	if _, _, near := srv.nearCapOf(acct("gpt-5.5"), time.Now()); !near {
+		t.Fatal("a paid model did not read as near its usage cap")
+	}
+}

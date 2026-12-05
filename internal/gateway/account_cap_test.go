@@ -299,3 +299,43 @@ func TestAccountCapHoldsAutoReviewOnAFreePlan(t *testing.T) {
 		t.Errorf("free plan: %d %s tried %q", rec.Code, rec.Body.String(), tried)
 	}
 }
+
+// Codex's auto-review the user lists by an id of their own (SetModelID) is
+// free on a ChatGPT sign-in all the same (#8709): an account past its
+// usage cap takes it by that id, as it takes codex-auto-review, while its
+// other models stay held.
+func TestAccountCapLetsAListedAutoReviewThrough(t *testing.T) {
+	codexSignedIn(t)
+	listCodexReviewAs(t, "review")
+	b := newResetBackend(t)
+	capUsage(t, map[string]float64{"me@example.com": 92})
+	if err := provider.SetAccountCap("codex", "me@example.com", 90); err != nil {
+		t.Fatal(err)
+	}
+	srv := New()
+	post := func(path, model string) (int, string) {
+		t.Helper()
+		b.mu.Lock()
+		b.tried = nil
+		b.mu.Unlock()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"`+model+`","stream":true,"input":"review this"}`))
+		req.Header.Set("Authorization", "Bearer chatgpt-token")
+		req.Header.Set("chatgpt-account-id", "acct-1")
+		srv.Handler().ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	for _, c := range []struct{ path, model string }{
+		{CodexPath + "/responses", "review"},
+		{"/v1/responses", "codex/review"},
+	} {
+		code, body := post(c.path, c.model)
+		if tried, _ := b.seen(); code != 200 || !strings.Contains(body, "pong") || tried != "acct-1" {
+			t.Errorf("%s %s: %d %s tried %q", c.path, c.model, code, body, tried)
+		}
+	}
+	code, body := post("/v1/responses", "codex/gpt-5.5")
+	if tried, _ := b.seen(); code != 429 || !strings.Contains(body, "usage cap reached") || tried != "" {
+		t.Errorf("gpt-5.5: %d %s tried %q", code, body, tried)
+	}
+}

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -52,6 +53,32 @@ func codexSignedIn(t *testing.T, spares ...string) {
 	// home within 30s would otherwise keep Codex's sign-in off the list
 	provider.ForgetAccounts()
 	t.Cleanup(provider.ForgetAccounts)
+}
+
+// listCodexReviewAs lists Codex's review model by the id the user gives it
+// (SetModelID), against a model list that has it, with Codex's base left
+// as it was for whatever the test asks next.
+func listCodexReviewAs(t *testing.T, id string) {
+	t.Helper()
+	ms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"models":[{"slug":"gpt-5.5","priority":1},{"slug":"codex-auto-review","priority":2}]}`))
+	}))
+	t.Cleanup(ms.Close)
+	was := provider.CodexBase
+	provider.CodexBase = ms.URL + "/backend-api/codex"
+	t.Cleanup(func() { provider.CodexBase = was })
+	// the list is fetched once (SetModelID goes by what magpie lists)
+	p, err := provider.Find("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := provider.SetModelID("codex/codex-auto-review", id); err != nil {
+		t.Fatal(err)
+	}
+	provider.CodexBase = was
 }
 
 // usedUp stands in for the ChatGPT backend with acct-1 out of its

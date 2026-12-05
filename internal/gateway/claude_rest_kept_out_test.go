@@ -207,3 +207,53 @@ func TestClaudeFamilyOutFullForThatFamily(t *testing.T) {
 		t.Fatalf("a Codex account full till %v", got)
 	}
 }
+
+// A Claude model the user lists by an id of their own (SetModelID) reaches
+// its family's limit by the vendor's own id: Claude Code's "You've reached
+// your Fable limit" is kept for that family and read back for the listed
+// id (#8709), and one model's limit does not rest the account whole.
+func TestClaudeFamilyLimitOnAListedID(t *testing.T) {
+	fresh(t)
+	// a Claude account signed in, so the provider is there to list by
+	// another id
+	home := os.Getenv("HOME")
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), mustJSON(map[string]any{"claudeAiOauth": map[string]any{
+		"accessToken": "tok-a", "refreshToken": "r", "expiresAt": time.Now().Add(8 * time.Hour).UnixMilli(), "subscriptionType": "max"}}), 0o600)
+	os.WriteFile(filepath.Join(home, ".claude.json"), mustJSON(map[string]any{
+		"oauthAccount": map[string]any{"emailAddress": "me@example.com", "accountUuid": "u-1"}}), 0o600)
+	provider.ForgetAccounts()
+	if err := provider.Save(provider.Provider{ID: "claude", Models: []string{"claude-fable-5-1", "claude-opus-5-5"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := provider.SetModelID("claude/claude-fable-5-1", "work-horse"); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	acct := func(model string) candidate {
+		return candidate{p: provider.Provider{ID: "claude", Account: &provider.Account{Agent: "claude", User: "me@example.com"}}, model: model, rest: "claude"}
+	}
+	body := []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"Claude Code: You've reached your Fable limit. Run /usage-credits to continue or switch models with /model."}}`)
+	r := s.restAfter(acct("work-horse"), http.StatusTooManyRequests, http.Header{}, body)
+	if r.Key != acct("work-horse").restID() {
+		t.Fatalf("Fable's limit rested %+v, want the listed model's", r)
+	}
+	// the entry is the family's alone: no whole-account rest, no said
+	if until, said, _ := keptOut(t, "me@example.com"); !until.IsZero() || said != "" {
+		t.Fatalf("one model's limit held the account out (%v %q)", until, said)
+	}
+	// kept for the family of the vendor's own id, read for the listed id
+	now := time.Now()
+	if got := acct("work-horse").full(now); !got.Equal(r.Until) {
+		t.Fatalf("work-horse full till %v, want the family's %v", got, r.Until)
+	}
+	if got := provider.ClaudeModelOutUntil("me@example.com", "claude-fable-5-1", now); !got.Equal(r.Until) {
+		t.Fatalf("the vendor's id held out till %v, want the rest's %v", got, r.Until)
+	}
+	if got := acct("claude-opus-5-5").full(now); !got.IsZero() {
+		t.Fatalf("Opus full till %v", got)
+	}
+	if got := provider.ClaudeModelOutUntil("me@example.com", "claude-opus-5-5", now); !got.IsZero() {
+		t.Fatalf("Opus held out till %v", got)
+	}
+}

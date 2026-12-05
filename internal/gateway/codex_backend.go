@@ -2032,7 +2032,7 @@ func (s *Server) codexReviewAfter(r *http.Request, p provider.Provider, model st
 // of Codex's own by its bare name, or one of magpie's ids; "" for any
 // other request, or a conversation magpie has seen no turn of.
 func (s *Server) codexReviewLead(r *http.Request, p provider.Provider, model string, body []byte) string {
-	if p.ID != "codex" || p.Account == nil || p.Account.Agent != "codex" || !strings.EqualFold(strings.TrimSpace(model), provider.CodexAutoReview) {
+	if p.ID != "codex" || p.Account == nil || p.Account.Agent != "codex" || !strings.EqualFold(p.OwnModelID(strings.TrimSpace(model)), provider.CodexAutoReview) {
 		return ""
 	}
 	lead, _, _ := s.codexLeads.lookup(r, body)

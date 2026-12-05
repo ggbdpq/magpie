@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -135,5 +136,31 @@ func TestCodexCreditsLastNotKept(t *testing.T) {
 	}
 	if readyForNew(pl.order, 1) {
 		t.Fatal("a new conversation may go to the one on its credits")
+	}
+}
+
+// Codex's auto-review the user lists by an id of their own (SetModelID)
+// counts in no window (#8709): an account set to spend its credits last,
+// with a window used up, is not put last for the review by that id, as it
+// is not for codex-auto-review, while its other models still are.
+func TestCreditsLastLeavesAListedAutoReviewOut(t *testing.T) {
+	codexSignedIn(t)
+	listCodexReviewAs(t, "review")
+	creditsUsage(t, map[string]float64{"me@example.com": 100}, "me@example.com")
+	if err := provider.SetCodexCreditsMode("me@example.com", provider.CreditsLast); err != nil {
+		t.Fatal(err)
+	}
+	acct := func(model string) candidate {
+		return candidate{p: provider.Provider{ID: "codex", Account: &provider.Account{Agent: "codex", User: "me@example.com", Plan: "plus"}}, model: model, rest: "codex/me@example.com"}
+	}
+	now := time.Now()
+	if acct("review").creditsLast(now) {
+		t.Fatal("the listed review id put last like a paid call")
+	}
+	if acct("codex-auto-review").creditsLast(now) {
+		t.Fatal("codex-auto-review put last like a paid call")
+	}
+	if !acct("gpt-5.5").creditsLast(now) {
+		t.Fatal("a paid model not put last")
 	}
 }

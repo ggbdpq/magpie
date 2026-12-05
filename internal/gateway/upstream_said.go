@@ -138,8 +138,8 @@ func vendorCode(b []byte) string {
 }
 
 // vendorRequestID is the id a vendor gave the failed request, for the
-// user to quote to it: the reply's Request-Id or X-Request-Id, else the
-// body's request_id (Anthropic's).
+// user to quote to it: the reply's Request-Id, X-Request-Id or a relay's
+// own (X-Oneapi-Request-Id), else the body's request_id (Anthropic's).
 func vendorRequestID(h http.Header, b []byte) string {
 	if id := requestID(h); id != "" {
 		return id

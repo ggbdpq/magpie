@@ -24,9 +24,12 @@ func keepMsg(s string) string {
 }
 
 // requestID is the id a vendor's reply gives the request, by the header
-// Anthropic (request-id) and everyone else (x-request-id) send it in.
+// Anthropic (request-id) and everyone else (x-request-id) send it in — and
+// a relay built on new-api its own, X-Oneapi-Request-Id, the one its log
+// names the key's calls and their charge by (#8454). A relay that passes
+// the vendor's own id through keeps that one first.
 func requestID(h http.Header) string {
-	for _, k := range []string{"Request-Id", "X-Request-Id"} {
+	for _, k := range []string{"Request-Id", "X-Request-Id", "X-Oneapi-Request-Id"} {
 		if v := strings.TrimSpace(h.Get(k)); v != "" {
 			return v
 		}

@@ -1138,6 +1138,8 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		bg.Go("provider.KeepRemoteListsFollowed", func() { provider.KeepRemoteListsFollowed(ctx) })
 		// and reads the group rate of each key of a relay given a top-up rate (@YIXIE233 on X)
 		bg.Go("provider.KeepKeyRatesRead", func() { provider.KeepKeyRatesRead(ctx) })
+		// and reads what each relay set to RelayCharge deducted for its keys' calls (#8454)
+		bg.Go("provider.KeepRelayChargesRead", func() { provider.KeepRelayChargesRead(ctx) })
 		// and keeps the community's plugins up to date, noting others' updates, and the Bun they run on
 		bg.Go("plugin.KeepUpdated", func() { plugin.KeepUpdated(ctx) })
 		bg.Go("plugin.KeepBunUpdated", func() { plugin.KeepBunUpdated(ctx) })

@@ -711,6 +711,14 @@ type Provider struct {
 	// rate in KeyPriceRates stands over it; an API not in it bills at the
 	// key's read rate or PriceRate (see endpoint_rate.go).
 	EndpointPriceRates map[string]float64 `json:"endpointPriceRates,omitempty"`
+	// RelayCharge is, for a relay built on new-api (#8454: a relay whose
+	// group ratios run 0.5 to 2.05 and route a key in its auto group per
+	// call), pricing each call at what the relay deducted for it, read
+	// from the key's /api/log/token by the call's X-Oneapi-Request-Id
+	// (relay_charge.go), instead of the official price times one rate —
+	// no rate of magpie's can say what an auto group's call cost. A call
+	// not yet matched, or whose relay tells nothing, prices as before.
+	RelayCharge bool `json:"relayCharge,omitempty"`
 	// AgentAccounts is the account or key, by its id (AccountIDs), each
 	// agent set to one uses alone, by the agent's id (nb5p on Discord: one
 	// relay key for Claude Code, another for Codex); an agent not in it
@@ -1690,6 +1698,7 @@ func save(p Provider, picked bool) error {
 	if err := store(f); err != nil {
 		return err
 	}
+	refreshRelayChargeGate()
 	if p.ID == "claude" {
 		// an account's proxy picked in the editor reaches Claude Code at
 		// once, not at the gateway's next look (#1807)

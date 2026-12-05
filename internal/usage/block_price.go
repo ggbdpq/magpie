@@ -15,10 +15,12 @@ const swapKnown = 64
 
 // rowProviderKey and rowEndpoint are the Texts of a row's provider key id
 // and endpoint (rowText's ProviderKeyID and Endpoint), which a key's and
-// an API's own price rates are read by.
+// an API's own price rates are read by; rowRequestID the request id its
+// vendor's reply gave, which a relay's own charge is read by (#8454).
 const (
 	rowEndpoint    = 12
 	rowProviderKey = 18
+	rowRequestID   = 11
 )
 
 // pricedAs is what a gateway call is priced as, the same for every call of
@@ -402,6 +404,19 @@ func (b *blockPricer) priceBlock(packed *rowChunk) (*rowChunk, *[]packedRow) {
 				p.Flags |= 1
 			}
 			continue
+		}
+		if provider.RelayChargesAsked() {
+			if c, ok := provider.RelayChargeCost(c.Strings[raw], c.Strings[c.text(p, rowProviderKey)], c.Strings[c.text(p, rowRequestID)]); ok {
+				// a call a relay set to RelayCharge deducted for costs what
+				// the relay says it deducted (#8454), as a reported call's
+				// does
+				if p.Tokens[0]+p.Tokens[1] > 0 {
+					p.Flags |= 1
+				}
+				p.Cost = c
+				p.Flags |= rowOwnCost
+				continue
+			}
 		}
 		p.Cost = 0
 		if got.price != nil && p.Tokens[0]+p.Tokens[1] > 0 {

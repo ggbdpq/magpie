@@ -614,8 +614,13 @@ var Periods = []Period{Today, Week, Month, All}
 // CostAt is what the call costs at a price: at the tier its input reaches,
 // its 1-hour cache writes at theirs, and at the hour it was made (an
 // off-peak price doubles at peak, Price.In). A reported call that said
-// what it cost costs that, at any price.
+// what it cost costs that, at any price. A call a relay set to RelayCharge
+// deducted for costs what the relay says it deducted (provider.RelayCharge
+// → RelayChargeCost), at any price.
 func (r Record) CostAt(p catalog.Price) float64 {
+	if c, ok := provider.RelayChargeCost(r.Provider, r.ProviderKeyID, r.RequestID); ok {
+		return c // the relay's own charge for the call (#8454)
+	}
 	if r.OwnCost != nil {
 		return *r.OwnCost // a reported call's own cost (#1874)
 	}

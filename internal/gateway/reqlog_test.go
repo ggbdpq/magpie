@@ -212,3 +212,34 @@ func TestErrorType(t *testing.T) {
 		}
 	}
 }
+
+// The id a call is matched by is the one its reply carried: the vendor's
+// own when it sent one (a relay passing it through included), else the
+// relay's own X-Oneapi-Request-Id, whose log names the key's calls and
+// their charge by it (#8454).
+func TestRequestIDHeader(t *testing.T) {
+	h := func(kv ...string) http.Header {
+		t.Helper()
+		out := http.Header{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			out.Set(kv[i], kv[i+1])
+		}
+		return out
+	}
+	for _, c := range []struct {
+		h    http.Header
+		want string
+	}{
+		{h: h("Request-Id", "plain", "X-Request-Id", "x1", "X-Oneapi-Request-Id", "one1"), want: "plain"},
+		{h: h("X-Request-Id", "x1", "X-Oneapi-Request-Id", "one1"), want: "x1"},
+		{h: h("x-oneapi-request-id", "one1"), want: "one1"},
+		{h: http.Header{}, want: ""},
+	} {
+		if got := requestID(c.h); got != c.want {
+			t.Errorf("%v: %q, want %q", c.h, got, c.want)
+		}
+	}
+	if got := requestID(http.Header{"X-Oneapi-Request-Id": {" one1 "}}); got != "one1" {
+		t.Errorf("padded: %q", got)
+	}
+}

@@ -1766,14 +1766,58 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		if hw != nil {
 			stopWatch = hw.watch()
 		}
+		ct := res.Header.Get("Content-Type")
 		if rest == "/responses" {
-			ct := res.Header.Get("Content-Type")
 			if ct == "" && streams { // the ChatGPT backend streams without saying so
 				ct = "text/event-stream"
 			}
 			sniff = newSniffer(provider.Responses, ct)
 		}
 		f, _ := out.(http.Flusher)
+		// a relayed stream the backend goes quiet on is kept alive, as a
+		// held try's is (keepQuiet): the compaction of a long conversation
+		// is one silent generation, and a proxy between Codex and magpie
+		// (NAT, Caddy) drops a connection no bytes cross — Codex's first
+		// unanswered TCP keepalive probe reset the turn before its summary
+		// came (#8877). Codex counts events only toward its stream idle
+		// timeout, never an SSE comment (agentQuietMost), so the backend's
+		// own keepalive event goes, which it sends on a quiet stream of
+		// its own. Only whole lines are appended on: the reply's last
+		// write may have stopped mid-line, and an event joined onto it is
+		// one the client can't parse (#2580). Past translatedQuietLongest
+		// the backend is judged gone, as keepThroughSilence judges one.
+		// What a write of the reply and a keepalive here cost the lively
+		// path is one lock and a clock read.
+		var keptMu sync.Mutex
+		heardAt, keptLine := time.Now(), true
+		stopKept := func() {}
+		if hw == nil && res.StatusCode < 400 && f != nil &&
+			(strings.HasPrefix(ct, "text/event-stream") || ct == "" && streams && strings.HasPrefix(rest, "/responses")) {
+			keptDone, keptOver := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(keptOver)
+				tick := time.NewTicker(keepaliveEvery)
+				defer tick.Stop()
+				for {
+					select {
+					case <-keptDone:
+						return
+					case <-tick.C:
+						keptMu.Lock()
+						quiet := time.Since(heardAt)
+						if quiet >= keepaliveEvery/2 && quiet < translatedQuietLongest && keptLine {
+							_, _ = io.WriteString(out, "event: keepalive\ndata: {\"type\":\"keepalive\"}\n\n")
+							f.Flush()
+						}
+						keptMu.Unlock()
+					}
+				}
+			}()
+			stopKept = func() {
+				close(keptDone)
+				<-keptOver
+			}
+		}
 		buf := make([]byte, 32<<10)
 		refusal = nil
 		readErr, writeErr, passed = nil, nil, 0
@@ -1794,15 +1838,20 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 				if res.StatusCode >= 400 && len(refusal) < 8<<10 {
 					refusal = append(refusal, buf[:n]...)
 				}
+				keptMu.Lock()
 				m, werr := out.Write(buf[:n])
+				if m > 0 {
+					heardAt, keptLine = time.Now(), buf[m-1] == '\n'
+				}
+				if werr == nil && f != nil {
+					f.Flush()
+				}
+				keptMu.Unlock()
 				passed += int64(m)
 				live.observe(buf[:m])
 				if werr != nil {
 					writeErr = werr
 					break
-				}
-				if f != nil {
-					f.Flush()
 				}
 			}
 			if err != nil {
@@ -1810,6 +1859,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			}
 		}
 		stopWatch()
+		stopKept()
 		if hw == nil {
 			break
 		}

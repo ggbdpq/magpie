@@ -106,15 +106,16 @@ type dryRun struct {
 }
 
 // draws is whether a call to model drew on the window that ran dry, by
-// ws, its card's windows. Antigravity's Claude & GPT pool running dry
-// left every Gemini call answered meanwhile looking paid from credits,
-// and the Gemini rows said "not enough data" though the account has no
-// credits (tmr11235 on X). A window the card no longer has may have
-// counted any call.
-func (d dryRun) draws(ws []provider.QuotaWindow, model string) bool {
+// ws, its card's windows, of the provider pid's. Antigravity's Claude &
+// GPT pool running dry left every Gemini call answered meanwhile looking
+// paid from credits, and the Gemini rows said "not enough data" though
+// the account has no credits (tmr11235 on X). A window the card no
+// longer has may have counted any call. A call is counted by either id
+// of its model (CountsAsListed).
+func (d dryRun) draws(ws []provider.QuotaWindow, model, pid string) bool {
 	for _, w := range ws {
 		if w.Family == "" && w.LineName() == d.line {
-			return w.CountsIn(ws, model)
+			return w.CountsAsListed(ws, model, pid)
 		}
 	}
 	return true
@@ -264,8 +265,9 @@ func windowHolds(qs []provider.SubscriptionQuota, now, first time.Time, priceOf 
 			acct = to
 		}
 		var runs []runKey
+		pid, _, _ := strings.Cut(acct, "\x00")
 		for i, d := range dry[acct] {
-			if !d.holds(r.Time) || !d.draws(cards[acct], r.Model) {
+			if !d.holds(r.Time) || !d.draws(cards[acct], r.Model, pid) {
 				continue
 			}
 			k := runKey{acct, i}
@@ -276,7 +278,7 @@ func windowHolds(qs []provider.SubscriptionQuota, now, first time.Time, priceOf 
 		}
 		for _, s := range byAccount[acct] {
 			b := want[s]
-			if r.Time.Before(b.start) || r.Time.After(b.end) || !qs[s.q].Windows[s.w].CountsIn(qs[s.q].Windows, r.Model) {
+			if r.Time.Before(b.start) || r.Time.After(b.end) || !qs[s.q].Windows[s.w].CountsAsListed(qs[s.q].Windows, r.Model, qs[s.q].Provider) {
 				continue
 			}
 			inRun[s] = append(inRun[s], runs...)

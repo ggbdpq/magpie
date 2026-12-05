@@ -1477,7 +1477,7 @@ func routedAllowance(agent, user string, q SubscriptionQuota, now time.Time) (Al
 	if len(a) == 0 {
 		return nil, false
 	}
-	return a.restartedBy(resetRunsOut(agent, user, q.Windows, q.Resets)), true
+	return a.restartedBy(resetRunsOut(agent, user, q.Windows, q.Resets)).countingAs(modelIDsOf(q.Provider)), true
 }
 
 // allowanceOf keeps the windows that can stop an account.
@@ -1570,6 +1570,40 @@ func allowanceOf(ws []QuotaWindow, now time.Time) Allowance {
 		}
 	}
 	return a
+}
+
+// countingAs is a whose windows count a model by either of its ids — the
+// id the user lists it by, the vendor's own behind it (countsAs): a
+// window bound to the vendor's own id counts the id it is listed by too,
+// and a window bound by its own list counts a model by the vendor's id
+// behind the listed one. A quota group's window, bound by the listed id,
+// matches as before, and with no ids given a is unchanged. Routing reads
+// an allowance by the id its request comes by (#8710: yinwu01).
+func (a Allowance) countingAs(ids localIDs) Allowance {
+	if ids.none() || len(a) == 0 {
+		return a
+	}
+	out := make(Allowance, len(a))
+	for i, l := range a {
+		if l.Model != "" && l.matches == nil {
+			if listed, ok := ids.local[l.Model]; ok {
+				own := l.Model
+				l.Model = ""
+				l.matches = func(model string) bool { return strings.Contains(model, own) || strings.Contains(model, listed) }
+			}
+		} else if l.matches != nil {
+			base := l.matches
+			l.matches = func(model string) bool {
+				if base(model) {
+					return true
+				}
+				own := ids.ownOf(model)
+				return own != model && base(own)
+			}
+		}
+		out[i] = l
+	}
+	return out
 }
 
 // capLimits are the windows of a that count model, each with the windows

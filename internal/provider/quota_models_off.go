@@ -169,6 +169,15 @@ func (w QuotaWindow) countsAs(ws []QuotaWindow, model string, ids localIDs) bool
 	return ok && w.CountsIn(ws, local)
 }
 
+// CountsAsListed is countsAs for callers outside the package: whether w,
+// one of ws, counts a call of model by either of its ids — the id the
+// user lists it by, the vendor's own behind it — of the provider pid's
+// models (SetModelID). The ledger's window holds read the calls by the
+// id magpie served them under (#8710: yinwu01).
+func (w QuotaWindow) CountsAsListed(ws []QuotaWindow, model, pid string) bool {
+	return w.countsAs(ws, model, modelIDsOf(pid))
+}
+
 // cardModels are the models of q's account, p's: every one the provider
 // lists or the user picked (all), and which of them it serves: picked for
 // the provider, when the user picked (Models, Select none), and for the

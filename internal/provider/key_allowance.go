@@ -391,9 +391,10 @@ func keyCardTag(p Provider) string {
 }
 
 // keyAllowanceOf is the allowance routing goes by from ws, p's key's
-// windows read at now: each counts the models that draw on it (paidOnly).
+// windows read at now: each counts the models that draw on it (paidOnly),
+// by either id of each model (countingAs).
 func keyAllowanceOf(p Provider, ws []QuotaWindow, now time.Time) Allowance {
-	return allowanceOf(p.paidOnly(ws), now)
+	return allowanceOf(p.paidOnly(ws), now).countingAs(p.ids())
 }
 
 // paidOnly is ws, p's key's plan windows, each made to count only the

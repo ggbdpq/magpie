@@ -35,12 +35,15 @@ import (
 // Other vendors hold a request to a cap of their own and say so in their
 // own words (#6849): 100milionseek "At most 8 images per request
 // (MAX_IMAGES)." and Coarena "A request may carry at most 8 images.", the
-// vendor's name first. Those are learned the same way, by provider and
-// model, whatever id the user gave the provider: the words name the
-// vendor. A cap the user sets on a provider (Provider.MaxImages, for all
-// its models or for one) needs no refusal to know, and is fitted before
-// the first request is sent; a refusal naming a smaller one still lowers
-// it, since a request over it can't be served.
+// vendor's name first, and Mistral "Total number of images exceeds the
+// maximum allowed of 8." without naming itself (zai-glm-5-4's, Fnw-quqi,
+// #9002) — words that say the cap and the images plain, whoever says
+// them. Those are learned the same way, by provider and model, whatever
+// id the user gave the provider: the words name the vendor. A cap the
+// user sets on a provider (Provider.MaxImages, for all its models or for
+// one) needs no refusal to know, and is fitted before the first request
+// is sent; a refusal naming a smaller one still lowers it, since a
+// request over it can't be served.
 //
 // A request under the cap, and one to a provider with none set or
 // learned, goes as it came.
@@ -59,6 +62,7 @@ var imageCapWords = []imageCapRefusal{
 	{lazyre.New(`(?i)too many images: maximum allowed for model \S+ is (\d+)`), true},
 	{lazyre.New(`100milionseek: At most (\d+) images per request \(MAX_IMAGES\)`), false},
 	{lazyre.New(`Coarena: A request may carry at most (\d+) images\.`), false},
+	{lazyre.New(`(?i)Total number of images exceeds the maximum allowed of (\d+)`), false},
 }
 
 // imageOverCap stands where an image over the cap was left out. It goes

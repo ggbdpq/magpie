@@ -204,9 +204,11 @@ a line fails only its own call (#7306): a plugin's error text, an RPC result.
   smaller of the user's `MaxImages` (by model id, `"*"` for all; the
   editor's Advanced › Images per request, `magpie provider set <id>
   max-images=8 max-images.<model>=10`) and the one a 400 taught that
-  provider's model: Copilot's words on a Copilot account, and
-  100milionseek's and Coarena's own words, which name their vendor, on any
-  provider. Every image counts, those in a tool_result too. An image the
+  provider's model: Copilot's words on a Copilot account;
+  100milionseek's and Coarena's own words, which name their vendor; and
+  Mistral's image refusal ("Total number of images exceeds the maximum
+  allowed of N.", zai-glm-5-4's says 8, #9002), which names no vendor
+  but says the cap plain, all on any provider. Every image counts, those in a tool_result too. An image the
   request carries again byte for byte is left out where it came earlier
   first (`imageShownLater`, the latest copy kept); then the oldest go,
   with every earlier copy of one; the latest user message's are kept, and

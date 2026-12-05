@@ -13,6 +13,19 @@ import (
 
 const mistralTooMany = `{"object":"error","message":"Total number of images exceeds the maximum allowed of 20.","type":"invalid_request_error","param":null,"code":null}`
 
+// mistralTooMany8 is Mistral's refusal of a request past 8 images, as
+// zai-glm-5-4's says it (Fnw-quqi, #9002).
+const mistralTooMany8 = `{"object":"error","message":"Total number of images exceeds the maximum allowed of 8.","type":"invalid_request_error","param":null,"code":null}`
+
+// mistralImageRefuse8 answers as Mistral does a request past 8 images for
+// the model whose 400 names that count.
+func mistralImageRefuse8(body []byte) (int, string) {
+	if bytes.Count(body, []byte(`data:image/png`)) > 8 {
+		return 400, mistralTooMany8
+	}
+	return 0, ""
+}
+
 // mistralImageRefuse answers as Mistral does a request with more than 20
 // images (regain4125 on X).
 func mistralImageRefuse(body []byte) (int, string) {
@@ -37,9 +50,11 @@ func chatShots(n int) string {
 	return b.String()
 }
 
-func responsesShots(n int) string {
+func responsesShots(n int) string { return responsesShotsOf("m1", n) }
+
+func responsesShotsOf(model string, n int) string {
 	var b strings.Builder
-	b.WriteString(`{"model":"m1","stream":false,"input":[`)
+	b.WriteString(fmt.Sprintf(`{"model":%q,"stream":false,"input":[`, model))
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			b.WriteString(",")
@@ -163,5 +178,73 @@ func TestMistralImageLimitKeepsPrefix(t *testing.T) {
 	// the cut moves at 21, 31, 41 and 51 shots
 	if moved != 4 {
 		t.Fatalf("prefix changed on %d of 40 turns, want 4", moved)
+	}
+}
+
+// zai-glm-5-4 on Mistral takes 8 images, and its 400 says so (Fnw-quqi,
+// #9002); mistralImageLimit holds a request to 20 alone. A turn over the
+// model's cap is refused once, the cap learned from those words
+// (image_cap.go), and the same turn asked again with its oldest images
+// left out, the latest user message's kept; the next turn is fitted
+// before it is sent.
+func TestMistralImageCapLearned(t *testing.T) {
+	f := &fake{t: t, reply: chatSSEReply("OK"), refuse: mistralImageRefuse8}
+	up := setup(t, provider.Chat, f)
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"zai-glm-5-4"},
+		Preset: "mistral", Chat: up.URL + "/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	if code, body := postTo(t, s, "/v1/chat/completions", imageChat("zai-glm-5-4", 10, 1)); code != 200 {
+		t.Fatalf("the turn failed: %d %s", code, body)
+	}
+	if f.calls != 2 {
+		t.Fatalf("asked %d times, want 2: the refusal and the turn again", f.calls)
+	}
+	if n := bytes.Count(f.got, []byte(`data:image/png`)); n != 8 {
+		t.Errorf("asked again with %d images, want 8", n)
+	}
+	if sent := string(f.got); strings.Contains(sent, "SHOT00") || strings.Contains(sent, "SHOT01") ||
+		!strings.Contains(sent, "SHOT09") || !strings.Contains(sent, "SHOT90") {
+		t.Errorf("not the oldest left out, the latest kept: %s", sent)
+	}
+	if code, body := postTo(t, s, "/v1/chat/completions", imageChat("zai-glm-5-4", 10, 1)); code != 200 {
+		t.Fatalf("the next turn failed: %d %s", code, body)
+	}
+	if f.calls != 3 {
+		t.Errorf("asked %d times over two turns, want 3: the next turn fitted at once", f.calls)
+	}
+	if n := bytes.Count(f.got, []byte(`data:image/png`)); n != 8 {
+		t.Errorf("the next turn sent %d images, want 8", n)
+	}
+}
+
+// A Studio key's Responses request over zai-glm-5-4's 8 images is refused
+// once on Responses, the cap learned from the 400's words (#9002), and
+// the turn asked again there with its oldest images left out;
+// mistralImagesOver holds a Responses request to 20 alone.
+func TestMistralResponsesImageCapLearned(t *testing.T) {
+	defer provider.MistralKeyKindForTest("studio-key", "api")()
+	f := &fake{t: t, reply: responsesWholeOK, ctype: "application/json", refuse: mistralImageRefuse8}
+	mistralUp(t, f, "studio-key")
+	p, err := provider.Find("fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Models = []string{"zai-glm-5-4"}
+	if err := provider.Save(*p); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := postTo(t, New(), "/v1/responses", responsesShotsOf("zai-glm-5-4", 11)); code != 200 {
+		t.Fatalf("the turn failed: %d %s", code, body)
+	}
+	if f.calls != 2 {
+		t.Fatalf("asked %d times, want 2: the refusal and the turn again", f.calls)
+	}
+	if n := bytes.Count(f.got, []byte(`data:image/png`)); n != 8 {
+		t.Errorf("asked again with %d images, want 8", n)
+	}
+	if f.path != "/v1/responses" {
+		t.Errorf("asked again on %s, want Responses", f.path)
 	}
 }

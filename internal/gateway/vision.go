@@ -374,6 +374,9 @@ type sight struct {
 	text string
 	by   string // the model that described it: model, or one in its place
 	err  error
+	// cut says the description was cut at the describing model's output
+	// limit: it is served saying so, and kept for nobody (#9071)
+	cut bool
 	// answered means the model call is over, even while a successful inline
 	// description is still being saved. Cancellation must not stop that save.
 	answered   bool
@@ -543,24 +546,27 @@ func (s *Server) describeKeyed(ctx context.Context, model, src, key string) (tex
 
 // see describes the image for e, on work, which ends when no one waits.
 func (s *Server) see(work context.Context, e *sight, model, src, key string) {
-	text, by, err := s.describeWith(work, model, src, visionSystem, "Describe this image.")
+	text, by, cut, err := s.describeWith(work, model, src, visionSystem, "Describe this image.")
 	s.sightMu.Lock()
 	e.text, e.by, e.err = text, by, err
+	e.cut = cut
 	e.answered = true
-	if err != nil {
-		// a failure isn't kept: the next request asks again
+	if err != nil || cut {
+		// a failure isn't kept: the next request asks again. Nor is a
+		// description cut at the output limit: it goes on saying so, and
+		// the next request asks again for one that came whole (#9071)
 		s.forgetSightLocked(key, e)
 	}
 	s.sightMu.Unlock()
 
-	if err == nil && e.persistent {
+	if err == nil && !cut && e.persistent {
 		// Persist before releasing the waiters: an immediate restart must
 		// find this description. A write failure only loses that saving.
 		s.saveSight(key, text, by)
 	}
 
 	s.sightMu.Lock()
-	if err == nil && s.sights[key] == nil {
+	if err == nil && !cut && s.sights[key] == nil {
 		// answered as the last to wait went (or while it was being saved):
 		// kept for the next, as before
 		s.keepSightLocked(key, e)
@@ -634,16 +640,17 @@ const visionTries = 3
 // asked only once it fails, and the Routing view's row of the one that
 // answered names the one asked before it and why (CallFor.Instead). A
 // model out of its allowance isn't asked in another's place. A request
-// its agent canceled asks no other.
-func (s *Server) describeWith(ctx context.Context, model, src, system, text string) (said, by string, err error) {
+// its agent canceled asks no other. One cut at the describing model's
+// output limit is served saying so, and kept for nobody (Podwarden, #9071).
+func (s *Server) describeWith(ctx context.Context, model, src, system, text string) (said, by string, cut bool, err error) {
 	deadline := time.Now().Add(visionWaitMost)
 	tried := []string{model}
 	var fails []visionTry
 	ask, askCtx := model, ctx
 	for {
-		said, err = s.askVisionWith(askCtx, ask, src, system, text, time.Until(deadline))
+		said, cut, err = s.askVisionWith(askCtx, ask, src, system, text, time.Until(deadline))
 		if err == nil {
-			return said, ask, nil
+			return said, ask, cut, nil
 		}
 		fails = append(fails, visionTry{ask, err})
 		if ctx.Err() != nil || len(tried) >= visionTries || !time.Now().Before(deadline) {
@@ -666,7 +673,7 @@ func (s *Server) describeWith(ctx context.Context, model, src, system, text stri
 		tried = append(tried, next)
 		ask = next
 	}
-	return "", model, visionFailed(fails)
+	return "", model, false, visionFailed(fails)
 }
 
 // visionTry is a model asked about an image, and why it didn't answer.
@@ -717,15 +724,18 @@ func describingInstead(ctx context.Context, failed, first string, err error) con
 // askVision asks model through the gateway itself, as a client would, what
 // the image at src shows.
 func (s *Server) askVision(ctx context.Context, model, src string) (string, error) {
-	return s.askVisionWith(ctx, model, src, visionSystem, "Describe this image.", visionWaitMost)
+	said, _, err := s.askVisionWith(ctx, model, src, visionSystem, "Describe this image.", visionWaitMost)
+	return said, err
 }
 
 // askVisionWith asks model about the image at src: system, and the user's
 // text beside the image. most is how long it may take, the waits for a
-// slot or a resting provider with it: what describeWith has left.
-func (s *Server) askVisionWith(ctx context.Context, model, src, system, text string, most time.Duration) (string, error) {
+// slot or a resting provider with it: what describeWith has left. A reply
+// cut at the describing model's output limit comes back cut, saying so:
+// whoever waits reads it, and it is kept for nobody (Podwarden, #9071).
+func (s *Server) askVisionWith(ctx context.Context, model, src, system, text string, most time.Duration) (string, bool, error) {
 	if err := autoSpent(model); err != nil {
-		return "", err
+		return "", false, err
 	}
 	ctx, cancel := sideDeadline(context.WithValue(ctx, describingKey{}, true), "image description", visionTimeout, most)
 	defer cancel()
@@ -751,7 +761,7 @@ func (s *Server) askVisionWith(ctx context.Context, model, src, system, text str
 	body, _ := json.Marshal(req)
 	r, err := http.NewRequestWithContext(ownAsk(magpieChose(ctx)), http.MethodPost, "http://magpie/v1/chat/completions", nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("User-Agent", VisionAgent)
@@ -766,6 +776,7 @@ func (s *Server) askVisionWith(ctx context.Context, model, src, system, text str
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Error *struct {
 			Message string `json:"message"`
@@ -774,28 +785,34 @@ func (s *Server) askVisionWith(ctx context.Context, model, src, system, text str
 	parsed := json.Unmarshal(w.Body.Bytes(), &out) == nil
 	if parsed && w.Code < 300 && out.Error == nil && len(out.Choices) > 0 {
 		if said := strings.TrimSpace(out.Choices[0].Message.Content); said != "" {
+			if out.Choices[0].FinishReason == "length" {
+				// the describer spent its output limit on this: it goes on
+				// saying so, and it is kept for nobody — the next request
+				// asks again for one that came whole (Podwarden, #9071)
+				return said + "\n\n[The image's description was cut at the describing model's output limit.]", true, nil
+			}
 			// a description that came whole is kept, though what asked
 			// for it ended as it came: it was paid for
-			return said, nil
+			return said, false, nil
 		}
 	}
 	if t, ok := sideTimeout(ctx); ok {
-		return "", t
+		return "", false, t
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return "", false, ctx.Err()
 	}
 	if !parsed {
-		return "", fmt.Errorf("%d, not an answer", w.Code)
+		return "", false, fmt.Errorf("%d, not an answer", w.Code)
 	}
 	if w.Code >= 300 || out.Error != nil {
 		msg := http.StatusText(w.Code)
 		if out.Error != nil && out.Error.Message != "" {
 			msg = out.Error.Message
 		}
-		return "", errors.New(msg)
+		return "", false, errors.New(msg)
 	}
-	return "", errors.New("no description")
+	return "", false, errors.New("no description")
 }
 
 // seenBody is the body with each of its images described by model in its

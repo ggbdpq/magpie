@@ -133,7 +133,7 @@ func (s *Server) visionMCPRun(r *http.Request, image, prompt string) (string, er
 	if prompt == "" {
 		said, _, err = s.describe(ctx, model, src)
 	} else {
-		said, _, err = s.describeWith(ctx, model, src, visionAskSystem, prompt)
+		said, _, _, err = s.describeWith(ctx, model, src, visionAskSystem, prompt)
 	}
 	if err != nil {
 		if r.Context().Err() == nil {

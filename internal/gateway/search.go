@@ -1259,7 +1259,8 @@ func (s *Server) searchWith(ctx context.Context, p provider.Provider, model, que
 				CitedText string `json:"cited_text"`
 			} `json:"citations"`
 		} `json:"content"`
-		Error *struct {
+		StopReason string `json:"stop_reason"`
+		Error      *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -1325,6 +1326,12 @@ func (s *Server) searchWith(ctx context.Context, p provider.Provider, model, que
 			return "", nil, fmt.Errorf("%s/%s %w", p.ID, model, errNotSearched)
 		}
 		return "", nil, fmt.Errorf("%s/%s %w", p.ID, model, errFoundNothing)
+	}
+	if out.StopReason == "max_tokens" {
+		// the searcher spent its output limit on this: the cut text goes on
+		// saying so, or it and its sources read as a whole answer
+		// (Podwarden, #9071)
+		said += "\n\n[The search result was cut at the searcher's output limit.]"
 	}
 	if len(sources) > 0 && len(sources) <= 20 {
 		said += "\n\nSources:\n" + strings.Join(sources, "\n")

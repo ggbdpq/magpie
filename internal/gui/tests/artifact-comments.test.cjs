@@ -74,6 +74,8 @@ async function fakeMagpie(t, lang) {
   const threads = [], calls = [], streams = new Set(), dests = [];
   // slow.ms holds each list's answer back, as a busy magpie does
   const slow = { ms: 0 };
+  // the newest version, as a publish while nobody watches would leave it
+  const state = { version: 1 };
   let n = 0;
   const now = () => new Date().toISOString();
   const find = (id) => threads.find((th) => th.id === id);
@@ -118,7 +120,7 @@ async function fakeMagpie(t, lang) {
         const th = find(c.thread);
         switch (c.op) {
           case "list": {
-            const v = { threads, version: 1, agent, me: author };
+            const v = { threads, version: state.version, agent, me: author };
             return slow.ms ? setTimeout(() => ok(v), slow.ms) : ok(v);
           }
           case "can": return ok({ can: "available" });
@@ -158,7 +160,7 @@ async function fakeMagpie(t, lang) {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return {
     base: `http://127.0.0.1:${server.address().port}`,
-    threads, calls, dests, slow,
+    threads, calls, dests, slow, state, streams,
     // the agent's answer, as artifacts_send posts it
     finish(id, text) {
       const th = find(id);
@@ -187,6 +189,15 @@ const pop = (page) => page.locator(".pop.in").last();
 const asked = (page) => page.locator(".pop.save.in[role=alertdialog]");
 // what the shell wrote for the page (the viewer's own posts have send set)
 const writes = (site) => site.calls.filter((c) => c.by === "shell" && c.c.send === undefined && ["create", "reply", "resolve", "delete"].includes(c.c.op));
+// waits for what only magpie's side knows, as the streams come and go
+const until = (fn, why) => new Promise((resolve, reject) => {
+  const start = Date.now();
+  (function tick() {
+    try { if (fn()) return resolve(); } catch (_) {}
+    if (Date.now() - start > 10000) return reject(new Error(why));
+    setTimeout(tick, 50);
+  })();
+});
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(`the viewer comments on the page in comment mode (${engine})`, async (t) => {
@@ -563,6 +574,32 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.getByRole("button", { name: "Comments", exact: true }).click();
     const d = await page.locator(".drawer").boundingBox();
     assert.ok(d.width <= 360, "the list fits");
+  });
+
+  test(`a hidden tab lets its stream go and catches up when shown (${engine})`, async (t) => {
+    const { site, page } = await open(t, engine);
+    // the shell's stream is up
+    await until(() => site.streams.size === 1, "the shell's stream never came up");
+    // hidden, as a background tab is: it lets its stream go, so one of
+    // the origin's six HTTP/1.1 connections is the next tab's (#9043)
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await until(() => site.streams.size === 0, "the stream is still open while the tab is hidden");
+    // a version is published while nobody watches
+    site.state.version = 2;
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await until(() => site.streams.size === 1, "the stream never came back");
+    // and what was said while hidden reaches it: the newest version
+    // reloads the page the shell frames
+    await until(() => site.dests.length === 3, "the shell never asked what it missed");
+    assert.deepEqual(site.dests, ["document", "iframe", "iframe"], "the page reloaded to the version it missed");
   });
 
   const WORDS = { zh: ["添加评论", "还没有评论"], "zh-TW": ["新增留言", "還沒有留言"], ja: ["コメントを追加", "コメントはまだありません"], de: ["Kommentare hinzufügen", "Noch keine Kommentare"] };

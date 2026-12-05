@@ -117,7 +117,8 @@
       agent = j.agent || { can: "no_session" };
       me = j.me || "";
       render();
-    }, function () {}).then(function () { if (loading === p) loading = null; });
+      return j;
+    }, function () {}).then(function (j) { if (loading === p) loading = null; return j; });
     loading = p;
     return p;
   }
@@ -1555,20 +1556,41 @@
   addEventListener("resize", drawPins);
 
   // -- changes ----------------------------------------------------------
-  function listen() {
+  var es = null;
+  function sawVersion(n) {
+    if (!n || n <= latest) return;
+    latest = n;
+    // a page that follows its versions reloads itself
+    if (!C.pinned && !pageFollows) frame.src = C.src;
+  }
+  // what was said while no one was listening: the threads again, and the
+  // newest version, for the server only tells a fresh stream what
+  // happens from now on
+  function catchUp() {
+    load().then(function (j) { if (j) sawVersion(j.version); });
+  }
+  function listen(sync) {
     if (!window.EventSource) return;
-    var es = new EventSource(C.api + "/shell?t=" + encodeURIComponent(C.token));
+    if (es) return;
+    es = new EventSource(C.api + "/shell?t=" + encodeURIComponent(C.token));
+    es.onopen = function () { if (sync) { sync = false; catchUp(); } };
     es.onmessage = function (e) {
       var d;
       try { d = JSON.parse(e.data); } catch (x) { return; }
       if (d.comments) load();
-      if (d.version > latest) {
-        latest = d.version;
-        // a page that follows its versions reloads itself
-        if (!C.pinned && !pageFollows) frame.src = C.src;
-      }
+      sawVersion(d.version);
     };
   }
+  // the browser keeps six HTTP/1.1 connections to an origin, and a tab
+  // no one sees still holds its stream, which is one of them for as
+  // long as it is around: six artifacts open, and the next one waits
+  // forever for its page (#9043). Hidden, the stream is let go; shown,
+  // it is taken again, and what was said meanwhile is asked for.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      if (es) { es.close(); es = null; }
+    } else listen(true);
+  });
   load();
   listen();
 })

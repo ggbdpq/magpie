@@ -144,3 +144,62 @@ func TestGroupFailsOverCommandCodesBare400(t *testing.T) {
 		}
 	}
 }
+
+// numesModalities400 is a relay's answer to a request its model serves no
+// modality of (aqiu817's #7037 usage, 21 of them in three days): the
+// request's shape is whole, and a member whose model takes the modalities
+// may answer it.
+const numesModalities400 = `{"error":{"message":"request requires unsupported input or output modalities; change the input or requested output modalities"}}`
+
+// crowllmParams400 is another relay's word for the same kind of refusal
+// (aqiu817's #7037 usage, 4 of them).
+const crowllmParams400 = `{"error":{"message":"Invalid request parameters. Please verify your request payload."}}`
+
+// A member refusing the request's modalities, or its payload without naming
+// what of it, hands the request to the group's next one, asked once, and
+// doesn't rest for it: which modality or parameter the member won't take is
+// its own, and its other requests may pass (#7037: a group of 19 ended on
+// numes on 21 turns in three days, on crowllm 4, the 15-20 members after
+// them never asked). WorkBuddy's bare word of the same kind is its overflow
+// saying nothing of length (unsaidStatus), told as a prompt too long, and
+// never failed over.
+func TestGroupFailsOverAModalityRefusal(t *testing.T) {
+	fresh(t)
+	a := &scripted{replies: []reply{{400, "", numesModalities400}}}
+	b := &scripted{replies: []reply{{200, "", chatOK}}}
+	scriptedOn(t, "numes", provider.Chat, a)
+	scriptedOn(t, "b", provider.Chat, b)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"numes/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	for i := 1; i <= 2; i++ {
+		code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+		if code != 200 || !strings.Contains(body, "hello") || a.n != i || b.n != i {
+			t.Fatalf("request %d: %d %s (numes %d, b %d)", i, code, body, a.n, b.n)
+		}
+	}
+	r := s.trace.routes[len(s.trace.routes)-1]
+	if len(r.Tries) != 2 || r.Tries[0].Status != 400 || r.Tries[0].Fail != failShape || r.Tries[0].Rest != nil {
+		t.Fatalf("tries %+v", r.Tries)
+	}
+
+	for _, x := range []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{400, numesModalities400, true},
+		{400, crowllmParams400, true},
+		{400, `{"error":{"message":"Invalid request parameters"}}`, false},
+		{400, `{"error":{"message":"Invalid parameter: messages.3.content"}}`, false},
+		{200, numesModalities400, false},
+	} {
+		if got := retryable(x.status, []byte(x.body)); got != x.want {
+			t.Errorf("retryable(%d, %s) = %v", x.status, x.body, got)
+		}
+		if got := shapeRefused(x.status, []byte(x.body)); got != x.want {
+			t.Errorf("shapeRefused(%d, %s) = %v", x.status, x.body, got)
+		}
+	}
+}

@@ -78,7 +78,10 @@ func copilotRefused(ctx context.Context, app copilotApp, model string, status in
 	if copilotRefusedAt[app.Token] == nil {
 		copilotRefusedAt[app.Token] = map[string]time.Time{}
 	}
-	copilotRefusedAt[app.Token][model] = time.Now()
+	// wall time alone, the monotonic reading stripped: Go's monotonic
+	// clock pauses while the machine sleeps, and a refusal kept against
+	// it lasted a laptop's night long past copilotRefusedFor (#9852)
+	copilotRefusedAt[app.Token][model] = time.Now().Round(0)
 	copilotRefusedMu.Unlock()
 	if !auto {
 		return false
@@ -93,9 +96,46 @@ func copilotRefused(ctx context.Context, app copilotApp, model string, status in
 }
 
 // copilotRefuses reports whether the account was refused model lately.
+// at is wall time alone (copilotRefused), so Since reads the wall clock:
+// the hours a sleep pauses the monotonic clock count against it too.
 func copilotRefuses(token, model string) bool {
 	copilotRefusedMu.Lock()
 	defer copilotRefusedMu.Unlock()
 	at, ok := copilotRefusedAt[token][model]
 	return ok && time.Since(at) < copilotRefusedFor
+}
+
+// copilotRefusedForget lets go every refusal of the account, and says
+// whether it had one. The user's own fetch of the models calls it (Fetch
+// models again, Refresh, magpie sync): the list just fetched is what the
+// account is served now, so a refusal of a while ago says nothing — a
+// model the plan still lacks is noted again on the request Copilot
+// refuses it in. A listing magpie begins itself (the hourly one,
+// copilot_pool.go) is not the user's, and lets a Student plan's refusals
+// stand across it (#371, #9852).
+func copilotRefusedForget(token string) bool {
+	copilotRefusedMu.Lock()
+	defer copilotRefusedMu.Unlock()
+	_, had := copilotRefusedAt[token]
+	delete(copilotRefusedAt, token)
+	return had
+}
+
+// copilotServed lets a refusal of model for the account go: the backend
+// answered the model, so what the refusal named doesn't hold — a
+// transient model_not_supported is seen right by the model's next
+// success (#9852). Says whether it had one.
+func copilotServed(token, model string) bool {
+	copilotRefusedMu.Lock()
+	defer copilotRefusedMu.Unlock()
+	m := copilotRefusedAt[token]
+	if m == nil {
+		return false
+	}
+	_, had := m[model]
+	delete(m, model)
+	if len(m) == 0 {
+		delete(copilotRefusedAt, token)
+	}
+	return had
 }

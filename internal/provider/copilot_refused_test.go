@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/plugin"
 )
 
 // copilot371Models is a Copilot Student account's /models as #371 measured
@@ -233,5 +234,161 @@ func TestCopilotAutoRefusedPicksAnother(t *testing.T) {
 	// gateway's to mend, not noted
 	if copilotRefused(ctx, copilotApp{Token: "gho_x"}, "gpt-4o", 400, []byte(`{"error":{"message":"model gpt-4o is not accessible via the /chat/completions endpoint","code":"unsupported_api_for_model"}}`)) || copilotRefuses("gho_x", "gpt-4o") {
 		t.Fatal("a wrong endpoint taken for a refused model")
+	}
+}
+
+// #9852: a refusal is kept against the wall clock, not the monotonic one.
+// Go's monotonic clock pauses while the machine sleeps, and a refusal
+// recorded on it lasted a laptop's night long past copilotRefusedFor —
+// the model stayed hidden for days of wall time. The time recorded is
+// wall time alone, so the hours slept count against the refusal, and 6
+// wall hours end it.
+func TestCopilotRefusedTTLIsWallClock(t *testing.T) {
+	p, up := student371Provider(t, false)
+	if code := up.send(t, context.Background(), p, `{"model":"gpt-5.6-luna","messages":[]}`); code != 400 {
+		t.Fatalf("gpt-5.6-luna: %d", code)
+	}
+	if !copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("the refusal was not noted")
+	}
+	at := copilotRefusedAt["gho_x"]["gpt-5.6-luna"]
+	if at != at.Round(0) {
+		t.Fatalf("the refusal is kept against the monotonic clock (recorded %v): the hours the machine sleeps don't count against it, and gpt-5.6-luna stays hidden past 6 wall hours", at)
+	}
+	// 7 wall hours after it was recorded — the monotonic clock, which the
+	// sleep paused, moved none — the model is served again
+	copilotRefusedMu.Lock()
+	copilotRefusedAt["gho_x"]["gpt-5.6-luna"] = at.Round(0).Add(-copilotRefusedFor - time.Hour)
+	copilotRefusedMu.Unlock()
+	if copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("gpt-5.6-luna still refused 7 wall hours after it was noted")
+	}
+}
+
+// #9852: the editor's Fetch models again fetched the list Copilot answers
+// now, and the models it answers stayed hidden all the same: the refusal
+// was left standing. The user's own fetch lets it go — the list just
+// fetched is what the account is served now — and a model the plan still
+// lacks is noted again on the request Copilot refuses it in. A listing
+// magpie begins itself (the hourly one) is not the user's, and lets a
+// Student plan's refusals stand across it (#371).
+func TestCopilotRefusedFetchModelsAgainServes(t *testing.T) {
+	p, up := student371Provider(t, false)
+	if code := up.send(t, context.Background(), p, `{"model":"gpt-5.6-luna","messages":[]}`); code != 400 {
+		t.Fatalf("gpt-5.6-luna: %d", code)
+	}
+	if !copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("the refusal was not noted")
+	}
+	// Fetch models again: the user's own refresh
+	if _, err := p.Fetch(plugin.UserRefresh(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("Fetch models again left gpt-5.6-luna refused, though Copilot's /models answered it just now")
+	}
+	if !slices.Contains(modelIDs(p.Available()), "gpt-5.6-luna") {
+		t.Fatal("gpt-5.6-luna still not listed after Fetch models again")
+	}
+	// noted again on the next request Copilot refuses it in
+	if code := up.send(t, context.Background(), p, `{"model":"gpt-5.6-luna","messages":[]}`); code != 400 {
+		t.Fatalf("gpt-5.6-luna: %d", code)
+	}
+	if !copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("gpt-5.6-luna's refusal was not noted again")
+	}
+	// a listing magpie begins itself (the hourly one) is not the user's
+	if _, err := p.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !copilotRefuses("gho_x", "gpt-5.6-luna") {
+		t.Fatal("a listing magpie began itself let a Student plan's refusal go")
+	}
+}
+
+// #9852: a 200 OK the account served for a model it had been refused
+// didn't lift the refusal: /v1/models and the editor kept hiding a model
+// Copilot was answering. The model's next success lets the refusal go.
+func TestCopilotRefusedServedIsLetGo(t *testing.T) {
+	p, _ := student371Provider(t, false)
+	copilotRefused(context.Background(), copilotApp{Token: "gho_x"}, "gpt-4.1", 400, []byte(`{"error":{"message":"The requested model is not supported.","code":"model_not_supported"}}`))
+	if !copilotRefuses("gho_x", "gpt-4.1") {
+		t.Fatal("the refusal was not noted")
+	}
+	if slices.Contains(modelIDs(p.Available()), "gpt-4.1") {
+		t.Fatal("gpt-4.1 listed while refused")
+	}
+	// the model, served: Copilot answers it now
+	r := probe(context.Background(), p, Chat, p.Chat+"/chat/completions", []byte(`{"model":"gpt-4.1","messages":[]}`), "gpt-4.1", testWait)
+	if !r.OK {
+		t.Fatalf("gpt-4.1 not served: %d %q", r.Status, r.Error)
+	}
+	if copilotRefuses("gho_x", "gpt-4.1") {
+		t.Fatal("gpt-4.1 still refused, though the backend answered it 200 just now")
+	}
+	if !slices.Contains(modelIDs(p.Available()), "gpt-4.1") {
+		t.Fatal("gpt-4.1 still not listed after the backend answered it")
+	}
+}
+
+// #9852: the editor lists a model the account is refused as gone, and a
+// save made there wrote the user's picks out of providers.json for good.
+// A pick the refusal hides stays picked: the save of the picks as the
+// editor shows them keeps it, and it is served again once the refusal is
+// over. A pick the user unticked themselves was visible, and isn't kept.
+func TestCopilotRefusedPicksStayPickedAtSave(t *testing.T) {
+	p, up := student371Provider(t, false)
+	p.Models = []string{"gpt-5.6-sol", "gpt-5.6-terra"}
+	if err := SavePicks(p); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Find(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(q.Models, []string{"gpt-5.6-sol", "gpt-5.6-terra"}) {
+		t.Fatalf("saved picks %q", q.Models)
+	}
+	// Copilot refuses both a while (a transient model_not_supported)
+	for _, m := range []string{"gpt-5.6-sol", "gpt-5.6-terra"} {
+		if code := up.send(t, context.Background(), p, `{"model":"`+m+`","messages":[]}`); code != 400 {
+			t.Fatalf("%s: %d", m, code)
+		}
+	}
+	// the editor, showing the list as it is now, saves the picks it
+	// shows: the refused two are hidden, so the draft the GUI sends
+	// doesn't have them
+	editor := *q
+	editor.Models = nil
+	if err := SavePicks(editor); err != nil {
+		t.Fatal(err)
+	}
+	q, err = Find(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(q.Models, []string{"gpt-5.6-sol", "gpt-5.6-terra"}) {
+		t.Fatalf("providers.json lost the user's picks to the save: %q", q.Models)
+	}
+	for _, m := range []string{"gpt-5.6-sol", "gpt-5.6-terra"} {
+		if !slices.Contains(q.PickedFrom, m) {
+			t.Fatalf("%s no longer in the list it was picked from %q", m, q.PickedFrom)
+		}
+	}
+	// once the refusal is over, the picks are served again
+	copilotRefusedMu.Lock()
+	for m, at := range copilotRefusedAt["gho_x"] {
+		copilotRefusedAt["gho_x"][m] = at.Round(0).Add(-copilotRefusedFor - time.Hour)
+	}
+	copilotRefusedMu.Unlock()
+	q, err = Find(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := modelIDs(q.Exposed())
+	for _, m := range []string{"gpt-5.6-sol", "gpt-5.6-terra"} {
+		if !slices.Contains(got, m) {
+			t.Fatalf("%s not served once its refusal was over: %q", m, got)
+		}
 	}
 }

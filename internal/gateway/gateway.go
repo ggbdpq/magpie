@@ -8075,6 +8075,9 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 			s.network.heardNet() // the network is up (offline.go)
 			// a Remote magpie on a LAN answered (lan_reach.go)
 			noteReach(p, true)
+			// a model the backend answered is one it serves: a refusal of
+			// it a while ago is let go (provider.NoteServed, #9852)
+			p.NoteServed(body, res.StatusCode)
 		}
 	}()
 	// a way of a key's request that asks outside serve's tries waits for

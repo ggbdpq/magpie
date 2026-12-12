@@ -1199,6 +1199,9 @@ func (p Provider) ownRequests(ctx context.Context, kind string) context.Context 
 // (ysm119 on Discord: "no answer", and no error to find anywhere).
 func probe(ctx context.Context, p Provider, proto Protocol, url string, body []byte, model string, wait time.Duration) Result {
 	r := probeRetried(ctx, p, proto, url, body, model, wait)
+	// the model the vendor answered is one it serves: a refusal of it a
+	// while ago is let go (NoteServed, #9852)
+	p.NoteServed(body, r.Status)
 	if r.Account == "" {
 		r.Account = p.testedAccount()
 	}

@@ -116,6 +116,10 @@ type Account struct {
 	// is one the account was refused (copilot_refused.go); and on a ZCode
 	// account on the Start Plan: whether it is one only the Coding Plan has.
 	unusable func(model string) bool
+	// served is set on a Copilot account: a reply its backend answered in
+	// the 200s for a body, to let go a refusal of the body's model
+	// (copilot_refused.go) — a model served is one the account can call.
+	served func(sent []byte, status int)
 	// listedOnly is set on a ChatGPT account: the backend serves none of
 	// the models its list leaves out ("The 'gpt-5.5' model is not
 	// supported when using Codex with a ChatGPT account", #4772), so a
@@ -344,6 +348,17 @@ func (p Provider) Retry(ctx context.Context, sent []byte, status int, body []byt
 		return false
 	}
 	return p.Account.retry(p.Via(ctx), bodyModel(sent), status, body)
+}
+
+// NoteServed is a reply the account's backend answered with status in the
+// 200s for the body sent: a model served is one the account can call,
+// whatever a refusal of it said earlier, so a transient model_not_supported
+// (Copilot's, copilot_refused.go) is let go by the model's next success.
+func (p Provider) NoteServed(sent []byte, status int) {
+	if p.Account == nil || p.Account.served == nil || status < 200 || status >= 300 {
+		return
+	}
+	p.Account.served(sent, status)
 }
 
 // Explain is the error a refusal is passed on as: msg, with what the
@@ -1963,11 +1978,33 @@ func copilotProvider(app copilotApp, plan string) Provider {
 		return copilotRefused(ctx, app, model, status, body)
 	}
 	acct.unusable = func(model string) bool { return copilotRefuses(app.Token, model) }
+	acct.served = func(sent []byte, status int) {
+		// the body is read only while a refusal stands to be cleared: a
+		// request's body is read whole for it, and no reply pays that
+		// with none noted (#9852)
+		copilotRefusedMu.Lock()
+		none := len(copilotRefusedAt[app.Token]) == 0
+		copilotRefusedMu.Unlock()
+		if none {
+			return
+		}
+		if model := bodyModel(sent); model != "" && copilotServed(app.Token, model) {
+			// the catalog reads held build again at once (hold.go)
+			Changed()
+		}
+	}
 	acct.explain = copilotExplain
 	acct.fetch = func(ctx context.Context) ([]catalog.Model, error) {
 		ms, err := copilotModels(ctx, app)
 		if err != nil {
 			return nil, err
+		}
+		// the user's own refresh (Fetch models again, Refresh, magpie
+		// sync) has the list just fetched, so a refusal of a while ago
+		// is let go (#9852); a listing magpie begins itself is not the
+		// user's, and lets a Student plan's refusals stand (#371)
+		if plugin.UserRefreshed(ctx) && copilotRefusedForget(app.Token) {
+			Changed()
 		}
 		// with what the other accounts' plans add (copilot_pool.go)
 		ms = copilotPoolModels(ctx, acct.User, ms)

@@ -627,7 +627,7 @@ func ProvidersAsking(ctx context.Context, ids ...string) ([]Provider, error) {
 	scope.widen(nil, nil, append(slices.Collect(maps.Keys(provScope.ask)), ids...))
 	provMu.Unlock()
 	args := listingArgs(scope)
-	if userRefresh(ctx) && len(ids) > 0 {
+	if UserRefreshed(ctx) && len(ids) > 0 {
 		args["refresh"] = slices.Compact(slices.Sorted(slices.Values(ids)))
 		if typed := typedOptionsOf(ctx, ids); len(typed) > 0 {
 			args["typed"] = typed
@@ -707,8 +707,8 @@ func typedOptionsOf(ctx context.Context, ids []string) map[string]map[string]boo
 	return out
 }
 
-// userRefresh is whether ctx is the user's own refresh (UserRefresh).
-func userRefresh(ctx context.Context) bool {
+// UserRefreshed is whether ctx is the user's own refresh (UserRefresh).
+func UserRefreshed(ctx context.Context) bool {
 	v, _ := ctx.Value(refreshKey{}).(bool)
 	return v
 }

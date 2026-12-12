@@ -1850,6 +1850,23 @@ func save(p Provider, picked bool) error {
 		was = &f.Providers[i]
 		hadCards = keyCardsSaved(*was)
 	}
+	// picks the account is refused for a while (copilot_refused.go) are
+	// hidden from the editor's list (ExposedOf), and a save made there —
+	// of the picks as it shows them, or of another setting's — would
+	// write them out of providers.json for good (#9852): what the user
+	// picked and the refusal hides stays picked, and is served again
+	// once the refusal is over. One the user unticked was visible, and
+	// isn't refused; one set aside the vendor's list dropped (Delisted);
+	// Select none says none.
+	if picked && !p.ServesNone() && was != nil {
+		if q, err := Find(p.ID); err == nil && q.Account != nil && q.Account.unusable != nil {
+			for _, id := range was.Models {
+				if !slices.Contains(p.Models, id) && !slices.Contains(was.Delisted, id) && q.Account.unusable(id) {
+					p.Models = append(p.Models, id)
+				}
+			}
+		}
+	}
 	p.Models, p.Delisted = goneKeptAside(p, was)
 	p.PickedFrom = listedWith(p, was, picked)
 	p.Delisted = delistedWith(p, was)
@@ -2034,6 +2051,17 @@ func listedWith(p Provider, was *Provider, picked bool) []string {
 	if was != nil && len(ids) > 0 && len(delistedWith(p, was)) > 0 {
 		for _, id := range was.PickedFrom {
 			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	// picks the account is refused for a while (#9852) were in the list
+	// they were picked from: they stay there while the refusal hides
+	// them, or a save made under it would say they were picked from a
+	// list that didn't have them
+	if picked && was != nil && from.Account != nil && from.Account.unusable != nil {
+		for _, id := range was.PickedFrom {
+			if !slices.Contains(ids, id) && from.Account.unusable(id) {
 				ids = append(ids, id)
 			}
 		}

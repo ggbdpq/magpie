@@ -3390,12 +3390,13 @@ type weighing struct {
 
 	tokens map[string]float64 // least used: tokens each served lately
 
-	// free is each seat's model costing nothing there, by rest key: filled
-	// only when the routing weighs by it (routes.Strategy.ByFree)
+	// free is each seat's model costing nothing there, by restID (a
+	// group's heads can be two models on one key): filled only when the
+	// routing weighs by it (routes.Strategy.ByFree)
 	free map[string]bool
 
 	// expires is when each free seat's quota is first lost (routes.Expires),
-	// by rest key: filled only when the routing weighs by plan
+	// by restID: filled only when the routing weighs by plan
 	// (routes.Strategy.ByPlan, Free quota by expiry), a paid seat's too
 	// when it weighs by price as well (Free, then cheapest)
 	expires map[string]time.Time
@@ -3658,7 +3659,7 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		wg.free = map[string]bool{}
 		for i, c := range cs {
 			free := c.p.FreeModel(c.model)
-			seats[i].Free, wg.free[c.rest] = free, free
+			seats[i].Free, wg.free[c.restID()] = free, free
 		}
 	}
 	if st.ByPlan {
@@ -3672,13 +3673,13 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		for i, c := range cs {
 			seats[i].FreePlan = c.p.Account != nil && provider.FreePlan(c.p.Account.Plan) || wg.lefts[c.allowanceKey()].freePlan
 			if seats[i].FreePlan {
-				wg.free[c.rest] = true
+				wg.free[c.restID()] = true
 			}
 			// and a paid one's too where its price is weighed with it
 			// (Free, then cheapest: of two alike, the soonest lost first)
-			if wg.free[c.rest] || st.ByPrice {
+			if wg.free[c.restID()] || st.ByPrice {
 				if t := routes.Expires(seats[i]); !t.IsZero() {
-					wg.expires[c.rest] = t
+					wg.expires[c.restID()] = t
 				}
 			}
 		}

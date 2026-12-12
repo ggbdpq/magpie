@@ -817,9 +817,9 @@ func weighed(c candidate, p provider.Provider, wg weighing, fallback bool, from 
 		w.Tokens = wg.tokens[c.rest]
 	}
 	if wg.free != nil {
-		w.Free = wg.free[c.rest]
+		w.Free = wg.free[c.restID()]
 	}
-	if t, ok := wg.expires[c.rest]; ok {
+	if t, ok := wg.expires[c.restID()]; ok {
 		w.Expires = &t
 	}
 	if sp, ok := wg.speed[c.restID()]; ok {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -229,6 +230,113 @@ func TestFxEfforts(t *testing.T) {
 	}
 	if _, ok := levels("think/deep"); !ok {
 		t.Errorf("a later fx given no levels:\n%s", readFile(path))
+	}
+}
+
+// A reasoning_efforts added by hand to a model's entry in fx's
+// model_metadata stays through a sync (#9896): magpie rebuilds the
+// metadata from its catalog, and a model whose vendor list names no levels
+// gets none, so the levels added by hand were gone at the next sync and fx
+// sent no effort for the model again. Keys magpie writes are its own; a
+// model gone from the catalog is taken out; a settings file that can't be
+// read is unknown, not empty, and no sync writes over it.
+func TestFxKeepsTheUsersHandAddedEfforts(t *testing.T) {
+	home := keptEffortHome(t)
+	path := filepath.Join(home, ".fx", "settings.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	version := "0.0.16" // the reporter's fork: parses reasoning_efforts, its version string lags the gate
+	was := fxVersion
+	fxVersion = func(string) string { return version }
+	t.Cleanup(func() { fxVersion = was })
+
+	a := fx(home)
+	if err := a.Field("model").Set("magpie/think/deep"); err != nil {
+		t.Fatal(err)
+	}
+	meta := func() map[string]map[string]any {
+		t.Helper()
+		var s struct {
+			Providers map[string]struct {
+				ModelMetadata map[string]map[string]any `json:"model_metadata"`
+			} `json:"providers"`
+		}
+		if err := json.Unmarshal([]byte(readFile(path)), &s); err != nil {
+			t.Fatalf("%v\n%s", err, readFile(path))
+		}
+		return s.Providers[magpieID].ModelMetadata
+	}
+	levels := func(m map[string]any) any {
+		e, ok := m["reasoning_efforts"]
+		if !ok {
+			return nil
+		}
+		return e
+	}
+	if ms := meta(); ms["think/deep"] == nil || levels(ms["think/deep"]) != nil {
+		t.Fatalf("fx 0.0.16 given levels: %v", ms["think/deep"])
+	}
+
+	// the user adds fx's levels by hand for a model magpie writes none
+	// for, and a key fx takes that magpie never writes
+	handEfforts := []string{"low", "high", "xhigh"}
+	if err := edit.SetJSON(path,
+		edit.KV{Path: "providers.magpie.model_metadata.think/deep.reasoning_efforts", Value: handEfforts},
+		edit.KV{Path: "providers.magpie.model_metadata.think/deep.note", Value: "hand"},
+		edit.KV{Path: "providers.magpie.model_metadata.gone/old", Value: map[string]any{}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := a.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ms := meta()
+	deep := ms["think/deep"]
+	if deep == nil {
+		t.Fatal("think/deep gone from the metadata")
+	}
+	if got := levels(deep); got == nil {
+		t.Errorf("the hand-added reasoning_efforts was stripped by the sync:\n%s", readFile(path))
+	} else if l, ok := got.([]any); !ok || len(l) != 3 || l[0] != "low" || l[2] != "xhigh" {
+		t.Errorf("the hand-added reasoning_efforts was rewritten: %v", got)
+	}
+	if deep["note"] != "hand" {
+		t.Errorf("the key magpie never writes was stripped:\n%s", readFile(path))
+	}
+	if deep["supports_tool_use"] != true {
+		t.Errorf("magpie's own parts of the entry: %v", deep)
+	}
+	if ms["gone/old"] != nil {
+		t.Errorf("a model gone from the catalog stayed:\n%s", readFile(path))
+	}
+	if ms["think/wide"] == nil || levels(ms["think/wide"]) != nil {
+		t.Errorf("a model without hand-added keys changed: %v", ms["think/wide"])
+	}
+
+	// an fx that reads the levels gets magpie's: the key is magpie's
+	// where it writes it
+	version = "0.0.18"
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	got := levels(meta()["think/wide"])
+	o, ok := got.(map[string]any)
+	if !ok || o["medium"] == nil {
+		t.Errorf("fx 0.0.18 given no levels: %v", got)
+	}
+
+	// a settings file that can't be parsed is unknown, not empty: the
+	// sync neither writes over it nor says it did
+	corrupt := []byte(`{"providers": {"magpie":`)
+	if err := os.WriteFile(path, corrupt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatalf("a corrupt settings file: %v", err)
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, corrupt) {
+		t.Errorf("a corrupt settings file was written over:\n%s", b)
 	}
 }
 

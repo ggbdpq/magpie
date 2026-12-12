@@ -285,14 +285,89 @@ func fxProviderAt(cur, v1 string, efforts bool) map[string]any {
 // write, and a tool_choice_mode, which magpie writes "send" and the user
 // may turn to "omit" (src/core/config/configured_provider.zig); a sync wrote
 // both away on every start, as T3 Code's did (#2030). Its protocol,
-// address, auth and model_metadata are magpie's; auth is written whole, as
-// fx refuses an env beside type none.
+// address, auth and the model list of its model_metadata are magpie's; auth
+// is written whole, as fx refuses an env beside type none.
 func fxKept(path string, want map[string]any) any {
 	key := "providers." + magpieID
 	if mode, ok := edit.GetJSON(path, key+".tool_choice_mode"); ok && (mode == "omit" || mode == "send") {
 		want["tool_choice_mode"] = mode
 	}
-	return theirsKept(path, key, func() any { return want }, "model_metadata", "auth")()
+	return theirsKept(path, key, func() any { return fxMetadataKept(path, want) }, "model_metadata", "auth")()
+}
+
+// fxMetadataKept is want with each model's entry in fx's model_metadata
+// carrying what the user added to it: magpie rebuilds the metadata from its
+// catalog, and fx reads keys of a model's entry magpie doesn't write — a
+// reasoning_efforts added by hand for a model whose vendor list names no
+// levels was gone at the next sync (#9896), and fx sent no effort for it
+// again. Keys magpie writes are want's; a model gone from the catalog is
+// magpie's alone and goes, as the whole metadata did. A reasoning_efforts
+// magpie wrote itself — an object of levels, the only shape it writes — is
+// taken back when magpie stops writing levels (the version gate took it
+// back, or the model's levels went): an fx the gate holds must never be
+// left a file it refuses, so one of no known version or older gets none.
+// Anything else in the entry, a hand-added level list among them, is the
+// user's. A settings file that can't be read or parsed is unknown, not
+// empty: want is returned as it is.
+func fxMetadataKept(path string, want map[string]any) map[string]any {
+	cur, ok := edit.GetJSON(path, "providers."+magpieID+".model_metadata")
+	if !ok {
+		return want
+	}
+	var have map[string]json.RawMessage
+	if json.Unmarshal([]byte(cur), &have) != nil || have == nil {
+		return want
+	}
+	b, err := json.Marshal(want["model_metadata"])
+	if err != nil {
+		return want
+	}
+	var wm map[string]json.RawMessage
+	if json.Unmarshal(b, &wm) != nil || wm == nil {
+		return want
+	}
+	for id, w := range wm {
+		h, ok := have[id]
+		if !ok {
+			continue
+		}
+		var hm, wmm map[string]json.RawMessage
+		if json.Unmarshal(h, &hm) != nil || hm == nil || json.Unmarshal(w, &wmm) != nil || wmm == nil {
+			continue
+		}
+		if _, written := wmm["reasoning_efforts"]; !written {
+			if re, ok := hm["reasoning_efforts"]; ok && magpieEfforts(re) {
+				delete(hm, "reasoning_efforts")
+			}
+		}
+		if m, err := json.Marshal(mergeTheirs(hm, wmm, nil)); err == nil {
+			wm[id] = m
+		}
+	}
+	if b, err := json.Marshal(wm); err == nil {
+		want["model_metadata"] = json.RawMessage(b)
+	}
+	return want
+}
+
+// magpieEfforts says whether raw is reasoning_efforts as magpie writes it:
+// an object of levels, each asked as its reasoning_effort. A hand-added
+// one of another shape (a list, fx takes those too) is the user's.
+func magpieEfforts(raw json.RawMessage) bool {
+	var levels map[string]json.RawMessage
+	if json.Unmarshal(raw, &levels) != nil || levels == nil {
+		return false
+	}
+	for _, v := range levels {
+		var e map[string]any
+		if json.Unmarshal(v, &e) != nil || e == nil {
+			return false
+		}
+		if _, ok := e["reasoning_effort"]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // what fx says after a change (notice.go)

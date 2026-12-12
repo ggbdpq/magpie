@@ -1272,7 +1272,10 @@ func hashes(b backup.Bundle) map[string]string {
 		"library":   h(lib),
 	}
 	if b.SignIns != nil { // as before them, without them
-		out["signins"] = h(b.SignIns.Hashes())
+		// the stay and local lists are part of the sign-ins a snapshot
+		// carries (#9862): a sign-in to a rotating plugin alone changes
+		// nothing in the records, and still has to go up
+		out["signins"] = h([]any{b.SignIns.Hashes(), b.SignIns.Stay, b.SignIns.Local})
 	}
 	if b.Memory != nil { // as before it, without it
 		out["memory"] = b.Memory.Hash()
@@ -2267,8 +2270,14 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		merged.SignIns, plan, shared = provider.MergeSignIns(local.SignIns, theirs, st.SignIns)
 		merged.SignIns = merged.SignIns.With(held)
 		if !plan.Empty() {
-			if _, err := provider.ApplySignIns(plan); err != nil {
+			res, err := provider.ApplySignIns(plan)
+			if err != nil {
 				return fmt.Errorf("bringing in the sign-ins: %w", err)
+			}
+			// what came from the snapshot's stay and local lists says
+			// itself in the status; this says what was signed in here
+			if res.Added+res.Updated > 0 {
+				log.Printf("sync: sign-ins: %d added, %d updated here", res.Added, res.Updated)
 			}
 			if local, err = collect(c); err != nil {
 				return err

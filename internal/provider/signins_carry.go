@@ -460,8 +460,10 @@ func newer(a, b signInRec) bool { return !a.at.IsZero() && !b.at.IsZero() && a.a
 // for none known. Of an account on both sides, the one renewed later goes
 // on (when neither says, the side that changed since prev); one gone from
 // a side since prev was removed there, and goes from the other, unless it
-// changed there since. It gives what goes up, what to do here, and what
-// goes up's hashes.
+// changed there since. The stay and local lists of both sides go on with
+// the snapshot (#9862), this computer's own winning where both name one;
+// Moved, an export's move, never rides a merge. It gives what goes up,
+// what to do here, and what goes up's hashes.
 func MergeSignIns(local, remote *SignIns, prev map[string]string) (*SignIns, SignInPlan, map[string]string) {
 	lr, rr := local.records(), remote.records()
 	plan := SignInPlan{seen: map[string]string{}}
@@ -527,6 +529,16 @@ func MergeSignIns(local, remote *SignIns, prev map[string]string) (*SignIns, Sig
 	case remote != nil:
 		out.Codex = remote.Codex
 	}
+	// the lists naming who is signed in where travel with the snapshot
+	// from both sides (#9862): the computer that receives it learns which
+	// providers are signed in there, instead of the accounts looking lost.
+	// There is nothing to sign in to from a name, so they make no writes.
+	if local != nil {
+		out.Stay, out.Local = putList(out.Stay, local.Stay), putList(out.Local, local.Local)
+	}
+	if remote != nil {
+		out.Stay, out.Local = putList(out.Stay, remote.Stay), putList(out.Local, remote.Local)
+	}
 	// a computer joining: Codex, signed out here, is signed in to the
 	// account it was on elsewhere. Only then: one signed out of it here
 	// later stays signed out
@@ -535,6 +547,23 @@ func MergeSignIns(local, remote *SignIns, prev map[string]string) (*SignIns, Sig
 	}
 	sort.Slice(plan.put, func(i, j int) bool { return plan.put[i].id < plan.put[j].id })
 	return out, plan, hashes
+}
+
+// putList is m with side's entries put in where m lacks them: in a merged
+// snapshot or a put-back, the side that had the list first keeps its
+// entries, and the other side's fill in beside them (#9862). Lists that
+// aren't there on either side stay nil.
+func putList(m, side map[string]string) map[string]string {
+	for id, name := range side {
+		if _, ok := m[id]; ok {
+			continue
+		}
+		if m == nil {
+			m = map[string]string{}
+		}
+		m[id] = name
+	}
+	return m
 }
 
 // RestoreSignIns puts a backup's sign-ins in: those not here are added,

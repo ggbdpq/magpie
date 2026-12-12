@@ -744,7 +744,13 @@ switch that anyone with the file and the passphrase can use those accounts.
   out one an older file carried, so a sync neither sends nor takes one
   and a Restore writes none. Each computer signs in to them itself
   (`TestCollectSignInsLeavesARotatingSignInOut`,
-  `TestKnownRotatingSignInsStayWithNoPluginListed`). The file names them
+  `TestKnownRotatingSignInsStayWithNoPluginListed`). A sync's snapshot
+  names them as well (#9862, LingYingNX): the stay and local lists travel
+  with what `MergeSignIns` puts up, both sides' entries kept, and the
+  sign-ins part of the part hashes covers them, so signing in to a
+  rotating plugin alone still goes up
+  (`TestSyncSignInsCarryStayAndLocal`, `TestMergeSignInsCarriesStayAndLocal`).
+  The file names them
   (`SignIns.Stay`, id → the plugin's name), and both ends say so:
   Export's answer (`signInsStay`) and `magpie backup` list them, and
   `RestoreSignIns` lists those not signed in here (`SignInsResult.Stay`,
@@ -805,7 +811,8 @@ switch that anyone with the file and the passphrase can use those accounts.
   fine). `CollectSignIns` names its subscription in `SignIns.Local`
   rather than `Stay`, `MoveSignIns` leaves it here, and the export's line
   (`signInsLocal`) and the import's (`SignInsResult.Local`) say to sign in
-  on the other computer with the browser or that computer's app. One
+  on the other computer with the browser or that computer's app. A sync's
+  snapshot names it with `Stay` (above, #9862). One
   moved by an older file is still put in, and named the same way
   (`TestAppTakenSignInsStay`, `sync-signins.test.cjs`).
 - **Sealed:** a backup or export seals them with the rest of the file. An
@@ -832,9 +839,12 @@ switch that anyone with the file and the passphrase can use those accounts.
   (`SyncState.SignIns`, [`MergeSignIns`](../../internal/provider/signins_carry.go)):
   the later renewal wins; a record one side removed is removed on the other
   only when that side still has it as of the last sync; otherwise the side
-  that changed since wins, this computer when both did. `ApplySignIns`
+  that changed since wins, this computer when both did. The stay and local
+  lists (above) go with what goes up, from both sides, this computer's
+  entries winning where both name one (#9862); an export's move never
+  rides a merge. `ApplySignIns`
   checks each row's hash again before it writes, so a renewal in between
-  is kept. A computer with the tick off sends no sign-ins, so the others
+  is kept, and what it signed in here is said in sync's log. A computer with the tick off sends no sign-ins, so the others
   remove nothing for it; turning it off, a Restore or a replaced server
   file clears the record of the last sync. An account used on two computers
   can be signed out on one when the other renews its refresh token, and the
@@ -848,7 +858,10 @@ switch that anyone with the file and the passphrase can use those accounts.
   `MergeSignIns`, the preview and a Restore, so the server's are never put
   in and none here is removed for being missing there. `syncOnce` puts the
   server's ones back with `With`, so the computers that sync them keep
-  them. An id names its `-plugin` sign-ins too. The choice is this
+  them. The stay and local lists go the same way, with the subscription
+  whose sign-ins they name: `Except` takes an entry out with them, `With`
+  puts back what this computer doesn't name already (#9862). An id names
+  its `-plugin` sign-ins too. The choice is this
   computer's: the setup text doesn't carry it, and a setup without it
   leaves nothing out (`TestSyncSignInsExcept`, `TestSignInsExcept`,
   `sync-signins-except.test.cjs`; `magpie webdav set sign-ins-except=claude`).

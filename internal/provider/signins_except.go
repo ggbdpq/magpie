@@ -17,8 +17,11 @@ import (
 
 // Except splits s by subscription: kept is s without the sign-ins of the
 // subscriptions named in except (provider ids, a built-in's or its
-// plugin's, either naming both), held is theirs alone. With none named,
-// kept is s itself and held nil; a nil s gives nil for both.
+// plugin's, either naming both), held is theirs alone. The stay and local
+// lists go with the side their sign-ins go to, so a snapshot split this
+// way still says which providers are signed in where (#9862); Moved, an
+// export's move, rides by its plugin-auth.json key's provider. With none
+// named, kept is s itself and held nil; a nil s gives nil for both.
 func (s *SignIns) Except(except []string) (kept, held *SignIns) {
 	if s == nil || len(except) == 0 {
 		return s, nil
@@ -50,14 +53,47 @@ func (s *SignIns) Except(except []string) (kept, held *SignIns) {
 	} else {
 		kept.Codex = s.Codex
 	}
-	if len(held.Logins) == 0 && held.Plugins == nil && held.Codex == "" {
+	// the lists are keyed by provider id; Moved by its plugin-auth.json key
+	for id, name := range s.Stay {
+		to := kept
+		if out[id] {
+			to = held
+		}
+		if to.Stay == nil {
+			to.Stay = map[string]string{}
+		}
+		to.Stay[id] = name
+	}
+	for id, name := range s.Local {
+		to := kept
+		if out[id] {
+			to = held
+		}
+		if to.Local == nil {
+			to.Local = map[string]string{}
+		}
+		to.Local[id] = name
+	}
+	for k, raw := range s.Moved {
+		to := kept
+		if out[plugin.ProviderOf(k)] {
+			to = held
+		}
+		if to.Moved == nil {
+			to.Moved = map[string]json.RawMessage{}
+		}
+		to.Moved[k] = raw
+	}
+	if len(held.Logins) == 0 && held.Plugins == nil && held.Codex == "" && held.Stay == nil && held.Local == nil && held.Moved == nil {
 		held = nil
 	}
 	return kept, held
 }
 
 // With is s with held's sign-ins put back beside its own, as Except took
-// them out: held's plugins and Codex only where s has none of its own.
+// them out: held's plugins and Codex only where s has none of its own,
+// and held's stay and local entries only where s doesn't name the
+// provider already (#9862). Moved is put back as Plugins' are.
 func (s *SignIns) With(held *SignIns) *SignIns {
 	if held == nil {
 		return s
@@ -66,6 +102,7 @@ func (s *SignIns) With(held *SignIns) *SignIns {
 	if s != nil {
 		out.Logins, out.Codex = append(out.Logins, s.Logins...), s.Codex
 		out.Plugins = maps.Clone(s.Plugins)
+		out.Stay, out.Local, out.Moved = maps.Clone(s.Stay), maps.Clone(s.Local), maps.Clone(s.Moved)
 	}
 	out.Logins = append(out.Logins, held.Logins...)
 	for k, raw := range held.Plugins {
@@ -79,6 +116,17 @@ func (s *SignIns) With(held *SignIns) *SignIns {
 	}
 	if out.Codex == "" {
 		out.Codex = held.Codex
+	}
+	out.Stay = putList(out.Stay, held.Stay)
+	out.Local = putList(out.Local, held.Local)
+	for k, raw := range held.Moved {
+		if _, ok := out.Moved[k]; ok {
+			continue
+		}
+		if out.Moved == nil {
+			out.Moved = map[string]json.RawMessage{}
+		}
+		out.Moved[k] = raw
 	}
 	return out
 }

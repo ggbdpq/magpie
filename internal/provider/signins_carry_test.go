@@ -480,3 +480,56 @@ func TestRestoreSignInsNamesARotatingSignInItLeftOut(t *testing.T) {
 		t.Fatalf("signed in here, still named to sign in to: %v", r.Stay)
 	}
 }
+
+// The stay and local lists travel with a merged snapshot from both sides
+// (#9862): the computer that receives it learns which providers are
+// signed in where the sign-ins came from — a rotating one on the machine
+// that signed in, one taken from the vendor's app — instead of the
+// accounts looking lost there. The lists alone make no writes: there is
+// nothing here to sign in to from a name. Moved never rides a merge (a
+// sync is not an export), and lists that aren't there stay nil.
+func TestMergeSignInsCarriesStayAndLocal(t *testing.T) {
+	local := &SignIns{
+		Logins: []savedLogin{geminiLogin("a@x.com", "a", 2000)},
+		Stay:   map[string]string{"minimax-code": "MiniMax Code"},
+		Moved:  map[string]json.RawMessage{"zed": json.RawMessage(`1`)},
+	}
+	remote := &SignIns{
+		Logins: []savedLogin{geminiLogin("b@x.com", "b", 3000)},
+		Stay:   map[string]string{"qoder": "Qoder"},
+		Local:  map[string]string{"codearts": "CodeArts"},
+	}
+	shared, _, _ := MergeSignIns(local, remote, nil)
+	if shared.Stay["minimax-code"] != "MiniMax Code" || shared.Stay["qoder"] != "Qoder" {
+		t.Fatalf("the merged snapshot doesn't name who stays signed in where (#9862): stay=%v local=%v", shared.Stay, shared.Local)
+	}
+	if shared.Local["codearts"] != "CodeArts" {
+		t.Fatalf("the merged snapshot doesn't name the sign-ins taken from the vendor's app (#9862): stay=%v local=%v", shared.Stay, shared.Local)
+	}
+	if shared.Moved != nil {
+		t.Fatalf("an export's move rode a merge: %v", shared.Moved)
+	}
+	// the lists alone make no writes: there is nothing here to sign in to
+	// from a name
+	if _, plan, _ := MergeSignIns(
+		&SignIns{Stay: map[string]string{"minimax-code": "MiniMax Code"}},
+		&SignIns{Local: map[string]string{"codearts": "CodeArts"}}, nil); !plan.Empty() {
+		t.Fatalf("the lists alone made a plan to write: %+v", plan)
+	}
+	// this side's own entries stay over the server's
+	local = &SignIns{Stay: map[string]string{"qoder": "named here"}}
+	shared, _, _ = MergeSignIns(local, remote, nil)
+	if shared.Stay["qoder"] != "named here" {
+		t.Fatalf("the server's list wrote over this computer's: %v", shared.Stay)
+	}
+	// a computer joining, or the server without the lists
+	if shared, _, _ = MergeSignIns(nil, remote, nil); shared.Stay["qoder"] != "Qoder" || shared.Local["codearts"] != "CodeArts" {
+		t.Fatalf("a computer joining doesn't learn the lists (#9862): stay=%v local=%v", shared.Stay, shared.Local)
+	}
+	if shared, _, _ = MergeSignIns(local, nil, nil); shared.Stay["qoder"] != "named here" {
+		t.Fatalf("a server file without the lists takes this computer's away: %v", shared.Stay)
+	}
+	if shared, _, _ = MergeSignIns(&SignIns{}, &SignIns{}, nil); shared.Stay != nil || shared.Local != nil {
+		t.Fatalf("lists that aren't there became empty ones: %v %v", shared.Stay, shared.Local)
+	}
+}

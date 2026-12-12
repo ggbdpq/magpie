@@ -133,9 +133,18 @@ func loginRecID(l savedLogin) string {
 	return l.Agent + "|" + accountKey(l.User)
 }
 
+// pluginRecID is who a plugin's sign-in is, the same on every computer:
+// who it says it is; one that says nothing and never renews (no expiry to
+// renew against) is its credential — the same credential on two computers
+// is the same account, whatever key each is kept under (#9863); one that
+// renews keeps its key, which a sync carries unchanged, so a renewal
+// doesn't turn the account into a remove-and-add on the other computers.
 func pluginRecID(key string, raw json.RawMessage) string {
 	if who := plugin.AuthWho(raw); who != "" {
 		return "plugin|" + plugin.ProviderOf(key) + "|" + strings.ToLower(who)
+	}
+	if plugin.AuthExpires(raw) <= 0 {
+		return "plugin|" + plugin.ProviderOf(key) + "|#" + credHash(raw)
 	}
 	return "plugin|" + key
 }
@@ -182,11 +191,13 @@ func credTime(auth json.RawMessage, renewed time.Time) time.Time {
 	return renewed
 }
 
-// records are s's sign-ins by id. Two of one id (accounts told apart here
-// in a way that doesn't carry) are left out both: neither is put over the
-// other, nor anything here. A plugin whose provider says its refresh
-// token rotates (Rotating, the auth hook's rotating) is left out too:
-// its sign-in is one computer's alone (#5583).
+// records are s's sign-ins by id. Two logins of one id (accounts told
+// apart here in a way that doesn't carry) are left out both: neither is
+// put over the other, nor anything here. Two plugin sign-ins of one id
+// are not: one of them stands for the id (pluginRecords), so the account
+// stays in the sync, and neither is taken away here. A plugin whose
+// provider says its refresh token rotates (Rotating, the auth hook's
+// rotating) is left out too: its sign-in is one computer's alone (#5583).
 func (s *SignIns) records() map[string]signInRec {
 	out := map[string]signInRec{}
 	if s == nil {
@@ -210,11 +221,15 @@ func (s *SignIns) records() map[string]signInRec {
 	}
 	if len(s.Plugins) > 0 {
 		rotating := rotatingPlugins()
+		carry := make(map[string]json.RawMessage, len(s.Plugins))
 		for k, raw := range s.Plugins {
 			if rotating[plugin.ProviderOf(k)] {
 				continue // a refresh token the vendor spends once (#5583)
 			}
-			add(pluginRec(k, raw))
+			carry[k] = raw
+		}
+		for _, r := range pluginRecords(carry) {
+			add(r) // a login saying the same id still drops both, as it did
 		}
 	}
 	return out
@@ -228,19 +243,29 @@ func pluginRec(k string, raw json.RawMessage) signInRec {
 	return signInRec{id: pluginRecID(k, raw), hash: credHash(raw), at: at, key: k, raw: raw}
 }
 
-// pluginRecords are plugin sign-ins by id, rotating or not, two of one id
-// left out both as records does.
+// pluginRecords are plugin sign-ins by id, rotating or not, one record
+// per id: two keys saying one identity are not left out both, dropping
+// the account silently out of every sync (#9863) — the later renewed
+// stands for the id, the rule the merge applies across computers, and
+// when neither says when, the one whose credential hash sorts first does,
+// so the same file always yields the same record. The one that doesn't
+// stand for the id is not taken away: it stays in plugin-auth.json, only
+// out of the records here.
 func pluginRecords(m map[string]json.RawMessage) map[string]signInRec {
 	out := map[string]signInRec{}
-	twice := map[string]bool{}
 	for k, raw := range m {
 		r := pluginRec(k, raw)
-		if _, ok := out[r.id]; ok || twice[r.id] {
-			delete(out, r.id)
-			twice[r.id] = true
+		old, ok := out[r.id]
+		if !ok {
+			out[r.id] = r
 			continue
 		}
-		out[r.id] = r
+		switch {
+		case newer(r, old):
+			out[r.id] = r
+		case !newer(old, r) && (r.hash < old.hash || r.hash == old.hash && r.key < old.key):
+			out[r.id] = r
+		}
 	}
 	return out
 }

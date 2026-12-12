@@ -441,8 +441,11 @@ install_gui_libs() {
     command -v sudo >/dev/null 2>&1 || return 1
     as=sudo
   fi
+  # --no-remove: apt can resolve an install by removing installed packages
+  # (upgrading a dependency can pull their removal): the plan aborts
+  # instead, and the failed install falls back below
   case "$pm" in
-    apt-get) set -- apt-get install -y "$pkg" ;;
+    apt-get) set -- apt-get install -y --no-remove "$pkg" ;;
     dnf) set -- dnf install -y "$pkg" ;;
     pacman) set -- pacman -S --needed --noconfirm "$pkg" ;;
     zypper) set -- zypper --non-interactive install "$pkg" ;;

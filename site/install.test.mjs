@@ -87,11 +87,20 @@ exit 0
   // command sudo ran), and an install puts the libraries in ldconfig's
   // cache unless it fails
   const pmLog = join(dir, "pm-log");
+  const pmRemoved = join(dir, "pm-removed");
   const ldTxt = join(tools, "ldconfig.txt").replaceAll("\\", "/");
   for (const pm of ["apt-get", "dnf", "pacman", "zypper"]) {
     writeFileSync(join(tools, pm), `#!/bin/sh
 echo "\${INSTALL_SUDO:+sudo }${pm} $*" >> "$INSTALL_PM_LOG"
 case "$*" in update|"") exit 0 ;; esac
+# a dependency plan that removes installed packages: apt without
+# --no-remove goes ahead with the removal, with it apt aborts (exit 100)
+if [ -n "$INSTALL_PM_REMOVES" ]; then
+  case "$*" in
+    *--no-remove*) echo "E: $INSTALL_PM_REMOVES would have to be removed, so aborting" >&2; exit 100 ;;
+    *) echo "$INSTALL_PM_REMOVES" >> "$INSTALL_PM_REMOVED" ;;
+  esac
+fi
 [ -z "$INSTALL_PM_FAILS" ] || exit 100
 [ "$INSTALL_PM_FAILS_ONCE" != 1 ] || [ -e "$INSTALL_PM_LOG.once" ] || { : > "$INSTALL_PM_LOG.once"; exit 100; }
 printf '\\tlibgtk-3.so.0 (libc6,x86-64) => /usr/lib/libgtk-3.so.0\\n\\tlibwebkit2gtk-4.1.so.0 (libc6,x86-64) => /usr/lib/libwebkit2gtk-4.1.so.0\\n' >> "${ldTxt}"
@@ -150,6 +159,7 @@ else fs.writeFileSync(args[args.indexOf("-o") + 1], tamper && url.startsWith(tam
     // sudo or package manager
     MAGPIE_TTY: tty ? join(dir, "tty") : join(dir, "no-tty"),
     INSTALL_PM_LOG: pmLog,
+    INSTALL_PM_REMOVED: pmRemoved,
     INSTALL_PM_FAILS: pmFails ? "1" : "",
     PATH: tools + ":" + (sudo ? process.env.PATH : systemPath(dir)),
     XDG_CONFIG_HOME: join(dir, "config"),
@@ -171,7 +181,7 @@ else fs.writeFileSync(args[args.indexOf("-o") + 1], tamper && url.startsWith(tam
     rmSync(env.INSTALL_ARGS, { force: true });
     const result = spawnSync("sh", [installer, ...args], { env, encoding: "utf8" });
     const calls = read(env.INSTALL_ARGS).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    return { ...result, requests: read(requests), calls, pm: read(pmLog) };
+    return { ...result, requests: read(requests), calls, pm: read(pmLog), removed: read(pmRemoved) };
   };
   return { ...run(args), run, bin, file, payload, home, env, share: env.XDG_DATA_HOME, config: env.XDG_CONFIG_HOME };
 }
@@ -568,7 +578,7 @@ test("--tui and MAGPIE_CLI=1 install the terminal build on a desktop with WebKit
 // build and the command.
 test("a desktop without WebKitGTK at a terminal has it installed through sudo and gets the desktop app", (t) => {
   for (const [distro, want] of [
-    ["ID=ubuntu\nID_LIKE=debian\n", "sudo apt-get install -y libwebkit2gtk-4.1-0"],
+    ["ID=ubuntu\nID_LIKE=debian\n", "sudo apt-get install -y --no-remove libwebkit2gtk-4.1-0"],
     ["ID=fedora\n", "sudo dnf install -y webkit2gtk4.1"],
     ["ID=endeavouros\nID_LIKE=arch\n", "sudo pacman -S --needed --noconfirm webkit2gtk-4.1"],
     ['ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n', "sudo zypper --non-interactive install libwebkit2gtk-4_1-0"],
@@ -585,7 +595,7 @@ test("a desktop without WebKitGTK at a terminal has it installed through sudo an
 test("as root the package manager runs without sudo", (t) => {
   const r = linux(t, { libs: false, tty: true, uid: 0, env: { DISPLAY: ":0" } });
   assert.ok(r.gui);
-  assert.equal(r.pm, "apt-get install -y libwebkit2gtk-4.1-0\n");
+  assert.equal(r.pm, "apt-get install -y --no-remove libwebkit2gtk-4.1-0\n");
   assert.doesNotMatch(r.stdout, /sudo/);
 });
 
@@ -605,7 +615,7 @@ test("with no terminal, no sudo, an unknown distribution or a failed install, th
   const f = linux(t, { libs: false, tty: true, pmFails: true, env: { DISPLAY: ":0" } });
   assert.equal(f.gui, false);
   // apt read its lists again and tried once more
-  assert.equal(f.pm, "sudo apt-get install -y libwebkit2gtk-4.1-0\nsudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-0\n");
+  assert.equal(f.pm, "sudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\nsudo apt-get update\nsudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\n");
   assert.match(last(f, 5), /installing GTK 3 and WebKitGTK 4\.1 for the desktop app didn't work/);
   assert.match(last(f, 4), /sudo apt install libwebkit2gtk-4\.1-0/);
 });
@@ -613,13 +623,33 @@ test("with no terminal, no sudo, an unknown distribution or a failed install, th
 test("a stale apt list is read again and the install tried once more", (t) => {
   const r = linux(t, { libs: false, tty: true, env: { DISPLAY: ":0", INSTALL_PM_FAILS_ONCE: "1" } });
   assert.ok(r.gui, r.stdout);
-  assert.equal(r.pm, "sudo apt-get install -y libwebkit2gtk-4.1-0\nsudo apt-get update\nsudo apt-get install -y libwebkit2gtk-4.1-0\n");
+  assert.equal(r.pm, "sudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\nsudo apt-get update\nsudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\n");
+});
+
+// an apt dependency plan can resolve an install by removing installed
+// packages (an upgrade of perl-base took git and the packages built on it
+// with it on Debian testing): --no-remove aborts the install, nothing is
+// removed, and the terminal build is kept with the manual command
+test("an apt install that would remove packages is aborted and nothing is removed", (t) => {
+  const removes = "git yadm git-crypt build-essential dpkg-dev perl";
+  const r = linux(t, { libs: false, tty: true, env: { DISPLAY: ":0", INSTALL_PM_REMOVES: removes } });
+  assert.equal(r.removed, "", "packages were removed");
+  assert.equal(r.pm, "sudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\nsudo apt-get update\nsudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\n");
+  assert.equal(r.gui, false);
+  assert.match(last(r, 5), /installing GTK 3 and WebKitGTK 4\.1 for the desktop app didn't work/);
+  assert.match(last(r, 4), /sudo apt install libwebkit2gtk-4\.1-0/);
+  // the desktop build carries on without the libraries when --gui is given
+  const g = linux(t, { libs: false, tty: true, args: ["--gui"], env: { DISPLAY: ":0", INSTALL_PM_REMOVES: removes } });
+  assert.equal(g.removed, "", "packages were removed");
+  assert.ok(g.gui);
+  assert.match(last(g, 4), /installing GTK 3 and WebKitGTK 4\.1 didn't work/);
+  assert.match(last(g, 4), /sudo apt install libwebkit2gtk-4\.1-0/);
 });
 
 test("--gui installs WebKitGTK at a terminal too; --tui, MAGPIE_CLI=1 and a headless computer never do", (t) => {
   const g = linux(t, { libs: false, tty: true, args: ["--gui"] });
   assert.ok(g.gui);
-  assert.equal(g.pm, "sudo apt-get install -y libwebkit2gtk-4.1-0\n");
+  assert.equal(g.pm, "sudo apt-get install -y --no-remove libwebkit2gtk-4.1-0\n");
   assert.doesNotMatch(g.stdout, /aren't installed/);
   for (const opts of [{ args: ["--tui"], env: { DISPLAY: ":0" } }, { cli: true, env: { DISPLAY: ":0" } }, {}]) {
     const r = linux(t, { libs: false, tty: true, ...opts });

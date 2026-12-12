@@ -3877,8 +3877,10 @@ graphical login when run over ssh, or a desktop installed in `xsessions` /
 `wayland-sessions`) but without the app's libraries, the installer
 installs WebKitGTK 4.1 (which brings GTK 3) with the distribution's
 package manager, says so in one line first, and then installs the desktop
-app: `apt-get install -y libwebkit2gtk-4.1-0` on Debian and Ubuntu
-(`apt-get update` and once more when the lists are missing or stale),
+app: `apt-get install -y --no-remove libwebkit2gtk-4.1-0` on Debian and
+Ubuntu (`apt-get update` and once more when the lists are missing or
+stale; a dependency plan that would remove installed packages aborts
+instead of uninstalling them),
 `dnf install -y webkit2gtk4.1` on Fedora, `pacman -S --needed --noconfirm
 webkit2gtk-4.1` on Arch, `zypper --non-interactive install
 libwebkit2gtk-4_1-0` on openSUSE, through `sudo` (which asks for the

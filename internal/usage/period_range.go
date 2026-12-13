@@ -143,6 +143,34 @@ func (p Period) Until(now time.Time) time.Time {
 // after is whether t falls past the period's end.
 func after(until, t time.Time) bool { return !until.IsZero() && !t.Before(until) }
 
+// readAhead is how far past now a period read at now still counts a call:
+// what keys a call another computer made is its clock (#542), and one a
+// little ahead of this computer's is a call made now read by a machine a
+// little behind, not one of tomorrow. It is feedSkew's five minutes, kept
+// for a call whose file and record disagree on the time; a day ahead is no
+// read's call (#10031).
+const readAhead = 5 * time.Minute
+
+// readUntil is the moment past which a period read at now counts no call:
+// a picked range's own end, or, for a preset and a rolling window, which
+// run up to now, now a little past. Until stays zero for those, what the
+// summaries' prefix and the pages' parts are keyed by (#1492, #2075), so
+// the reads that bound their counts take this instead. All, which has no
+// end, keeps what it is given (#10031).
+func (p Period) readUntil(now time.Time) time.Time {
+	if until := p.Until(now); !until.IsZero() {
+		return until
+	}
+	if p.Last() > 0 {
+		return now.Add(readAhead)
+	}
+	switch p {
+	case Today, Week, Month, heatmapPeriod:
+		return now.Add(readAhead)
+	}
+	return time.Time{}
+}
+
 // shown is the period a summary says it is of: the preset or range asked
 // for, and All for anything else.
 func (p Period) shown() Period {

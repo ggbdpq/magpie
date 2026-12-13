@@ -21,11 +21,15 @@ import (
 
 // summaryRun is what one summary reads its calls by.
 type summaryRun struct {
-	now            time.Time
-	renamed        provider.Renames
-	alias          func(string) string
-	cleared        *clearSet
-	from, until    time.Time
+	now         time.Time
+	renamed     provider.Renames
+	alias       func(string) string
+	cleared     *clearSet
+	from, until time.Time
+	// end is the moment past which the read counts no call (#10031): a
+	// preset's and a rolling window's runs to now, a little past. until
+	// stays what the kept prefix's counts are keyed by.
+	end            time.Time
 	since          time.Time
 	bucket         string
 	series         []Point // the empty timeline
@@ -52,6 +56,7 @@ func newSummaryRun(p Period, now, first time.Time, historicalKeys map[string]boo
 	// a picked range's own days alone: its chart can start on the Monday
 	// before its first, and it ends before now (#1492)
 	u.from, u.until = p.Since(now), p.Until(now)
+	u.end = p.readUntil(now)
 	u.since, u.bucket, u.series = timeline(p, now, first)
 	u.period = p.shown()
 	u.priceOf = Pricer()
@@ -62,7 +67,7 @@ func newSummaryRun(p Period, now, first time.Time, historicalKeys map[string]boo
 // them.
 func (u *summaryRun) read(read func(func(Record)), fn func(Record)) {
 	read(func(r Record) {
-		if r.Time.Before(u.from) || after(u.until, r.Time) {
+		if r.Time.Before(u.from) || after(u.end, r.Time) {
 			return
 		}
 		r.renameBy(u.renamed)

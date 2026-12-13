@@ -39,7 +39,7 @@ func Summaries(p Period) (Summary, Summary) {
 // made into a priced row. Over a long history (Vantiboo1ean, ~750k
 // requests) those were most of the TUI's and magpie usage's wait.
 func directRows(p Period, now time.Time) []Row {
-	since, until := p.Since(now), p.Until(now)
+	since, until := p.Since(now), p.readUntil(now)
 	reader := LogCalls
 	if reader == nil {
 		reader = sessions.Calls
@@ -85,7 +85,7 @@ func directRows(p Period, now time.Time) []Row {
 func direct(p Period, now time.Time, rows []Row) Summary {
 	s := Summary{Period: p, Since: p.Since(now), Bucket: "day", Agents: []Group{}, Models: []Group{}, ProviderKeys: []Group{}, Accounts: []Group{}, CallerKeys: []Group{}, Sessions: []Group{}, Series: []Point{}}
 	s.Period = p.shown()
-	until := p.Until(now)
+	until := p.readUntil(now)
 	agents, models, accounts, sessions := map[string]*Group{}, map[string]*Group{}, map[string]*Group{}, map[string]*Group{}
 	put := func(m map[string]*Group, k string, g Group, r Row) {
 		if m[k] == nil {

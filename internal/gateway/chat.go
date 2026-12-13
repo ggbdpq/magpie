@@ -257,8 +257,8 @@ func readChat(body []byte, facts bool) (*Request, error) {
 				r.Messages = append(r.Messages, Message{Role: "user", Parts: one(Part{Kind: ToolResult, CallID: m.ToolCallID})})
 				continue
 			}
-			out, images, audio := toolOutput(m.Content)
-			r.Messages = append(r.Messages, Message{Role: "user", Parts: one(Part{Kind: ToolResult, CallID: m.ToolCallID, Text: out, Images: images, Audio: audio})})
+			out, images, audio, blocks := toolOutput(m.Content)
+			r.Messages = append(r.Messages, Message{Role: "user", Parts: one(Part{Kind: ToolResult, CallID: m.ToolCallID, Text: out, Images: images, Audio: audio, Blocks: blocks})})
 		}
 	}
 	r.System = strings.Join(sys, "\n\n")

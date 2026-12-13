@@ -516,8 +516,8 @@ func readAnthropicOpts(body []byte, clientMarks, facts, advised, keepServer, asS
 						msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID)})
 						break
 					}
-					out, images, audio := toolOutput(b.Content)
-					part := Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, Audio: audio, IsError: b.IsError, Loads: toolRefs(b.Content), block: true}
+					out, images, audio, blocks := toolOutput(b.Content)
+					part := Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, Audio: audio, Blocks: blocks, IsError: b.IsError, Loads: toolRefs(b.Content), block: true}
 					if asSent && (bodyHas(b.Content, `"tool_reference"`) || bodyHas(b.Content, `"tool_definition"`)) {
 						// ToolSearch's answer, which loads the tools it
 						// names where it stands: to Messages as it came

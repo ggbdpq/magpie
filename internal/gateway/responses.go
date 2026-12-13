@@ -503,8 +503,8 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 			case (it.Type == "function_call_output" || it.Type == "custom_tool_call_output") && facts:
 				r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: it.CallID}}})
 			case it.Type == "function_call_output" || it.Type == "custom_tool_call_output":
-				out, images, audio := toolOutput(it.Output)
-				part := Part{Kind: ToolResult, CallID: it.CallID, Text: out, Images: images, Audio: audio}
+				out, images, audio, blocks := toolOutput(it.Output)
+				part := Part{Kind: ToolResult, CallID: it.CallID, Text: out, Images: images, Audio: audio, Blocks: blocks}
 				if it.CallID == "" {
 					// Native account requests may still need translation to
 					// collect a streamed response for a non-streaming client.
@@ -952,13 +952,27 @@ func orphanedToolOutputs(body []byte) []byte {
 		}
 		// a recording is told of in the text: a Chat upstream's user
 		// message takes no audio from magpie (chat.go's File)
-		text, images, _ := toolOutput(item.Output)
+		text, images, _, blocks := toolOutput(item.Output)
 		content := []map[string]any{}
-		if text != "" {
-			content = append(content, map[string]any{"type": "input_text", "text": text})
-		}
-		for _, image := range images {
-			content = append(content, map[string]any{"type": "input_image", "detail": responsesDetail(image.Detail), "image_url": dataURL(image)})
+		if len(blocks) > 1 && imagesOfBlocks(blocks) == len(images) {
+			// the blocks the client sent, each its own and in the order it
+			// sent them (#10036): the merged text can't say where an image
+			// stood between the words
+			for _, b := range blocks {
+				switch b.Kind {
+				case Text:
+					content = append(content, map[string]any{"type": "input_text", "text": b.Text})
+				case Image:
+					content = append(content, map[string]any{"type": "input_image", "detail": responsesDetail(b.Detail), "image_url": dataURL(b)})
+				}
+			}
+		} else {
+			if text != "" {
+				content = append(content, map[string]any{"type": "input_text", "text": text})
+			}
+			for _, image := range images {
+				content = append(content, map[string]any{"type": "input_image", "detail": responsesDetail(image.Detail), "image_url": dataURL(image)})
+			}
 		}
 		if len(content) == 0 {
 			content = append(content, map[string]any{"type": "input_text", "text": "Tool result received."})
@@ -1775,7 +1789,22 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 					continue
 				}
 				var output any = p.Text
-				if len(p.Images) > 0 {
+				if len(p.Blocks) > 1 && imagesOfBlocks(p.Blocks) == len(p.Images) {
+					// an output can be a list of text and images, each
+					// source block its own, in the order the client sent
+					// them (#10036): the merged Text and Images can't say
+					// where an image stood between the words
+					var items []map[string]any
+					for _, b := range p.Blocks {
+						switch b.Kind {
+						case Text:
+							items = append(items, map[string]any{"type": "input_text", "text": b.Text})
+						case Image:
+							items = append(items, map[string]any{"type": "input_image", "detail": responsesDetail(b.Detail), "image_url": dataURL(b)})
+						}
+					}
+					output = items
+				} else if len(p.Images) > 0 {
 					// an output can be a list of text and images
 					var items []map[string]any
 					if strings.TrimSpace(p.Text) != "" {

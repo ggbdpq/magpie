@@ -110,7 +110,7 @@ func resultAsSent(r *Request, p Part) json.RawMessage {
 	if !r.asSent || p.SealedBy != sealDeferred || len(p.Sealed) == 0 {
 		return nil
 	}
-	if out, images, _ := toolOutput(p.Sealed); out != p.Text || len(images) != len(p.Images) {
+	if out, images, _, _ := toolOutput(p.Sealed); out != p.Text || len(images) != len(p.Images) {
 		return nil
 	}
 	return p.Sealed

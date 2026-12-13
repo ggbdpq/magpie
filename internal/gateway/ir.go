@@ -77,6 +77,15 @@ type Part struct {
 	IsError    bool
 	Images     []Part         // the images the tool returned beside its text
 	Standalone map[string]any // native Responses notification with no call ID
+	// Blocks are the tool's text and image blocks in the order the client
+	// sent them, kept beside Text and Images for an upstream that takes
+	// an output as a list of blocks (#10036): Text and Images stay the
+	// merged view every other upstream reads, so a result with a
+	// recording (whose notice is told of at the end of Text) or one
+	// whose Images were moved later keeps going as before. nil when the
+	// client sent a plain string, one block, or anything else the order
+	// of which doesn't say more than Text and Images already do.
+	Blocks []Part
 	// Audio is the recordings the tool returned (a Chat tool message's
 	// input_audio parts), as File parts with an audio/* type: a Gemini
 	// upstream is given them inline after the response, as its images;
@@ -1236,10 +1245,16 @@ func stringOrText(raw json.RawMessage) string {
 // ("[attachment audio/wav]", as a Chat user's input_audio is told of to an
 // upstream that can't hear it), so an upstream given the text alone knows
 // the tool returned one; a Gemini upstream is given the recording too.
-func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
-	text := stringOrText(raw)
+// ordered is the same result as the blocks the client sent them in, a text
+// or image part each, for an upstream that takes an output as a list
+// (#10036); nil for a plain string or anything whose order says no more
+// than text and images do, and nil when a recording came, whose notice
+// stands at the end of the text, where the blocks can't hold it.
+func toolOutput(raw json.RawMessage) (text string, images, audio, ordered []Part) {
+	text = stringOrText(raw)
 	var blocks []struct {
 		Type   string `json:"type"`
+		Text   string `json:"text"`
 		Source *struct {
 			MediaType string `json:"media_type"`
 			Data      string `json:"data"`
@@ -1247,22 +1262,50 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 		} `json:"source"`
 		ImageURL   json.RawMessage `json:"image_url"`
 		Detail     string          `json:"detail"` // a Responses input_image's
+		ToolName   string          `json:"tool_name"`
 		InputAudio struct {
 			Data   string `json:"data"`
 			Format string `json:"format"`
 		} `json:"input_audio"`
 	}
 	if len(raw) == 0 || raw[0] != '[' || decodeJSON(raw, &blocks) != nil {
-		return text, nil, nil
+		return text, nil, nil, nil
 	}
-	var images, audio []Part
+	var lastText = -1 // the last text block ordered holds, whose words the text is made of
+	addText := func(s string) {
+		if s == "" {
+			// an empty block says nothing stringOrText doesn't: the
+			// joined text is the same with it left out
+			return
+		}
+		ordered = append(ordered, Part{Kind: Text, Text: s})
+		lastText = len(ordered) - 1
+	}
 	for _, b := range blocks {
 		switch b.Type {
+		case "text", "input_text", "output_text":
+			addText(b.Text)
+		case "tool_reference":
+			// Claude Code's ToolSearch loads a deferred tool by naming
+			// it; every tool is already offered to a model elsewhere, so
+			// it is told the tool is there, not handed an empty result.
+			// stringOrText joins its sentence onto the text before it,
+			// after a newline when there is one: the block view does the
+			// same, so both say the same words
+			if t := toolLoadedText(b.ToolName); lastText >= 0 {
+				ordered[lastText].Text += "\n" + t
+			} else {
+				addText(t)
+			}
 		case "image":
 			if s := b.Source; s != nil && s.Data != "" {
-				images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
+				im := Part{Kind: Image, MediaType: s.MediaType, Data: s.Data}
+				images = append(images, im)
+				ordered = append(ordered, im)
 			} else if s != nil && s.URL != "" {
-				images = append(images, Part{Kind: Image, URL: s.URL})
+				im := Part{Kind: Image, URL: s.URL}
+				images = append(images, im)
+				ordered = append(ordered, im)
 			}
 		case "input_image", "image_url":
 			var u string
@@ -1279,6 +1322,7 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 				im := imagePart(u)
 				im.Detail = detail
 				images = append(images, im)
+				ordered = append(ordered, im)
 			}
 		case "input_audio":
 			// a tool's recording, as a Chat user's input_audio is read
@@ -1295,7 +1339,26 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 		}
 		text += attachmentText(a)
 	}
-	return text, images, audio
+	if len(audio) > 0 {
+		// the notice of a recording stands at the end of the text, where
+		// the block view has no place for it: the merged text and images
+		// go on as before
+		ordered = nil
+	}
+	return text, images, audio, ordered
+}
+
+// imagesOfBlocks is how many image parts a tool output's block view
+// holds, to tell whether it still matches the result's Images, which a
+// later pass may have moved images into (the subscription bridge does).
+func imagesOfBlocks(blocks []Part) int {
+	n := 0
+	for _, b := range blocks {
+		if b.Kind == Image {
+			n++
+		}
+	}
+	return n
 }
 
 // effortOf normalises the reasoning effort names the APIs use.

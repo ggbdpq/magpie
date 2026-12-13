@@ -1682,6 +1682,9 @@ type chatDecoder struct {
 	// trim is a thinking block just closed: the line breaks after its
 	// close are left out of the answer, in whatever chunk they come
 	trim bool
+	// refused: the model's structured refusal said its words
+	// (delta.refusal, #10035), so the reply's end is a refusal's
+	refused bool
 }
 
 // leadSpace is the white space a leading block of thinking may come
@@ -1883,11 +1886,14 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		Choices []struct {
 			Index json.RawMessage `json:"index"`
 			Delta struct {
-				Content          json.RawMessage `json:"content"`
-				ReasoningContent string          `json:"reasoning_content"`
-				Reasoning        string          `json:"reasoning"`
-				ReasoningText    string          `json:"reasoning_text"`
-				ToolCalls        []cToolCall     `json:"tool_calls"`
+				Content json.RawMessage `json:"content"`
+				// the model's structured refusal, its own words for the
+				// question it won't answer (#10035); read as the reply's text
+				Refusal          string      `json:"refusal"`
+				ReasoningContent string      `json:"reasoning_content"`
+				Reasoning        string      `json:"reasoning"`
+				ReasoningText    string      `json:"reasoning_text"`
+				ToolCalls        []cToolCall `json:"tool_calls"`
 				// Vertex AI's OpenAI-compatible API marks a chunk of
 				// Gemini's thoughts here, the thought its content
 				ExtraContent struct {
@@ -1993,6 +1999,12 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		} else if content != "" {
 			d.text(content, emit)
 		}
+		if c.Delta.Refusal != "" {
+			// the refusal is the reply's own words; the tag machinery reads
+			// them as it reads any text, and the reply's end says why (#10035)
+			d.refused = true
+			d.text(c.Delta.Refusal, emit)
+		}
 		if len(c.Delta.ToolCalls) > 0 {
 			d.end(emit)
 		}
@@ -2006,7 +2018,14 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		if c.FinishReason != "" {
 			d.end(emit)
 			d.giveHeld(emit)
-			emit(Event{Kind: KStop, Stop: stopFromChat(c.FinishReason)})
+			stop := stopFromChat(c.FinishReason)
+			if d.refused && stop == "stop" {
+				// a structured refusal ended as a plain stop: the end is the
+				// vendor's own word for a refusal, as finish_reason
+				// content_filter is (#10035)
+				stop = "filter"
+			}
+			emit(Event{Kind: KStop, Stop: stop})
 		}
 	}
 	if ch.Usage != nil && (ch.Usage.PromptTokens > 0 || ch.Usage.CompletionTokens > 0 || ch.Usage.MagpieDeferred != nil || ch.Usage.Credit != nil || ch.Usage.MagpieSearches > 0) {

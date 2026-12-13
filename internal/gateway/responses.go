@@ -2049,7 +2049,11 @@ type responsesDecoder struct {
 	// gave: the client was given something (text, a call, a search);
 	// dropped and unknown are the output items it wasn't, a call it had
 	// to run and a kind magpie doesn't know (noteItem)
-	gave             bool
+	gave bool
+	// refused: the model's structured refusal said its words
+	// (response.refusal.delta, #10035), so a completed reply's end is a
+	// refusal's
+	refused          bool
 	dropped, unknown []string
 }
 
@@ -2248,7 +2252,10 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 	var ev struct {
 		Type  string `json:"type"`
 		Delta string `json:"delta"`
-		Item  rItem  `json:"item"`
+		// a refusal's whole words (response.refusal.done), for an upstream
+		// that streams them without deltas
+		Refusal string `json:"refusal"`
+		Item    rItem  `json:"item"`
 		// the item an argument delta or done names, and where it sits
 		ItemID      string `json:"item_id"`
 		OutputIndex *int   `json:"output_index"`
@@ -2317,6 +2324,22 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 		d.endCall(emit)
 		d.gave = d.gave || ev.Delta != ""
 		emit(Event{Kind: KText, Text: ev.Delta})
+	case "response.refusal.delta":
+		// the model's structured refusal, its own words for the question
+		// it won't answer (#10035): read as the reply's text
+		d.endCall(emit)
+		if ev.Delta != "" {
+			d.gave, d.refused = true, true
+			emit(Event{Kind: KText, Text: ev.Delta})
+		}
+	case "response.refusal.done":
+		// what the deltas gave is already out; an upstream that streamed
+		// no deltas said its refusal here, whole
+		if !d.refused && ev.Refusal != "" {
+			d.endCall(emit)
+			d.gave, d.refused = true, true
+			emit(Event{Kind: KText, Text: ev.Refusal})
+		}
 	case "response.reasoning_summary_part.added":
 		// a summary comes in parts, each a heading and its paragraph; a
 		// client given them as one text is given them apart, as the
@@ -2468,6 +2491,12 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 				if it.Type == "function_call" || it.Type == "custom_tool_call" || it.Type == "tool_search_call" {
 					stop = "tool"
 				}
+			}
+			if stop == "stop" && d.refused {
+				// the model refused and the response completed as usual: the
+				// end is the vendor's own refusal, as an incomplete's
+				// content_filter is (#10035)
+				stop = "filter"
 			}
 		}
 		emit(Event{Kind: KStop, Stop: stop})

@@ -264,13 +264,14 @@ func TestShortLeadSpentInTime(t *testing.T) {
 }
 
 // The loop sleeps until the soonest look due of the accounts its pass went
-// over, five minutes at most, a second at least: one due while the pass
-// still ran is looked at once; an account the pass skipped (auto-use
-// turned off) doesn't wake it.
+// over, resetExpiryWake at most (a Mac asleep doesn't count the wait on
+// the timer's monotonic clock, and the reset runs out by the wall clock —
+// #10021), a second at least: one due while the pass ran is looked at
+// once; an account the pass skipped (auto-use turned off) doesn't wake it.
 func TestResetLoopWakesForTheSoonestLook(t *testing.T) {
 	now := time.Now().Round(0)
 	e := expiringResets{next: map[string]time.Time{}}
-	if got := e.wake(now); got != resetExpiryClose {
+	if got := e.wake(now); got != resetExpiryWake {
 		t.Fatalf("none due: %v", got)
 	}
 	passed := func(keys ...string) {
@@ -282,17 +283,23 @@ func TestResetLoopWakesForTheSoonestLook(t *testing.T) {
 	e.next["skipped"] = now.Add(-time.Hour)
 	e.next["far"] = now.Add(time.Hour)
 	passed("far")
-	if got := e.wake(now); got != resetExpiryClose {
+	if got := e.wake(now); got != resetExpiryWake {
 		t.Fatalf("skipped and far: %v", got)
 	}
-	e.next["soon"] = now.Add(97 * time.Second)
+	e.next["soon"] = now.Add(47 * time.Second)
 	passed("far", "soon")
-	if got := e.wake(now); got != 97*time.Second {
+	if got := e.wake(now); got != 47*time.Second {
+		t.Fatalf("one in 47s: %v", got)
+	}
+	// one due past the cap: waited for in steps, the cap then the rest
+	e.next["sleep"] = now.Add(97 * time.Second)
+	passed("far", "sleep")
+	if got := e.wake(now); got != resetExpiryWake {
 		t.Fatalf("one in 97s: %v", got)
 	}
 	// each pass names its own accounts: soon isn't waited for unless asked about again
 	passed("far")
-	if got := e.wake(now); got != resetExpiryClose {
+	if got := e.wake(now); got != resetExpiryWake {
 		t.Fatalf("soon not in the pass: %v", got)
 	}
 	e.next["overdue"] = now.Add(-30 * time.Second)

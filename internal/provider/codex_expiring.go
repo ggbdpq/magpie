@@ -50,8 +50,7 @@ func resetExpiryNear(lead time.Duration) time.Duration {
 var (
 	// resetExpiryClose is how often an account is looked at near a reset
 	// running out, after one is spent, and after a failed read or spend
-	// then; and how often the accounts are gone over (each is read only
-	// when its next look is due)
+	// then
 	resetExpiryClose = 5 * time.Minute
 	// resetExpiryWatch is how often an account holding a reset that runs
 	// out, not yet near, is looked at: it may come to be held up past it
@@ -68,6 +67,14 @@ var (
 	// every resetExpiryRetry, not resetExpiryClose: a long lead failing all
 	// along isn't read every minute for hours
 	resetExpiryLast = 15 * time.Minute
+	// resetExpiryWake is the longest the loop (KeepResetsFromRunningOut)
+	// sleeps between passes, the accounts gone over each time it wakes
+	// (each is read only when its next look is due): a Mac asleep doesn't
+	// count the wait on the monotonic clock its timer goes by, and the
+	// reset runs out by the wall clock — waking, the timer is still owed
+	// the whole wait (#10021), so the wait is short: a Mac waking with
+	// more than it of the window left still spends the card
+	resetExpiryWake = time.Minute
 )
 
 // errResetsUntilUnread: the account holds resets, but when they run out
@@ -193,10 +200,12 @@ func retryResetLook(until, now time.Time) time.Time {
 
 // wake is how long the loop (KeepResetsFromRunningOut) sleeps after a pass
 // ending at now: until the soonest look due of the accounts the pass went
-// over, resetExpiryClose at most, a second at least. A look due at a
-// lead's start is made then, not at the next five-minute pass, and a retry
-// due while the pass still ran (a try hung to its bound) is made at once.
-// An account the pass skipped (auto-use turned off) waits for nothing.
+// over, resetExpiryWake at most, a second at least. A look due at a
+// lead's start is made then, not at the next pass, and a retry due while
+// the pass still ran (a try hung to its bound) is made at once; one due
+// past resetExpiryWake is made then too, the pass landing within it of
+// the wake and re-waiting the rest. An account the pass skipped (auto-use
+// turned off) waits for nothing.
 func (e *expiringResets) wake(now time.Time) time.Duration {
 	now = now.Round(0)
 	e.Lock()
@@ -206,7 +215,7 @@ func (e *expiringResets) wake(now time.Time) time.Duration {
 		d = min(d, e.next[key].Sub(now))
 	}
 	clear(e.pass)
-	return max(d, time.Second)
+	return min(max(d, time.Second), resetExpiryWake)
 }
 
 // expiringResetSpent is when a reset that runs out at until is spent by
@@ -368,11 +377,11 @@ func spendExpiringNow(windows []QuotaWindow, resets *ResetCredits, now time.Time
 }
 
 // KeepResetsFromRunningOut spends the Codex resets about to run out unused
-// (SpendExpiringCodexResets), three minutes after it starts and then as
-// soon as a look is due (wake: a lead's start, a retry), every
-// resetExpiryClose at most, until ctx ends.
+// (SpendExpiringCodexResets), resetExpiryWake after it starts and then as
+// soon as a look is due (wake: a lead's start, a retry), resetExpiryWake
+// at most, until ctx ends.
 func KeepResetsFromRunningOut(ctx context.Context) {
-	t := time.NewTimer(3 * time.Minute)
+	t := time.NewTimer(resetExpiryWake)
 	defer t.Stop()
 	for {
 		select {

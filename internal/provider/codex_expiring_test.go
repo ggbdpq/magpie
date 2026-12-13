@@ -484,6 +484,51 @@ func TestResetSpentAsLateAsSafe(t *testing.T) {
 	}
 }
 
+// #10021 (jerryccan): a Mac asleep doesn't count the loop's wait on the
+// monotonic clock its timer goes by, and the reset runs out by the wall
+// clock: waking inside the lead with less of the window left than the
+// wait still owed, the pass landed past the reset and the card ran out
+// unspent. The wait is capped at resetExpiryWake, so waking with more
+// than that of the window left still spends the card.
+func TestResetSpentWakingInsideItsLead(t *testing.T) {
+	signIn(t)
+	setResetLead(t, 5)
+	start := time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local)
+	until := start.Add(8 * time.Minute)
+	due := until.Add(-5 * time.Minute)
+	used := []QuotaWindow{{Span: 7 * 24 * time.Hour, Used: 40}}
+	e := expiringResets{next: map[string]time.Time{}}
+	var spent, woke time.Time
+	var looks []time.Time
+	for now := start; now.Before(until.Add(10 * time.Minute)); {
+		e.check("me@example.com", now, func() ([]QuotaWindow, *ResetCredits, error) {
+			looks = append(looks, now)
+			if !spent.IsZero() {
+				return used, nil, nil
+			}
+			return used, &ResetCredits{Count: 1, Until: &until}, nil
+		}, func() (ResetOutcome, error) {
+			spent = now
+			return ResetOutcome{Code: "reset", Windows: 2}, nil
+		})
+		d := e.wake(now) // the wait the loop sleeps, sized at the pass's end
+		if woke.IsZero() {
+			// the Mac went to sleep here and slept past the lead's start:
+			// the wall clock ran on while it was asleep, the timer's wait
+			// didn't count on it
+			now = now.Add(5*time.Minute + 30*time.Second)
+			woke = now
+		}
+		now = now.Add(d) // waking, the timer is still owed the whole wait
+	}
+	if spent.IsZero() {
+		t.Fatalf("never spent: the Mac woke with %v of the window left, looked at %v", until.Sub(woke), looks)
+	}
+	if spent.Before(due) || spent.After(until) {
+		t.Fatalf("spent at %v, want within its lead (%v..%v)", spent.Format(time.TimeOnly), due.Format(time.TimeOnly), until.Format(time.TimeOnly))
+	}
+}
+
 // Within the last hour an account is looked at every five minutes, and a
 // read or a spend that fails there is tried again in five, so a look
 // missed — the Mac asleep, ChatGPT not answering — still spends the reset

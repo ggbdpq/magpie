@@ -49,8 +49,11 @@ func TestDshCalls(t *testing.T) {
 	// twice — once by the gateway with the provider and account that
 	// really answered, once here as a nameless local session. dsh-gw holds
 	// one such call and one of its own.
-	// dsh-gw's own call is kept; only its gateway one is left out
-	if gw := by["dsh-gw"]; len(gw) != 1 || gw[0].Upstream != "jieyue" || gw[0].Tokens != (Tokens{30, 7, 0, 0, 0}) {
+	// dsh-gw's own call is kept; only its gateway one is left out. Its reply
+	// names the id the vendor's own response carried, as dsh read it: what
+	// the ledger pairs a call through the gateway with the gateway's own
+	// record of it by, as Codex's two records are
+	if gw := by["dsh-gw"]; len(gw) != 1 || gw[0].Upstream != "jieyue" || gw[0].Tokens != (Tokens{30, 7, 0, 0, 0}) || gw[0].ResponseID != "dsh-gw-resp-1" {
 		t.Fatalf("dsh-gw's own call: %+v", gw)
 	}
 	for _, c := range cs {
@@ -98,6 +101,7 @@ func TestDshCalls(t *testing.T) {
 	// answered with the very model asked for: not a swap, and the two agree
 	if a[2].Model != "deepseek-v4-pro" || a[2].Requested != "deepseek-v4-pro" ||
 		a[2].Upstream != "deepseek" || a[2].Tokens != (Tokens{100, 20, 1000, 0, 0}) ||
+		a[2].ResponseID != "dsh-a-resp-1" ||
 		!a[2].Time.Equal(ms(1790503205000)) {
 		t.Fatalf("dsh-a's first call: %+v", a[2])
 	}

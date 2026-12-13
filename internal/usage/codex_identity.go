@@ -62,7 +62,12 @@ func codexResponseMatches(records []Record, calls []sessions.Call, duplicateCall
 			continue
 		}
 		record, call := recordRefs[0], callRefs[0]
-		if records[record].Agent == "codex" && !records[record].IsRejected() && records[record].Source != SourceReported && calls[call].Agent == "codex" {
+		// dsh's pair by it too (#9990): one agent's record and call — the
+		// gateway's of a call through it, and the file's of the same call.
+		// A dsh id on a Codex record's call pairs none, and the way about.
+		agent := records[record].Agent
+		if agent == calls[call].Agent && (agent == "codex" || agent == "dsh") &&
+			!records[record].IsRejected() && records[record].Source != SourceReported {
 			pairs[record] = call
 		}
 	}
@@ -115,6 +120,21 @@ func isCodexRow(row Row) bool {
 		return row.Client == "codex"
 	}
 	return row.Agent == "codex"
+}
+
+// responseLocalCall is the agent the session file's call row pairs with a
+// gateway record by its response id as — "codex" (as isCodexRow said), or
+// "dsh"'s (#9990) — "" for one none does: a call the file itself records
+// (Source log), its client or agent naming the agent.
+func responseLocalCall(row Row) string {
+	agent := row.Client
+	if agent == "" {
+		agent = row.Agent
+	}
+	if (agent != "codex" && agent != "dsh") || row.Source != "log" {
+		return ""
+	}
+	return agent
 }
 
 func duplicateCodexCalls(calls []sessions.Call) (map[int]bool, map[int]string, map[int]*bool) {
@@ -187,9 +207,13 @@ const rowResponseID = 25
 
 // responsePick is what codexChunkResponsePairs knows of one response id
 type responsePick struct {
-	gateways, locals   int
-	gateway, local     rowRef
-	gatewayOK, localOK bool
+	gateways, locals int
+	gateway, local   rowRef
+	// gatewayAs, localAs are the agent the one row each side pairs by its
+	// response id as — "codex", or "dsh"'s (#9990) — "" for one none does:
+	// a pair is one agent's record and call, so a dsh's id on a Codex
+	// record's call pairs none, and the other way about.
+	gatewayAs, localAs string
 	compaction         *bool
 }
 
@@ -216,10 +240,11 @@ func (s *pickScratch) release() {
 	lingerScratch()
 }
 
-// codexChunkResponsePairs are the Codex calls the gateway and a session file
-// both name by one response id, gateway to local, and each local call's
-// compaction. Only the ids the gateway names are kept of the locals': a map
-// of every Codex call's id held each decoded chunk's strings.
+// codexChunkResponsePairs are the calls the gateway and a session file both
+// name by one response id, gateway to local — Codex's, and dsh's (#9990) —
+// and each local call's compaction. Only the ids the gateway names are kept
+// of the locals': a map of every Codex call's id held each decoded chunk's
+// strings.
 func codexChunkResponsePairs(gateways, locals []*rowChunk, duplicateLocal refSet) (map[rowRef]rowRef, map[rowRef]*bool) {
 	// the picks are one slice the map points into: a pick each was ~300 MB
 	// of what two minutes of polls allocated while an agent worked (#2278).
@@ -266,7 +291,7 @@ func codexChunkResponsePairs(gateways, locals []*rowChunk, duplicateLocal refSet
 			pk := &slab[k]
 			pk.gateways++
 			pk.gateway = rowRef{chunk, i}
-			pk.gatewayOK = open.codexGatewayCall(p)
+			pk.gatewayAs = open.responseGatewayCall(p)
 		}
 	}
 	lent := lentRows() // picks are looked up by a local's id, not keyed
@@ -301,13 +326,13 @@ func codexChunkResponsePairs(gateways, locals []*rowChunk, duplicateLocal refSet
 			row := open.row(i)
 			p.locals++
 			p.local = ref
-			p.localOK = isCodexRow(row) && row.Source == "log"
+			p.localAs = responseLocalCall(row)
 			p.compaction = row.Compaction
 		}
 	}
 	pairs, compactions := map[rowRef]rowRef{}, map[rowRef]*bool{}
 	for i := range slab {
-		if p := &slab[i]; p.gateways == 1 && p.locals == 1 && p.gatewayOK && p.localOK {
+		if p := &slab[i]; p.gateways == 1 && p.locals == 1 && p.gatewayAs != "" && p.gatewayAs == p.localAs {
 			pairs[p.gateway] = p.local
 			compactions[p.local] = p.compaction
 		}
@@ -315,22 +340,27 @@ func codexChunkResponsePairs(gateways, locals []*rowChunk, duplicateLocal refSet
 	return pairs, compactions
 }
 
-// codexGatewayCall is whether p, a row of c, is a Codex call the gateway
-// served and logged itself: isCodexRow, not IsRejected and not
-// SourceReported of c.row(p's index), read from p's strings alone.
-func (c *rowChunk) codexGatewayCall(p *packedRow) bool {
+// responseGatewayCall is the agent the gateway row p of c pairs with a
+// session file's call by its response id as — "codex" (as codexGatewayCall
+// said), or "dsh"'s (#9990) — "" for one none does: the agent's own call the
+// gateway served and logged itself, its client or agent naming the agent,
+// not IsRejected and not SourceReported, read from p's strings alone.
+func (c *rowChunk) responseGatewayCall(p *packedRow) string {
 	str := func(slot int) string { return c.Strings[c.text(p, slot)] }
-	if client := str(rowClient); client != "" {
-		if client != "codex" {
-			return false
-		}
-	} else if str(0) != "codex" {
-		return false
+	agent := str(rowClient)
+	if agent == "" {
+		agent = str(0)
+	}
+	if agent != "codex" && agent != "dsh" {
+		return ""
 	}
 	if p.Flags&4 != 0 || str(1) == "" && p.Status >= 400 {
-		return false
+		return ""
 	}
-	return str(16) != SourceReported
+	if str(16) == SourceReported {
+		return ""
+	}
+	return agent
 }
 
 // foldIDs are each chunk's calls by a hash of their response id, kept by

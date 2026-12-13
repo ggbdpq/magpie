@@ -17,12 +17,16 @@ import (
 // installed and nothing at all for a dsh pointed straight at a vendor.
 //
 // A call through magpie's gateway is logged by the gateway as well, and dsh
-// sends it no session header, so the two records cannot be paired up
-// afterwards: it is left out here as OpenCode's and ZCode's are
-// (dshGatewayProvider), or it would be counted twice — once by the gateway
-// with the provider and account that really answered, and once here as a
-// nameless local session. The provider a session's record names is kept as
-// history (Upstream), never as proof of the route.
+// sends it no session header: the gateway's record is the one to keep, so a
+// call through one of magpie's own routes is left out here as OpenCode's and
+// ZCode's are (dshGatewayProvider), or the call would be counted twice —
+// once by the gateway, with the provider and account that really answered,
+// and once here as a nameless local session. A route of the user's own,
+// named none of magpie's, keeps its call, and the ledger pairs it with the
+// gateway's record of the same call by the reply's id (Call.ResponseID), as
+// Codex's are paired (#9990); one the gateway never saw, or a reply that
+// named no id, stands alone. The provider a session's record names is kept
+// as history (Upstream), never as proof of the route.
 
 // dshCallFiles are dsh's sessions as call sources. It is dshFiles with the
 // size and time its summary reader already keeps, so a session that has not
@@ -153,6 +157,14 @@ func dshCall(st *callFile, e dshEvent) (Call, bool) {
 		Model:     answered,
 		Requested: src.Model,
 		Upstream:  dshUpstream(src),
+		// the id of the reply object the vendor's own response carried, as
+		// dsh read it — the id the gateway's own record of a call through
+		// it names too (Route.ResponseID), whatever the route is named: the
+		// ledger pairs the two records of one call by it, as Codex's are
+		// paired, instead of leaving the file's copy counted beside the
+		// gateway's (#9990). A reply that named none — an older dsh's, or
+		// one the file says no id of — leaves the call as it was.
+		ResponseID: src.ReplayState.Response.ResponseID,
 		Tokens: Tokens{
 			Input:      u.Input,
 			Output:     u.Output,
@@ -197,12 +209,13 @@ func dshUpstream(src dshSource) string {
 // and "dial"
 // from before). A call
 // through it is logged by the gateway itself, and dsh sends the gateway no
-// session header (unlike Codex and OpenCode), so the two records cannot be
-// paired afterwards: the token counts differ call to call and there is no id
-// to match on. Such a call is therefore left out here, as OpenCode's and
-// ZCode's are (ocGatewayProvider), or it would be counted twice — once by the
+// session header (unlike Codex and OpenCode): the gateway's record is the
+// one to keep, so such a call is left out here, as OpenCode's and ZCode's
+// are (ocGatewayProvider), or it would be counted twice — once by the
 // gateway, with the provider and account that really answered, and once
-// here as a nameless local session.
+// here as a nameless local session. The reply's id (Call.ResponseID) is
+// what the ledger pairs the rest of dsh's calls with the gateway's records
+// by (#9990); these need no pairing, their route's call is had already.
 //
 // It is the name alone: dsh's file records no baseURL, so a provider the user
 // added under one of those names, pointing at a vendor of their own, is taken

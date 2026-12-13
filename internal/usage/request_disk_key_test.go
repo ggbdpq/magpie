@@ -8,8 +8,10 @@ import "testing"
 // start reads every call shard again: on a long history ~14 s of CPU and
 // ~2.6 GB of allocations. e8e3a3eb2 (11-27), a610e77382 (12-06) and
 // 570cf7fa7c (12-08) each did it for a small saving, and none of their
-// bodies said so.
-const rowSourceKey = "source 45264b5c0a44a7b479692b1b3549747fd255b6402d0452a89897d72ffcc9281e"
+// bodies said so. #9990's meant to: a dsh call's row now keeps the reply's
+// id, which a shard written before has none of, so its rows are read again
+// for the pairing to see it.
+const rowSourceKey = "source 82bee663025dbd20a70bb5eea67166ad0ada5bf63cf23d50061d04b942e3b0eb"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

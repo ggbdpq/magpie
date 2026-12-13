@@ -403,9 +403,17 @@ func logRecord(c sessions.Call) Record {
 		Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Reasoning: c.Reasoning, Effort: c.Effort,
 		Millis: c.Millis, TTFT: c.TTFT, Session: c.Session, RequestID: c.RequestID, MessageID: c.Msg, Error: c.ErrorText, ErrType: c.Error, Subagent: sessions.SubagentOf(c.File), ParentAgent: sessions.SubagentParent(c.File),
 		Credits: c.Credits}
-	if c.Agent == "codex" {
+	// the response id the gateway's own record of a call through it names
+	// too: the two pair by it (codexResponseMatches), and the file's copy
+	// of one call is not counted beside the gateway's — dsh's with it, as
+	// Codex's always were (#9990). A call whose reply named no id, an
+	// older file's or one that went straight to the vendor, keeps the
+	// pairing it had, or stands alone.
+	if c.Agent == "codex" || c.Agent == "dsh" {
 		r.ResponseID = c.ResponseID
-		r.Compaction = codexCompactionOf(c)
+		if c.Agent == "codex" {
+			r.Compaction = codexCompactionOf(c)
+		}
 	}
 	if c.Agent == "codex" || c.Agent == "opencode" {
 		r.Requested, r.Served = c.Model, ""

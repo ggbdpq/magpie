@@ -580,6 +580,13 @@ func madeEntry(own map[string]map[string]any, m catalog.Model, priority int, wor
 		// (catalog.MagpieAdded)
 		e.Description = m.Name + " (text only: Accepts images is in its provider's Model settings in magpie) via magpie"
 	}
+	// audio, where the model takes it (#9985): an entry saying text alone
+	// has Codex turn the model's audio away itself. Codex's InputModality
+	// enum takes text, image and audio alone (onezion12344), so video and
+	// pdf of the source's list stay out
+	if slices.Contains(m.InputModalities, "audio") {
+		e.Modalities = append(e.Modalities, "audio")
+	}
 	if c := m.Context; c > 0 {
 		// the model's or its provider's threshold, else the one for
 		// every model (#876), which by default holds an OpenAI model

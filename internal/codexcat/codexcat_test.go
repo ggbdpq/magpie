@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +106,57 @@ func TestCodexCatalogImages(t *testing.T) {
 	}), &got)
 	if len(got.Models) != 2 || len(got.Models[0].Modalities) != 1 || len(got.Models[1].Modalities) != 2 || got.Models[1].Modalities[1] != "image" {
 		t.Errorf("%+v", got.Models)
+	}
+}
+
+// A model that takes audio input says so: Codex's InputModality enum takes
+// text, image and audio alone (#9985, onezion12344), so video and pdf of
+// the source's list stay out, and a vendor's own entry keeps the audio it
+// listed.
+func TestCodexCatalogAudio(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	var got struct {
+		Models []struct {
+			Slug       string   `json:"slug"`
+			Modalities []string `json:"input_modalities"`
+		} `json:"models"`
+	}
+	raw := json.RawMessage(`{
+		"slug":"relay/voiced",
+		"display_name":"Voiced",
+		"base_instructions":"Be useful.",
+		"supported_reasoning_levels":[{"effort":"high"}],
+		"shell_type":"shell_command",
+		"visibility":"list",
+		"supported_in_api":true,
+		"priority":1,
+		"support_verbosity":false,
+		"truncation_policy":{"mode":"tokens","limit":10000},
+		"experimental_supported_tools":[],
+		"input_modalities":["text","audio"]
+	}`)
+	json.Unmarshal(Catalog([]catalog.Model{
+		{ID: "a/multi", Name: "multi", Images: true, InputModalities: []string{"text", "image", "pdf", "audio"}},
+		{ID: "a/voiced", Name: "voiced", InputModalities: []string{"text", "audio"}},
+		{ID: "a/text", Name: "text"},
+		{ID: "relay/voiced", Name: "Voiced", Codex: raw},
+	}), &got)
+	if len(got.Models) != 4 {
+		t.Fatalf("%+v", got.Models)
+	}
+	multi, voiced, text, vendor := got.Models[0], got.Models[1], got.Models[2], got.Models[3]
+	if !slices.Equal(multi.Modalities, []string{"text", "image", "audio"}) {
+		t.Errorf("text, image, pdf and audio: %v", multi.Modalities)
+	}
+	if !slices.Equal(voiced.Modalities, []string{"text", "audio"}) {
+		t.Errorf("audio without image: %v", voiced.Modalities)
+	}
+	if !slices.Equal(text.Modalities, []string{"text"}) {
+		t.Errorf("text-only: %v", text.Modalities)
+	}
+	if !slices.Equal(vendor.Modalities, []string{"text", "audio"}) {
+		t.Errorf("a vendor entry's own audio kept: %v", vendor.Modalities)
 	}
 }
 

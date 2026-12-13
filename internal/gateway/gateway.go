@@ -10210,6 +10210,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// a message_start that counts no prompt tells the request's estimate
 	// (start_usage.go): Grok Build reads the prompt from it alone
 	fill := startFillFor(proto, sse && gather == nil, body)
+	// a relayed content frame that names itself and carries no data: line
+	// at all (#10018) goes to no reader: dropped where every relayed byte
+	// passes (bare_relay.go); any other bare event goes as it came
+	var bare *bareTidy
+	if sse {
+		bare = &bareTidy{}
+	}
 	write := func(b []byte) (int, error) {
 		if wholeHold {
 			if len(heldBody)+len(b) <= 8<<20 {
@@ -10241,7 +10248,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			if fill != nil {
 				lines = fill.lines(lines)
 			}
-			_, err = w.Write(lines)
+			if bare != nil {
+				lines = bare.lines(lines)
+			}
+			if len(lines) > 0 {
+				_, err = w.Write(lines)
+			}
 			pending = pending[i+1:]
 			atLine = true
 		}
@@ -10507,6 +10519,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// the gathered stream is read here, not by the client: it gets
 		// every byte, a last line the upstream never ended included, as
 		// readSSE reads an event that ends with the body
+		if bare != nil {
+			if b := bare.flush(); len(b) > 0 {
+				w.Write(b)
+			}
+		}
 		unheld()
 		cut := ""
 		if rerr != nil && rerr != io.EOF {
@@ -10671,6 +10688,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		heldBody = nil
 	}
 	if sse {
+		// the event the reply ended inside goes as it came (unheld), what
+		// bareTidy held with it: no event: line the client reads is lost
+		if bare != nil {
+			if b := bare.flush(); len(b) > 0 {
+				w.Write(b)
+			}
+		}
 		unheld()
 	}
 	return res.StatusCode, sniff.failed, true

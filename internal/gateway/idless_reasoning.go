@@ -11,12 +11,15 @@ import (
 // tool's result: a DeepSeek channel's 422 "Input tag 'reasoning' found
 // using 'type' does not match any of the expected tags: 'message',
 // 'tool_result'" (yyhhyyyyyy on X), pydantic's words for a tagged union
-// whose tag it has no member for. It takes a reasoning item with an id
+// whose tag it has no member for, and a serde backend's 400 "data did not
+// match any variant of untagged enum ResponseInput" (tokenrouter, #9989),
+// serde's words for the same refusal of the untagged enum it reads input
+// as. It takes a reasoning item with an id
 // (one it gave, which Codex sends back), and refuses one without: the
 // " " a step leads with when it has none (noReasoningItem, reasonFirst),
 // or a translated turn's reasoning text (buildResponses), neither of which
 // has an id.
-var idlessReasoningRefusal = lazyre.New(`(?i)input tag \\?['"]?reasoning\\?['"]? found using \\?['"]?type\\?['"]? does not match any of the expected tags`)
+var idlessReasoningRefusal = lazyre.New(`(?i)(input tag \\?['"]?reasoning\\?['"]? found using \\?['"]?type\\?['"]? does not match any of the expected tags|data did not match any variant of untagged enum ResponseInput)`)
 
 // idlessReasoningRefused is how unfit remembers a provider turning away,
 // for model, a reasoning item without an id (withoutIDlessReasoning).

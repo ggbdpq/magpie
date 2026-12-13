@@ -24,11 +24,26 @@ var idlessReasoning422s = []string{
 	`{"error":{"message":"` + idlessReasoningMsg + `","type":"invalid_request_error"}}`,
 }
 
+// idlessRefusals are the refusals a channel answers an idless reasoning
+// item with, each with the status it comes back in: pydantic's own and
+// OpenAI's envelope at 422 (idlessReasoning422s, yyhhyyyyyy on X), and
+// tokenrouter's serde sentence at 400 (#9989): serde reads input as an
+// untagged enum whose reasoning variant wants an id.
+var idlessRefusals = []struct {
+	status int
+	body   string
+}{
+	{http.StatusUnprocessableEntity, idlessReasoning422s[0]},
+	{http.StatusUnprocessableEntity, idlessReasoning422s[1]},
+	{http.StatusBadRequest, `{"error":{"message":"tokenrouter: Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 147 (request id: req_1)","type":"invalid_request_error"}}`},
+}
+
 // idlessChannel is that channel: a reasoning item with an id (one it gave)
 // is taken, one without is turned away with 422.
 type idlessChannel struct {
 	mu     sync.Mutex
 	refuse string
+	status int
 	inputs [][]map[string]any
 }
 
@@ -43,8 +58,12 @@ func (u *idlessChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.mu.Unlock()
 	for _, it := range q.Input {
 		if it["type"] == "reasoning" && it["id"] == nil {
+			status := u.status
+			if status == 0 {
+				status = http.StatusUnprocessableEntity
+			}
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.WriteHeader(status)
 			io.WriteString(w, u.refuse)
 			return
 		}
@@ -65,17 +84,18 @@ func (u *idlessChannel) sent() (n int, last []map[string]any) {
 	return len(u.inputs), u.inputs[len(u.inputs)-1]
 }
 
-// TestIdlessReasoningRefusedByChannel (yyhhyyyyyy on X): Codex continuing
-// on a DeepSeek channel whose reply had no reasoning sends a step with
-// nothing to replay, and magpie leads it with a " " reasoning item without
-// an id (reasonFirst), which DeepSeek's own API wants (#1822). The channel
-// turned the whole request away with 422 and the agent got it. It is asked
-// once more without the item, and not sent one again; its own reasoning,
-// with an id, still goes.
+// TestIdlessReasoningRefusedByChannel (yyhhyyyyyy on X, #9989): Codex
+// continuing on a DeepSeek channel whose reply had no reasoning sends a
+// step with nothing to replay, and magpie leads it with a " " reasoning
+// item without an id (reasonFirst), which DeepSeek's own API wants (#1822).
+// The channel turned the whole request away with 422 and the agent got it.
+// It is asked once more without the item, and not sent one again; its own
+// reasoning, with an id, still goes. tokenrouter's serde sentence at 400
+// is the same refusal (#9989).
 func TestIdlessReasoningRefusedByChannel(t *testing.T) {
-	for _, refuse := range idlessReasoning422s {
+	for _, refusal := range idlessRefusals {
 		fresh(t)
-		up := &idlessChannel{refuse: refuse}
+		up := &idlessChannel{refuse: refusal.body, status: refusal.status}
 		srv := httptest.NewServer(up)
 		defer srv.Close()
 		if err := provider.Save(provider.Provider{ID: "ch", Name: "Channel", Key: "k", Models: []string{"deepseek-v4-pro"}, Responses: srv.URL + "/v1"}); err != nil {
@@ -90,8 +110,8 @@ func TestIdlessReasoningRefusedByChannel(t *testing.T) {
 		  {"type":"function_call_output","call_id":"c2","output":"ok"}`
 		req := `{"model":"ch/deepseek-v4-pro","stream":true,"store":false,"tools":[{"type":"function","name":"shell","parameters":{"type":"object"}}],"input":[` + input + `]}`
 		code, b := postTo(t, s, "/v1/responses", req)
-		if code != 200 || strings.Contains(b, "expected tags") {
-			t.Fatalf("%.40s: %d %s", refuse, code, b)
+		if code != 200 || strings.Contains(b, "expected tags") || strings.Contains(b, "untagged enum") {
+			t.Fatalf("%.60s (%d): asked again without the item, got %d %s", refusal.body, refusal.status, code, b)
 		}
 		n, last := up.sent()
 		if n != 2 {

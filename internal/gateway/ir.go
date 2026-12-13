@@ -1205,6 +1205,12 @@ func stringOrText(raw json.RawMessage) string {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
 		ToolName string `json:"tool_name"`
+		// a search_result's title, source and body: source is a string
+		// (an image block's is an object, so raw), its body text blocks
+		// only (Anthropic's docs)
+		Title   string          `json:"title"`
+		Source  json.RawMessage `json:"source"`
+		Content json.RawMessage `json:"content"`
 	}
 	if decodeJSON(raw, &blocks) == nil {
 		var b strings.Builder
@@ -1220,6 +1226,25 @@ func stringOrText(raw json.RawMessage) string {
 					b.WriteString("\n")
 				}
 				b.WriteString(toolLoadedText(x.ToolName))
+			case "search_result":
+				// Anthropic's search_result, a client's retrieval with its
+				// source and title: no Chat or Responses request has a shape
+				// for one, so the model reads it as text, told where it came
+				// from, where it went whole before (#10033)
+				if b.Len() > 0 {
+					b.WriteString("\n")
+				}
+				b.WriteString("[search result")
+				if x.Title != "" {
+					b.WriteString(" " + x.Title)
+				}
+				if src := stringOrText(x.Source); src != "" {
+					b.WriteString(" " + src)
+				}
+				b.WriteString("]")
+				if body := stringOrText(x.Content); body != "" {
+					b.WriteString("\n" + body)
+				}
 			}
 		}
 		return b.String()
@@ -1239,12 +1264,8 @@ func stringOrText(raw json.RawMessage) string {
 func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 	text := stringOrText(raw)
 	var blocks []struct {
-		Type   string `json:"type"`
-		Source *struct {
-			MediaType string `json:"media_type"`
-			Data      string `json:"data"`
-			URL       string `json:"url"`
-		} `json:"source"`
+		Type       string          `json:"type"`
+		Source     json.RawMessage `json:"source"`
 		ImageURL   json.RawMessage `json:"image_url"`
 		Detail     string          `json:"detail"` // a Responses input_image's
 		InputAudio struct {
@@ -1259,10 +1280,20 @@ func toolOutput(raw json.RawMessage) (string, []Part, []Part) {
 	for _, b := range blocks {
 		switch b.Type {
 		case "image":
-			if s := b.Source; s != nil && s.Data != "" {
-				images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
-			} else if s != nil && s.URL != "" {
-				images = append(images, Part{Kind: Image, URL: s.URL})
+			// an image's source object. A search_result's source is a
+			// string, which a source object here alone turned the whole
+			// decode away from, dropping the images beside it (#10033)
+			var s struct {
+				MediaType string `json:"media_type"`
+				Data      string `json:"data"`
+				URL       string `json:"url"`
+			}
+			if len(b.Source) > 0 && b.Source[0] == '{' && decodeJSON(b.Source, &s) == nil {
+				if s.Data != "" {
+					images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
+				} else if s.URL != "" {
+					images = append(images, Part{Kind: Image, URL: s.URL})
+				}
 			}
 		case "input_image", "image_url":
 			var u string

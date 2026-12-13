@@ -9529,10 +9529,7 @@ func relayFailing(w http.ResponseWriter, r *http.Request, from provider.Protocol
 	res := col.finish()
 	usage.add(res.Usage)
 	usage.add(Usage{Served: res.Model})
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, _ = w.Write(renderUsage(from, res, req, usage))
-	return 200, col.err
+	return writeRenderedReply(w, from, renderUsage(from, res, req, usage))
 }
 
 // bridgeTools are the caller's tools as the MCP helper offers them, less

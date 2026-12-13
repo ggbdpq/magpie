@@ -12649,11 +12649,10 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	u.add(res2.Usage)
 	u.add(Usage{Served: res2.Model})
 	res2.Usage.searches = max(res2.Usage.searches, u.searches)
-	out := renderUsage(from, res2, request, u)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	w.Write(out)
-	return 200, col.err
+	code, msg := writeRenderedReply(w, from, renderUsage(from, res2, request, u))
+	// a stream that refused after it had said something hands over the
+	// words said, with the refusal named for the log
+	return code, cmp.Or(msg, col.err)
 }
 
 // emptyReply is what a reply that says nothing fails with.
@@ -13206,6 +13205,23 @@ func render(proto provider.Protocol, res Result, r *Request) []byte {
 		return renderGemini(res, model)
 	}
 	return renderAnthropic(res, model)
+}
+
+// errNoRender is what a whole reply that could not be rendered fails with.
+var errNoRender = errors.New("the reply could not be rendered")
+
+// writeRenderedReply writes a whole reply renderUsage produced. A render
+// that fails writes nothing: handed over, that was a 200 whose body no
+// client could read (#10032), so it is told as the gateway error it is.
+func writeRenderedReply(w http.ResponseWriter, from provider.Protocol, out []byte) (int, string) {
+	if out == nil {
+		msg := errNoRender.Error()
+		return writeError(w, from, 502, msg), msg
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	w.Write(out)
+	return 200, ""
 }
 
 // ---- small helpers ------------------------------------------------------------

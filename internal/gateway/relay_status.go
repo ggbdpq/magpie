@@ -74,10 +74,7 @@ func relayStatus(w http.ResponseWriter, from provider.Protocol, name string, req
 	}
 	res := col.finish()
 	usage.add(res.Usage)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	w.Write(renderUsage(from, res, req, usage))
-	return 200, ""
+	return writeRenderedReply(w, from, renderUsage(from, res, req, usage))
 }
 
 // retryAfterOn sends, with an error about to be written to w, how long

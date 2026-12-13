@@ -64,10 +64,10 @@ func TestChatRepeatedToolHeaderOnlyWhileTheCallIsOpen(t *testing.T) {
 			`call_1 exec {"n":1} | call_1 exec {"n":2}`},
 		{"another name", `{"n":`,
 			`{"index":1,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"p\":2}"}}`,
-			`call_1 exec {"n": | call_1 read {"p":2}`},
+			`call_1 exec {"input":"{\"n\":"} | call_1 read {"p":2}`},
 		{"another id", `{"n":`,
 			`{"index":1,"id":"call_2","type":"function","function":{"name":"exec","arguments":"{\"p\":2}"}}`,
-			`call_1 exec {"n": | call_2 exec {"p":2}`},
+			`call_1 exec {"input":"{\"n\":"} | call_2 exec {"p":2}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

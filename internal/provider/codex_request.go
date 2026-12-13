@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/tidwall/gjson"
 
@@ -810,27 +812,188 @@ func cachedSearch() map[string]any {
 	return map[string]any{"type": "web_search", "external_web_access": false}
 }
 
+// getInPlace is gjson's Get over a body's own bytes: the result's strings
+// reference body, and nothing is copied for the reading. gjson.GetBytes
+// copies the value it returns, which a long conversation's input is far
+// too much of (#9992).
+func getInPlace(body []byte, path string) gjson.Result {
+	if len(body) == 0 {
+		return gjson.Result{}
+	}
+	return gjson.Get(*(*string)(unsafe.Pointer(&body)), path)
+}
+
 // DeclareSearch is body with the web_search tool declared when its input
 // replays a web search and nothing declares the tool, or body as it was.
 // lite says the request goes as Codex's Responses Lite, whose tools are
 // an additional_tools input item: the backend refuses a web_search among
 // a Lite request's tools (400 "only supports function tools, custom tools,
 // and client-executed tool search").
+//
+// The decision reads the body in place: a long multimodal conversation
+// decoded whole to be inspected was the memory the rise of #9992 was
+// measured against. Declaring the tool splices the body rather than
+// re-encoding it, so the request's own bytes go on as the client sent
+// them.
 func DeclareSearch(body []byte, lite bool) []byte {
 	if !bytes.Contains(body, []byte(`"web_search_call"`)) {
 		return body
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if dec.Decode(&m) != nil || m == nil || !declareSearch(m, lite) {
+	input := getInPlace(body, "input")
+	if !input.IsArray() {
 		return body
 	}
-	out, err := json.Marshal(m)
-	if err != nil {
+	searched, additional, additionalOffered := false, gjson.Result{}, false
+	input.ForEach(func(_, it gjson.Result) bool {
+		switch it.Get("type").String() {
+		case "web_search_call":
+			searched = true
+		case "additional_tools":
+			tools := it.Get("tools")
+			if declaresSearchJSON(tools) {
+				return false
+			}
+			additionalOffered = additionalOffered || len(tools.Array()) > 0
+			if !additional.Exists() {
+				additional = it
+			}
+		}
+		return true
+	})
+	if !searched {
 		return body
 	}
-	return out
+	tools := getInPlace(body, "tools")
+	switch tools.Type {
+	case gjson.Null:
+	case gjson.JSON:
+		if !tools.IsArray() {
+			return body // not a list: left for the backend to say so
+		}
+	default:
+		return body
+	}
+	if declaresSearchJSON(tools) {
+		return body
+	}
+	offered := len(tools.Array()) > 0 || additionalOffered
+	lite = lite || additional.Exists() ||
+		getInPlace(body, "reasoning.context").String() == "all_turns"
+
+	// the tool goes where the request carries its tools: into the
+	// additional_tools item's, first in the input as Lite's, or among the
+	// tools; and a request that offered no tools still calls none
+	var edits []spanEdit
+	switch {
+	case additional.Exists():
+		edits = appendArrayToolEdit(edits, additional.Get("tools"), additional.Index)
+	case lite:
+		edits = append(edits, spanEdit{input.Index + 1, input.Index + 1,
+			[]byte(`{"type":"additional_tools","role":"developer","tools":[` + cachedSearchJSON + `]},`)})
+	case tools.Type == gjson.JSON:
+		edits = appendArrayToolEdit(edits, tools, tools.Index)
+	default:
+		edits = appendTopEdit(edits, body, `"tools":[`+cachedSearchJSON+`],`)
+	}
+	if !offered {
+		choice := getInPlace(body, "tool_choice")
+		switch choice.Type {
+		case gjson.Null:
+			edits = appendTopEdit(edits, body, `"tool_choice":"none",`)
+		case gjson.String:
+			switch choice.Str {
+			case "", "auto", "none":
+				edits = append(edits, spanEdit{choice.Index, choice.Index + len(choice.Raw), []byte(`"none"`)})
+			}
+		}
+	}
+	return spliceSpans(body, edits)
+}
+
+// cachedSearchJSON is cachedSearch as the request carries it.
+const cachedSearchJSON = `{"type":"web_search","external_web_access":false}`
+
+// declaresSearchJSON is declaresSearch over tools as the bytes carry them,
+// a value read in place, without decoding it into the request's shapes.
+func declaresSearchJSON(tools gjson.Result) bool {
+	found := false
+	tools.ForEach(func(_, t gjson.Result) bool {
+		typ, name := t.Get("type").String(), t.Get("name").String()
+		switch {
+		case strings.HasPrefix(typ, "web_search"):
+			found = true
+		case typ == "function" && name == "web.run":
+			found = true
+		case typ == "namespace" && name == "web":
+			t.Get("tools").ForEach(func(_, f gjson.Result) bool {
+				if f.Get("type").String() == "function" && f.Get("name").String() == "run" {
+					found = true
+					return false
+				}
+				return true
+			})
+		}
+		return !found
+	})
+	return found
+}
+
+// a spanEdit replaces body[start:end] with text; equal bounds splice one
+// in without removing anything.
+type spanEdit struct {
+	start, end int
+	text       []byte
+}
+
+// appendArrayToolEdit adds an edit that puts the search tool at the end of
+// at, a JSON array read in place, or, when at is absent or null, opens a
+// tools array in the object at from, the item or request it belongs to.
+func appendArrayToolEdit(edits []spanEdit, at gjson.Result, from int) []spanEdit {
+	if at.Type == gjson.JSON && at.IsArray() {
+		end := at.Index + len(at.Raw) - 1 // at's closing bracket
+		sep := ","
+		if len(at.Array()) == 0 {
+			sep = ""
+		}
+		return append(edits, spanEdit{end, end, []byte(sep + cachedSearchJSON)})
+	}
+	return append(edits, spanEdit{from + 1, from + 1, []byte(`"tools":[` + cachedSearchJSON + `],`)})
+}
+
+// appendTopEdit adds an edit that puts a field just inside the body's top
+// object, where it stands first. The field ends with a comma, so the
+// members after it, or the object's close, keep the request valid.
+func appendTopEdit(edits []spanEdit, body []byte, field string) []spanEdit {
+	for i, c := range body {
+		if c == '{' {
+			return append(edits, spanEdit{i + 1, i + 1, []byte(field)})
+		}
+		if c > ' ' {
+			break // the top value isn't an object; nothing to splice
+		}
+	}
+	return edits
+}
+
+// spliceSpans is body with its spans replaced, the edits sorted and
+// disjoint; an overlap, which none of DeclareSearch's edits make, leaves
+// the body as it was.
+func spliceSpans(body []byte, edits []spanEdit) []byte {
+	if len(edits) == 0 {
+		return body
+	}
+	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	out := make([]byte, 0, len(body)+256)
+	prev := 0
+	for _, e := range edits {
+		if e.start < prev {
+			return body
+		}
+		out = append(out, body[prev:e.start:e.start]...)
+		out = append(out, e.text...)
+		prev = e.end
+	}
+	return append(out, body[prev:]...)
 }
 
 // declareSearch declares the web_search tool in m, a Responses request,

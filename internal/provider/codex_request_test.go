@@ -391,9 +391,11 @@ func TestDeclareSearch(t *testing.T) {
 	}
 
 	// a choice of a tool stays; tools that aren't a list are left alone
+	// (the bytes go on as the client sent them, spliced only where a
+	// tool is declared)
 	for in, want := range map[string]string{
 		`{"tools":[],"tool_choice":"required","input":[` + search + `]}`:              `"tool_choice":"required"`,
-		`{"tool_choice":{"type":"function","name":"shell"},"input":[` + search + `]}`: `"tool_choice":{"name":"shell","type":"function"}`,
+		`{"tool_choice":{"type":"function","name":"shell"},"input":[` + search + `]}`: `"tool_choice":{"type":"function","name":"shell"}`,
 		`{"tools":{},"input":[` + search + `]}`:                                       `"tools":{}`,
 		`{"tools":[],"input":[` + user + `]}`:                                         `"tools":[]`,
 	} {

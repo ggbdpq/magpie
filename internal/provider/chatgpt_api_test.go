@@ -18,20 +18,21 @@ import (
 // fakeOpenAI stands in for auth.openai.com and api.openai.com, as Sign in
 // with ChatGPT uses them.
 type fakeOpenAI struct {
-	t        *testing.T
-	mu       sync.Mutex
-	auth     *httptest.Server
-	api      *httptest.Server
-	forms    []url.Values // what the token endpoint was sent
-	revoked  []url.Values
-	nonce    string // the ID token's
-	scope    string
-	noID     bool
-	refuse   string // a refresh refused with this OAuth code
-	modelsOf string // the token /models was asked with
-	sub      string // who the ID token names, "user-1" when ""
-	list     string // /v1/models' answer, the usual one when ""
-	n        int
+	t          *testing.T
+	mu         sync.Mutex
+	auth       *httptest.Server
+	api        *httptest.Server
+	forms      []url.Values // what the token endpoint was sent
+	revoked    []url.Values
+	nonce      string // the ID token's
+	scope      string
+	noID       bool
+	refuse     string   // a refresh refused with this OAuth code
+	modelsOf   string   // the token /models was asked with
+	modelsSeen []string // the tokens /v1/models was asked with, in order
+	sub        string   // who the ID token names, "user-1" when ""
+	list       string   // /v1/models' answer, the usual one when ""
+	n          int
 }
 
 func newFakeOpenAI(t *testing.T) *fakeOpenAI {
@@ -76,6 +77,7 @@ func newFakeOpenAI(t *testing.T) *fakeOpenAI {
 		if r.URL.Path == "/v1/models" {
 			f.mu.Lock()
 			f.modelsOf = r.Header.Get("Authorization")
+			f.modelsSeen = append(f.modelsSeen, r.Header.Get("Authorization"))
 			list := f.list
 			f.mu.Unlock()
 			if list != "" {

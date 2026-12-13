@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -639,6 +640,35 @@ func siwcSaveList(user string, ms []catalog.Model) error {
 	return catalog.SaveLive(ChatGPTAPIID, siwcAPI, ms)
 }
 
+// siwcFetchSaved asks for the models of the ChatGPT API accounts enabled
+// behind the one in use, each with its own sign-in, keeping each list its
+// own: siwcTiers offers a model's tiers where every enabled account's own
+// list has them, so a stale list that lacked a model OpenAI has since
+// listed hid it from all of them (#10001) — Fast stayed hidden while the
+// gateway reported refresh after refresh, until each account was fetched
+// by hand. The one in use is the provider's own fetch (siwcFetchModels);
+// an account whose own list isn't accountListAge old is left, so a fetch
+// repeats no more than the relist asks; one that fails keeps the list
+// there was, and is tried at the next look. The subscription's list stays
+// the one in use's: a tier is what each account's own list says (siwcTiers).
+func siwcFetchSaved(ctx context.Context) {
+	for _, l := range siwcSide() {
+		if !l.On || l.Active {
+			continue
+		}
+		user := l.User
+		if _, at, ok := catalog.Live(accountModels(ChatGPTAPIID, user)); ok && time.Since(at) < accountListAge {
+			continue
+		}
+		ms, err := siwcFetchModels(ctx, user)
+		if err != nil {
+			log.Printf("%s: fetching %s's list again failed: %s (the last list stays)", ChatGPTAPIID, user, err)
+			continue
+		}
+		_ = catalog.SaveLive(accountModels(ChatGPTAPIID, user), siwcAPI, ms)
+	}
+}
+
 // siwcTiers are the service tiers OpenAI's API serves model at for each
 // ChatGPT API account in use, by its list for the sign-in (#7493): the
 // account's own, else the subscription's last. A tier one of them lacks,
@@ -900,7 +930,15 @@ func siwcProvider(l Login) Provider {
 		if err != nil {
 			return nil, err
 		}
-		return ms, siwcSaveList(user, ms)
+		if err := siwcSaveList(user, ms); err != nil {
+			return ms, err
+		}
+		// the accounts enabled beside this one keep their own lists for
+		// the tiers they serve (siwcTiers): their stale ones asked again
+		// here, where the relist, the user's refresh and the first fetch
+		// all come through (#10001)
+		siwcFetchSaved(ctx)
+		return ms, nil
 	}
 	a.explain = siwcExplain
 	return Provider{ID: ChatGPTAPIID, Name: "ChatGPT API", Icon: "openai", Responses: siwcAPI,

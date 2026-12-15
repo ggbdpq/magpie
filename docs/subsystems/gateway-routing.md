@@ -5354,7 +5354,20 @@ that turn as a `<system-reminder>` (`responseInstructions`), as it says an
 Anthropic or Responses client's. Until 11-27 every one was joined into the
 system prompt, so each reminder rewrote the top-level `system` a Messages
 upstream caches before the conversation, and every ZCode turn was a full
-cache write with no read (#7204). A routing rule's system condition still
+cache write with no read (#7204). A session that starts in Claude Code's
+plan mode carries its entry notice ("Plan mode is active...") in a system
+turn before the first reply, and after ExitPlanMode's approval its exit
+notice ("## Exited Plan Mode...") in one after them: on the Chat build the
+exit notice's words take the entry notice's place in the system prompt
+(`planModeNotice`), as `latestModeInSystem` keeps Codex's latest
+collaboration mode there — the stale prompt went on saying not to edit and
+to call ExitPlanMode, and the model called ExitPlanMode again and again
+without starting (#10332). A system turn that says plan mode began again
+leaves the prompt as it was, and only a system or developer turn's own
+words switch the mode: a user's message or a tool's output quoting the
+exit notice switches nothing. `TestExitedPlanModeSupersedesTheStaleNotice`
+and `TestExitedPlanModeReachesTheChatUpstreamSuperseded` check it.
+A routing rule's system condition still
 reads every system message (`systemRaw`). `TestChatLateSystemKeepsTheCachedPrefix`
 and `TestChatLateSystemOnGeminiAndRules` check it on the Messages,
 Responses and Gemini builds.

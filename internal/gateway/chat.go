@@ -733,7 +733,9 @@ func joinTexts(content []map[string]any) string {
 }
 
 func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
-	r = responseInstructions(r)
+	// the conversation's latest plan-mode switch supersedes the notice the
+	// system prompt carries (#10332); the fold itself is responseInstructions'
+	r = planModeNotice(r)
 	var msgs []map[string]any
 	if r.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": r.System})

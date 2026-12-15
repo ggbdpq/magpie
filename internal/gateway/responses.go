@@ -1269,6 +1269,78 @@ func responseInstructions(r *Request) *Request {
 	return &out
 }
 
+// planModeEntry and planModeExit are Claude Code's plan-mode notices as
+// system turns carry them (#10332): a session that starts in plan mode
+// carries the entry notice in a system turn before the first reply, and
+// after ExitPlanMode's approval the exit notice comes in a system turn of
+// its own, after the replies.
+const (
+	planModeEntry = "Plan mode is active"
+	planModeExit  = "## Exited Plan Mode"
+)
+
+// planModeNotice is responseInstructions for the Chat face, where the
+// conversation's latest plan-mode switch supersedes the notice a system
+// turn before the first reply lifted into the system prompt. A session
+// that starts in plan mode keeps "Plan mode is active. Do not edit." in
+// the system prompt, and after the plan's approval the exit notice reached
+// it only as a reminder in its turn: the prompt went on saying not to edit
+// and to call ExitPlanMode, and the model called ExitPlanMode again and
+// again without starting (#10332). The exit notice's own words take the
+// entry notice's place in the system prompt, as latestModeInSystem keeps
+// Codex's latest collaboration mode there; a system turn that says plan
+// mode began again leaves the prompt as it was. Only a system or developer
+// turn's own words switch the mode: the same words a user's message or a
+// tool's output quotes say nothing of it (#10332). A conversation whose
+// entry notice is nowhere in the conversation, or that has no switch at
+// all, is converted as responseInstructions does.
+func planModeNotice(r *Request) *Request {
+	if !slices.ContainsFunc(r.Messages, func(m Message) bool { return m.Role == "system" || m.Role == "developer" }) {
+		return r
+	}
+	replied := false
+	// entry: the entry notice's words in the system prompt, from its
+	// phrase to the end of the turn that carried it; exit: the exit
+	// notice's words to stand in their place once a turn after the replies
+	// says the mode left and none says it came back
+	entry, exit := "", ""
+	for _, m := range r.Messages {
+		if m.Role == "assistant" || slices.ContainsFunc(m.Parts, func(p Part) bool {
+			return p.Kind == ToolCall || p.Kind == ToolResult || p.Kind == Thinking
+		}) {
+			replied = true
+		}
+		if m.Role != "system" && m.Role != "developer" {
+			continue
+		}
+		t := text(m.Parts)
+		if t == "" {
+			continue
+		}
+		if !replied {
+			if i := strings.Index(t, planModeEntry); i >= 0 {
+				entry = t[i:]
+			}
+			continue
+		}
+		if i := strings.Index(t, planModeExit); i >= 0 {
+			if entry != "" {
+				exit = t[i:]
+			}
+			continue
+		}
+		if exit != "" && strings.Contains(t, planModeEntry) {
+			exit = "" // plan mode began again: the prompt keeps its notice
+		}
+	}
+	out := responseInstructions(r)
+	if exit == "" {
+		return out
+	}
+	out.System = strings.Replace(out.System, entry, exit, 1)
+	return out
+}
+
 // responsesFactParts reads the part kinds and text of a Responses message for
 // readFacts without unquoting or copying inline image/file payloads.
 func responsesFactParts(raw json.RawMessage) []Part {

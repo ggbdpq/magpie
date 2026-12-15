@@ -28,6 +28,10 @@ import (
 // its model thinks, so a turn that thinks for minutes before its first
 // frame (#6163 saw 66 to 155 s) is waited for as before. A write that moves
 // no bytes for codexSocketStall is dead too: a slow upload still moves.
+// A pong says the socket is alive, not that it speaks: a backend that took
+// the turn and says nothing, its pongs answered all the same (#10157), is
+// waited for no longer than codexSocketFirst for the frames ahead of the
+// reply proper, and the turn goes over HTTP, which answers (codex_socket.go).
 //
 // A dead socket is closed. Kept, it is let go; one a turn has just taken
 // is pinged once the turn is written, and a dead one sends the turn whole

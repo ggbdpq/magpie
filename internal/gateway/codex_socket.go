@@ -80,6 +80,14 @@ var codexDeltaLapse = 24 * time.Hour
 // websocket_connect_timeout does.
 var codexSocketDial = 30 * time.Second
 
+// codexSocketFirst bounds how long a turn waits for its first frames, as
+// long as a Responses agent is kept with no event (agentQuietMost). A
+// backend that took the turn and then says nothing — its pongs answered
+// all the same (#10157, a relay's Responses route that took the upgrade
+// and never spoke) — is waited for no longer than that, and the turn goes
+// over HTTP, which answers.
+var codexSocketFirst = 4 * time.Minute
+
 // codexSocketPrelude is how many frames ahead of the reply proper are read
 // for headers before the reply is handed on.
 const codexSocketPrelude = 8
@@ -298,6 +306,21 @@ func (t codexSocket) overSocket(req *http.Request, shun, relay bool) (*http.Resp
 		}
 		return res, err
 	}
+	if errors.Is(err, errCodexSocketMute) {
+		// a socket that took the turn and sent no frame: HTTP answers it,
+		// and a host whose HTTP takes the turn its socket says nothing on
+		// isn't asked on the socket for a while, as one that refuses the
+		// handshake's isn't
+		res, err := viaHTTP()
+		if err == nil && res.StatusCode < 400 {
+			d := codexSocketShun
+			if relay {
+				d = codexRelayShun
+			}
+			shunCodexSocket(req.URL.Host, "took the message and sent no frame", d)
+		}
+		return res, err
+	}
 	if errors.Is(err, errCodexSocketFallBack) {
 		return viaHTTP()
 	}
@@ -339,6 +362,10 @@ var (
 	// errCodexSocketRelayError says a relay's new socket answered with
 	// an error frame ahead of the reply: the turn goes over HTTP.
 	errCodexSocketRelayError = errors.New("codex: a relay's error over HTTP")
+	// errCodexSocketMute says a new socket took the turn and sent no
+	// frame within codexSocketFirst: the turn goes over HTTP, which
+	// answers, and the host's socket isn't asked for a while.
+	errCodexSocketMute = errors.New("codex: a socket that says nothing")
 )
 
 // codexSocketMessage is req's turn as the body of the socket's
@@ -636,14 +663,26 @@ func (t codexSocket) turn(req *http.Request, k *codexKept, msg []byte, shape *co
 		}
 	}
 	body := &codexSocketBody{ctx: req.Context(), k: k, shape: shape}
+	// the frames before the reply proper are waited for no longer than
+	// codexSocketFirst: a socket that took the turn and says nothing
+	// (#10157) is answered by HTTP, which answers. The reply under way is
+	// waited for as before, its events minutes apart while the model
+	// thinks.
+	first, cancelFirst := context.WithTimeout(req.Context(), codexSocketFirst)
+	defer cancelFirst()
 	for i := range codexSocketPrelude {
-		frame, err := body.frame()
+		frame, err := body.frameIn(first)
 		if i == 0 && err == nil && trace != nil && trace.GotFirstResponseByte != nil {
 			trace.GotFirstResponseByte()
 		}
 		if err != nil {
 			body.Close()
 			// nothing of the reply has been handed on yet
+			if !reused && errors.Is(err, context.DeadlineExceeded) && req.Context().Err() == nil {
+				// a new socket that took the turn and sent no frame: the
+				// turn goes over HTTP
+				return nil, errCodexSocketMute
+			}
 			return nil, ended(err)
 		}
 		if frame == nil { // dropped
@@ -887,10 +926,16 @@ type codexSocketBody struct {
 
 // frame is the socket's next frame, nil for one the reply leaves out.
 func (b *codexSocketBody) frame() ([]byte, error) {
+	return b.frameIn(b.ctx)
+}
+
+// frameIn is frame read within ctx, a turn's bound on the wait for its
+// first frames.
+func (b *codexSocketBody) frameIn(ctx context.Context) ([]byte, error) {
 	if b.done {
 		return nil, io.EOF
 	}
-	typ, data, err := b.k.next(b.ctx)
+	typ, data, err := b.k.next(ctx)
 	if err != nil {
 		b.done = true
 		b.k.close()

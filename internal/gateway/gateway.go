@@ -6496,13 +6496,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		if plainFor == c.who()+"|"+c.model && call.Status > 0 && call.Status < 400 {
 			effortUpdatesRefused(c.who(), c.model)
 		}
-		if !hw.passing && !s.toolImagesRefused(c.p.ID, c.model) && toolImageRefused(hw.code(), hw.errBody()) && hasToolImage(from, sightBody) {
+		if !hw.passing && !s.toolImagesRefused(c.p.ID, c.model) && hasToolImage(from, sightBody) &&
+			(toolImageRefused(hw.code(), hw.errBody()) ||
+				call.To == provider.Anthropic && isCommandCode(c.p, call.To) && bareCommandCodeRefused(hw.code(), hw.errBody())) {
 			// the model takes an image from the user but not in a tool's
 			// output (xiaoyumuxi on Discord, Codex and pi to a DeepSeek
 			// provider: "Only text tool outputs are supported"): it is
 			// asked again at once with the tool's images in a user turn
 			// after it, as every later request to it is, keeping its
-			// place, and doesn't rest
+			// place, and doesn't rest. Command Code's own Anthropic
+			// endpoint says no more of it than "The provider rejected
+			// this request" (#10323, ati121), so its bare 400 is read
+			// only on a try to that endpoint whose body held the tool's
+			// image; another provider's bare 400 is read as it came.
 			s.refuseToolImages(c.p.ID, c.model)
 			try.Fail = failToolImages
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })

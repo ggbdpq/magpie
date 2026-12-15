@@ -368,6 +368,34 @@ func anthropicToolImagesOut(body []byte) []byte {
 	return withTurns(request, "messages", turns, body)
 }
 
+// isCommandCode is whether p's requests are shaped for Command Code's own
+// API (commandCodeHost): an endpoint pointed at its host, or a provider on
+// the commandcode preset. An endpoint elsewhere (a relay Command Code sits
+// behind) is that host's shape, and learns from its refusals as any other
+// does.
+func isCommandCode(p provider.Provider, to provider.Protocol) bool {
+	return provider.HostOf(p.Base(to)) == commandCodeHost || strings.HasPrefix(p.VendorPreset(), "commandcode")
+}
+
+// commandCodeSaysNothing is Command Code's word for a request it turned
+// away (#10323, ati121): "The provider rejected this request", with no
+// param and no shape in words. Its bare 400 at a tool_result holding an
+// image was the reporter's session's death, the picture staying in the
+// history; nothing of the words names a shape (Kimi's 400 names nothing
+// to learn from, #2042), so they are read only on a try to Command Code
+// whose body held a tool's image.
+var commandCodeSaysNothing = lazyre.New(`(?i)the provider rejected this request`)
+
+// bareCommandCodeRefused is whether a failure was Command Code's own
+// endpoint turning the request away in no more words than those: not
+// every bare 400.
+func bareCommandCodeRefused(status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	return commandCodeSaysNothing.Match(wordsOf(body))
+}
+
 func geminiToolImagesOut(body []byte) []byte {
 	var request map[string]json.RawMessage
 	if decodeJSONView(body, &request) != nil {

@@ -1492,6 +1492,91 @@ func typedWait(n int) time.Duration {
 	return pasteWait + time.Duration(n/(16<<10))*time.Second
 }
 
+// imageMark is a message's words' mark of one of its images, [Image #3]:
+// the client's own number of it, its third paste.
+var imageMark = lazyre.New(`\[Image #\d+\]`)
+
+// markPieces lays a message's pieces out as they are pasted: each image
+// pasted where the words' mark of it stood. The words' marks number the
+// images the client's way, and Claude Code's prompt numbers the pastes its
+// way, past every paste the session has taken, so past a session's earlier
+// pastes the two ends' numbers part: the words pasted whole keep the
+// client's marks beside the paste's own for the same images, four marks
+// for two, and the model takes the marks without images of their own for
+// ones it wasn't sent (#10343). So the words are typed without the marks
+// and each image is pasted where its mark stood: the prompt holds one mark
+// of Claude Code's own per image, where the client put the client's, image
+// and neighbouring words alike. The client numbers and sends its images in
+// the marks' order, so the marks' k-th is the images' k-th: a mark whose
+// image its pieces hold past the words has the image pasted there; one
+// whose image they hold before the words keeps out all the same, the
+// prompt holding that paste's mark; one with no image of the message's for
+// it stays as words, the client having sent it without an image.
+func markPieces(pieces []piece) []piece {
+	marked := false
+	for _, p := range pieces {
+		if strings.Contains(p.text, "[Image #") {
+			marked = true
+			break
+		}
+	}
+	if !marked {
+		return pieces
+	}
+	var at []int // the images' pieces, in order
+	for i, p := range pieces {
+		if p.image != "" {
+			at = append(at, i)
+		}
+	}
+	taken := make([]bool, len(at)) // images pasted at their mark, not their piece
+	out := make([]piece, 0, len(pieces))
+	k, img := 0, 0 // the marks and the images taken so far, the message's
+	for i, p := range pieces {
+		if p.image != "" {
+			if !taken[img] {
+				out = append(out, p)
+			}
+			img++
+			continue
+		}
+		ms := imageMark.FindAllStringIndex(p.text, -1)
+		if len(ms) == 0 {
+			out = append(out, p)
+			continue
+		}
+		var b strings.Builder
+		last := 0
+		for _, m := range ms {
+			b.WriteString(p.text[last:m[0]])
+			last = m[1]
+			switch {
+			case k >= len(at):
+				// no image of the message's for it: the words keep it
+				b.WriteString(p.text[m[0]:m[1]])
+			case at[k] > i:
+				// pasted here, where the mark stood: the words so far go
+				// before it, the rest after
+				taken[k] = true
+				if b.Len() > 0 {
+					out = append(out, piece{text: b.String()})
+				}
+				b.Reset()
+				out = append(out, piece{image: pieces[at[k]].image})
+			default:
+				// its image went past already: the prompt holds that
+				// paste's mark, the client's would stand beside it
+			}
+			k++
+		}
+		b.WriteString(p.text[last:])
+		if b.Len() > 0 {
+			out = append(out, piece{text: b.String()})
+		}
+	}
+	return out
+}
+
 // send pastes a message's pieces into Claude Code's prompt, words typed
 // in parts (typeText), each piece once the prompt shows the one before,
 // and presses Enter, again while the message
@@ -1502,8 +1587,11 @@ func typedWait(n int) time.Duration {
 // tries as one before it takes the words. Claude Code takes any paste
 // ending as the end of pasting, so a piece pasted meanwhile that is taken
 // first lets Enter send the message without the words, and they show in
-// the prompt after it (2.1.318).
+// the prompt after it (2.1.318). The words' marks of the message's images
+// are taken out and the images pasted where they stood (markPieces), the
+// prompt numbering the pastes its own way.
 func (s *shim) send(pieces []piece) error {
+	pieces = markPieces(pieces)
 	s.rowsMu.Lock()
 	before := s.rows
 	s.said = []heardRow{} // kept from now on (heard), till send returns

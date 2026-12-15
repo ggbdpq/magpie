@@ -930,6 +930,50 @@ func TestShimPastesImages(t *testing.T) {
 	}
 }
 
+// A message whose words carry the client's own marks of its images
+// ([Image #3]) is pasted with each image where its mark stood, the words
+// typed without the marks: Claude Code's prompt numbers the pastes its own
+// way, past every paste the session has taken, so past an earlier
+// message's pastes the words keep the client's marks beside the paste's
+// own for the same images — four marks for two, and the model takes the
+// client's marks for images it wasn't sent (#10343). The reporter's
+// message: its words mark its two images [Image #3] and [Image #4], the
+// images sent after the words in the marks' order, and Claude Code, whose
+// session took seven pastes before, numbers the same two [Image #8] and
+// [Image #9]. Each image is one mark of Claude Code's own, where the
+// client put the client's, image and neighbouring words alike.
+func TestShimPastesImagesWhereTheirMarksStand(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	image := func(s string) string {
+		return `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + b64(s) + `"}}`
+	}
+	// an earlier message's seven images put Claude Code's numbering past
+	// the client's, its next images numbered past 7
+	early := "[" + strings.Join([]string{image("1"), image("2"), image("3"), image("4"), image("5"), image("6"), image("7")}, ",") + "]"
+	msg := `[{"type":"text","text":"[Image #3] 这是什么颜色？[Image #4] 这是什么形状？"},` + image("red") + `,` + image("blue") + `]`
+	out := runShim(t, nil, append([]string{fakePath(t)}, pArgs...), []string{early, msg}, 4)
+	var said []string
+	for _, m := range out {
+		if m["type"] != "assistant" {
+			continue
+		}
+		c, _ := m["message"].(map[string]any)["content"].([]any)
+		s, _ := c[0].(map[string]any)["text"].(string)
+		said = append(said, s)
+	}
+	if len(said) != 2 {
+		t.Fatalf("the turns answered %v, want two replies", out)
+	}
+	if want := "echo: [Image #8:red] 这是什么颜色？[Image #9:blue] 这是什么形状？"; !strings.Contains(said[1], want) {
+		t.Fatalf("Claude Code was sent %q, want %q", said[1], want)
+	}
+	for _, stale := range []string{"[Image #3]", "[Image #4]"} {
+		if strings.Contains(said[1], stale) {
+			t.Fatalf("Claude Code was sent %q, want without the client's mark %s", said[1], stale)
+		}
+	}
+}
+
 // An image whose path Claude Code leaves as words ends the turn in an
 // error that begins Unpastable, which the bridge asks again as claude -p
 // (ok123now on X): it was an exit with no result, a 502 the client asked

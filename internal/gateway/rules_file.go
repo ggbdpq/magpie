@@ -28,6 +28,14 @@ import (
 // a restart is one of them.
 const rulesKept = 1024
 
+// rulesMost is how many conversations the memory keeps: past it, those not
+// decided for stickKeep go, then the oldest decided, down to rulesKept —
+// the latest rulesKept are what the file keeps too (#10395). Without the
+// cap, a rush of conversations nobody comes back to filled the memory past
+// the 30 days stickKeep sweeps, and every turn decided scanned the whole
+// map under turnRules for nothing.
+const rulesMost = rulesKept * 2
+
 func rulesPath() string { return filepath.Join(filepath.Dir(provider.Path()), "turn-rules.json") }
 
 // rulesRead is the file turnRules last read, and as it was then: read

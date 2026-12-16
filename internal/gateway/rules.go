@@ -613,13 +613,7 @@ func ruleFor(key string, g provider.Group, ms []provider.Member, req *Request, a
 		input, answered, hour, cold, by = cur.input, cur.answered, cur.hour, cur.cold, cur.by
 	}
 	turnRules.m[key] = turnRule{turn: turn, use: hit.Use, n: hit.N, at: now, input: input, intent: q.Intent, ruleIntent: ruleIntent, by: by, effort: hit.Pick, wanted: hit.Wanted, answered: answered, size: size, hour: hour, cold: cold, reqs: 1}
-	if len(turnRules.m) > 4096 {
-		for k, tr := range turnRules.m {
-			if now.Sub(tr.at) > stickKeep {
-				delete(turnRules.m, k)
-			}
-		}
-	}
+	keepNewest(turnRules.m, func(tr turnRule) time.Time { return tr.at }, rulesMost, rulesKept, now, stickKeep)
 	return hit
 }
 

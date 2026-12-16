@@ -89,6 +89,14 @@ const (
 	stickKeep = 30 * 24 * time.Hour
 	// sticksKept is how many conversations, the latest, are kept on disk.
 	sticksKept = 4096
+	// sticksMost is how many conversations the memory keeps: past it, those
+	// not answered for stickKeep go, then the oldest answered, down to
+	// sticksKept — the latest sticksKept are what the file keeps too, so
+	// memory holds no more than a write of it would (#10395). Without the
+	// cap, a rush of conversations nobody comes back to filled the memory
+	// past the 30 days stickKeep sweeps, and every answer scanned the whole
+	// map under sticks for nothing.
+	sticksMost = sticksKept * 2
 )
 
 // coldAfter is how long p's vendor keeps a prompt cached without it being
@@ -446,6 +454,39 @@ func stickOrder(t time.Time) int64 {
 		return math.MaxInt64
 	}
 	return t.UnixNano()
+}
+
+// keepNewest bounds m: once an answer, a refusal or a rule has filled it
+// past most, entries last seen more than old ago go, then the oldest seen,
+// down to keep — the latest keep are what a write of the file keeps, held
+// in memory too (#10395). The sweep waits for most, so it runs once in a
+// while — once in most-keep new conversations — not at every request as
+// the 30 days of stickKeep had it: under a rush of conversations nobody
+// comes back to, nothing was ever old enough to go, and every request
+// scanned the whole map under the lock for nothing. The oldest go first, so
+// a conversation still being answered is never the one let go, and one let
+// go is read from the file again when it comes back, as after a restart.
+// Called with m's lock held.
+func keepNewest[V any](m map[string]V, at func(V) time.Time, most, keep int, now time.Time, old time.Duration) {
+	if len(m) <= most {
+		return
+	}
+	for k, v := range m {
+		if now.Sub(at(v)) > old {
+			delete(m, k)
+		}
+	}
+	if len(m) <= keep {
+		return
+	}
+	ks := make([]keptStick, 0, len(m))
+	for k, v := range m {
+		ks = append(ks, keptStick{k, stickOrder(at(v))})
+	}
+	slices.SortFunc(ks, func(a, b keptStick) int { return cmp.Compare(b.at, a.at) })
+	for _, k := range ks[keep:] {
+		delete(m, k.key)
+	}
 }
 
 // writeSticks writes the conversations ks names to path as one JSON
@@ -1623,13 +1664,7 @@ func answeredStanding(key string, c candidate, turn int, u Usage, stoodIn, withi
 	hour = hour.after(u, now)
 	sticks.m[key] = stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p)}
 	delete(sticks.opening, key)
-	if len(sticks.m) > 4096 {
-		for k, st := range sticks.m {
-			if now.Sub(st.at) > stickKeep {
-				delete(sticks.m, k)
-			}
-		}
-	}
+	keepNewest(sticks.m, func(st stick) time.Time { return st.at }, sticksMost, sticksKept, now, stickKeep)
 	sticks.Unlock()
 	noteSticks()
 }
@@ -1682,6 +1717,12 @@ func unanswered(key string, c candidate) {
 // "invalid encrypted reasoning" (#10206) or "encrypted reasoning was created
 // for a different account or provider" (#10212).
 var foreignReasoning = lazyre.New(`(?i)invalid_encrypted_content|invalid[ _]encrypted[ _](summary|content|reasoning)|encrypted[ _]content.{0,80}could not be (verified|decrypted)|could not (decrypt|verify).{0,40}encrypted[ _]content|encrypted[ _]reasoning.{0,80}created[ _]for[ _]a[ _]different[ _](account|provider|organization)|could not (decode|decrypt).{0,20}compaction[ _]blob|requested[ _]item.{0,80}created[ _]under[ _]a[ _]different[ _](azure|\*\*\*)[ _]openai[ _]resource`)
+
+// refusedMost bounds refusedSeals: past it, those not refused for stickKeep
+// go, then the oldest, down to half (#10395). One gone is one whose
+// conversation comes back to the account that refused it and carries its
+// seals again: they are refused, and noted, anew.
+const refusedMost = 4096 * 2
 
 // refusedSeals remembers, per conversation and the key or account that
 // refused it, what another one sealed: its reasoning, and the sealed copy
@@ -1781,13 +1822,7 @@ func noteRefused(key, who string, ss [][sha256.Size]byte) {
 	}
 	r.at = now
 	refusedSeals.m[k] = r
-	if len(refusedSeals.m) > 4096 {
-		for k, r := range refusedSeals.m {
-			if now.Sub(r.at) > stickKeep {
-				delete(refusedSeals.m, k)
-			}
-		}
-	}
+	keepNewest(refusedSeals.m, func(r sealsRefused) time.Time { return r.at }, refusedMost, refusedMost/2, now, stickKeep)
 }
 
 // withoutRefused takes out of a Responses request what who already

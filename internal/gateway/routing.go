@@ -2073,6 +2073,22 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// none is set aside and the failure counts nowhere
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
+	if bareRetryRefusal(status, body) {
+		// the vendor's catch-all 400 that names nothing of the request and
+		// asks for another try (bareRetryRefusal, #10360): the same member
+		// answered the same conversation fine before and after (vaitaosn's
+		// timelines), as OpenCode's bare 400's own did seconds later
+		// (#3740). The account is as good as it was: none is set aside and
+		// the failure counts nowhere
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
+	if status == http.StatusBadGateway && bodyHas(body, bareRetrySaid) {
+		// a stream's error frame of that catch-all 400 (bareRetryFrameNote,
+		// #10360) fails as the 502 such a fault is: the account is as good
+		// as it was, so none is set aside and the failure counts nowhere,
+		// as OpenCode's bare 400's own (openCodeBare)
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
 	if status >= http.StatusBadRequest {
 		// 400, 403 (Factory's content_policy_rejected), 422 (NVIDIA NIM's
 		// content safety screening), 451, or a 502 wrapping Anthropic's

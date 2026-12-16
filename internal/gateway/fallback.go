@@ -2748,9 +2748,137 @@ func retryable(status int, body []byte) bool {
 			upstreamFailedWords.Match(body) ||
 			// a model's demand for an earlier turn's reasoning (EDwinpzy):
 			// another member's model may not make it
-			reasoningBackRefused(body)
+			reasoningBackRefused(body) ||
+			// the vendor's catch-all about its own service, which names
+			// nothing of the request and asks for another try (#10360):
+			// another member may answer, as for OpenCode's bare 400
+			// (#3740). It is read from the body as it came
+			bareRetryRefusal(status, raw)
 	}
 	return false
+}
+
+// retryWords are how a vendor asks for a request to be sent again: an
+// error that names nothing else of the request may still say so
+// (#10360).
+var retryWords = lazyre.New(`(?i)请重试|请重新(尝试|发送)|try again|please retry|try once more`)
+
+// bareRetryRefusal says a failed try is the vendor's catch-all about its
+// own service, not about the request: an error object that names nothing
+// of what it refuses — no param, its code the status's own 400 (or none)
+// — with no word of shape, quota, credit, service, region, pace or the
+// request's length, while its words say to try again. iFlytek's Spark
+// Loomy answered a group's
+// request with {"error":{"message":"请求有误，请重试；若多次出现请更新应用
+// 版本","type":"invalid_request_error","code":400}} and ended it at its
+// member with the group's next unasked (vaitaosn, #10360), while the
+// same member answered the same conversation fine before and after: the
+// request is not what was wrong, and the vendor's own words ask for
+// another try, as OpenCode's bare 400 asked four to six times over half
+// a minute (#3740). A group's next member is asked, and nobody rests
+// (restAfterMarked); a lone provider's turn ends with the vendor's 400
+// as it came, which the agent may send again. An error that names
+// anything of the request goes on as it came, the request's fault as
+// before: a lookalike 400's param is one, and so is a vendor's code of
+// its own, which says what magpie can't read, as does one that speaks of
+// pace (paceWords), whose reading is the busy machinery's. body is the
+// reply an error object is carried in; the object itself is what
+// bareRetryError reads, as a stream's frame carries it.
+func bareRetryRefusal(status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	var v struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(body), &v) != nil || len(v.Error) == 0 || string(v.Error) == "null" {
+		return false
+	}
+	return bareRetryError(v.Error)
+}
+
+// bareRetryError is bareRetryRefusal of the error object itself, as a
+// stream's frame carries it (eventOf).
+func bareRetryError(errRaw []byte) bool {
+	return bareRetryReads(errRaw, false)
+}
+
+// bareRetryFrameError is bareRetryError of a frame magpie wrote of the
+// failure itself (eventOf), not one it relayed as the vendor sent it:
+// the Responses frame says responsesCodeFor's own server_error for a
+// failure whose code the upstream named none of (#9421) — it names
+// nothing of the request, it is magpie's own reading rather than the
+// vendor's word, and reads as no code of its own.
+func bareRetryFrameError(errRaw []byte) bool {
+	return bareRetryReads(errRaw, true)
+}
+
+// bareRetryReads is bareRetryError's reading, magpiesOwn of a frame
+// magpie wrote itself.
+func bareRetryReads(errRaw []byte, magpiesOwn bool) bool {
+	var e struct {
+		Param json.RawMessage `json:"param"`
+		Code  json.RawMessage `json:"code"`
+	}
+	if json.Unmarshal(errRaw, &e) != nil {
+		return false
+	}
+	if len(e.Param) > 0 && string(e.Param) != "null" {
+		// the request's own field named: the request's fault, as before
+		return false
+	}
+	if len(e.Code) > 0 && string(e.Code) != "null" {
+		if !(magpiesOwn && string(e.Code) == `"server_error"`) {
+			var code any
+			if json.Unmarshal(e.Code, &code) != nil {
+				return false
+			}
+			switch n := code.(type) {
+			case float64:
+				if n != 400 {
+					return false
+				}
+			case string:
+				if n != "400" {
+					return false
+				}
+			default:
+				// a vendor's code of its own: what it says magpie can't read,
+				// and the group goes on as it came
+				return false
+			}
+		}
+	}
+	words := wordsOf(errRaw)
+	return retryWords.Match(words) &&
+		!overflowed(http.StatusBadRequest, words) &&
+		// a word of the request's length is the overflow family's (#4420):
+		// it has its own judgment, past half the model's window, and a
+		// request under it is left as it came
+		!lengthWords.Match(words) &&
+		!quotaWords.Match(words) && !creditWords.Match(words) &&
+		!unservedWords.Match(words) && !refusedWords.Match(words) &&
+		!shapeWords.Match(words) && !unsaidWords.Match(words) &&
+		!regionWords.Match(words) && !paceWords.Match(words)
+}
+
+// bareRetrySaid is said in the failure a stream's error frame of the
+// vendor's catch-all 400 stands for (bareRetryFrameNote), for
+// restAfterMarked to rest nobody for it, as openCodeBare is.
+const bareRetrySaid = "which asks for another try"
+
+// bareRetryFrameNote is a bare-retry error (bareRetryFrameError) as the
+// failure a stream's error frame stands for: the 502 such a fault is
+// (openCodeBareRefusal's, #3740), the vendor's own words said with the
+// word of why it fails as one.
+func bareRetryFrameNote(errRaw []byte) (string, bool) {
+	if !bareRetryFrameError(errRaw) {
+		return "", false
+	}
+	if w := provider.VendorWords(errRaw); w != "" {
+		return w + ", " + bareRetrySaid, true
+	}
+	return "an error " + bareRetrySaid, true
 }
 
 // legalRefused says a failure is HTTP 451, Unavailable For Legal Reasons,
@@ -5355,6 +5483,13 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 		typ = name
 	}
 	errOf := func(raw json.RawMessage) (int, int, string) {
+		if note, ok := bareRetryFrameNote(raw); ok {
+			// the vendor's catch-all that names nothing of the request and
+			// asks for another try (#10360): the 502 such a fault is, held
+			// for the group's next candidate, where the frame's own 400
+			// ended the turn
+			return eventError, http.StatusBadGateway, note
+		}
 		msg := string(raw)
 		var m string
 		if json.Unmarshal(v.Message, &m) == nil && m != "" {

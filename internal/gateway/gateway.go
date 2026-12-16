@@ -10992,6 +10992,21 @@ func cutMidReply(name string, err error) string {
 // (plugins#1563).
 func noteSaidStatus(w http.ResponseWriter, status int) {
 	if h, ok := w.(*holdWriter); ok {
+		h.mu.Lock()
+		if h.failure != 0 && bodyHas([]byte(h.failMsg), bareRetrySaid) {
+			// the vendor's catch-all 400 that names nothing of the request
+			// and asks for another try (#10360): the hold already failed the
+			// try as the 502 such a fault is (bareRetryFrameNote), read from
+			// the frame's own object, whose code merely repeats the status
+			// line the frame never got to send — the Responses frame's
+			// server_error is magpie's own saying (responsesCodeFor), not
+			// the vendor's. That 400 is no routing signal of its own here
+			// (#4855): booked, it undid the reading, and the frame went to
+			// the agent as it came, the group's next member unasked
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
 		h.note(namedStatusHeader, strconv.Itoa(status))
 		h.mu.Lock()
 		if h.failure != 0 && !h.refused {

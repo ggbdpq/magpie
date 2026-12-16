@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
@@ -173,5 +174,88 @@ func TestPiStatefulPromptCacheOnForcedProtocols(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// piRemoteStatefulHome is a home with another magpie as a provider
+// (remote-magpie preset) whose list serves agy-cli models over Anthropic's
+// Messages — xiangsam's #10396 fixture. The group built on them was
+// written with promptCache although its direct members had none: the
+// plugin lives on the remote magpie, so no provider here has its identity
+// for the group's check to find. The other member stands in for the
+// reporter's cursor one — a stateless model nothing warms, so the group's
+// advertisement came from the remote member's Messages alone (#5037).
+func piRemoteStatefulHome(t *testing.T) string {
+	t.Helper()
+	home := syncHome(t)
+	if err := provider.Save(provider.Provider{ID: "kr-magpie", Name: "Remote magpie", Preset: provider.RemoteMagpiePreset,
+		Anthropic: "http://127.0.0.1:2", Key: "k",
+		Models: []string{"agy-cli/gemini-4-neon", "agy-cli/gemini-4-hydrogen", "kimi-k3"}}); err != nil {
+		t.Fatal(err)
+	}
+	kr, err := provider.Find("kr-magpie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveLive("kr-magpie", kr.Chat, []catalog.Model{
+		{ID: "agy-cli/gemini-4-neon", Name: "Gemini 4 Neon", APIs: []string{"anthropic"}, Prefers: "anthropic"},
+		{ID: "agy-cli/gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", APIs: []string{"anthropic"}, Prefers: "anthropic"},
+		{ID: "kimi-k3", Name: "Kimi K3", APIs: []string{"chat"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{ID: "other", Name: "Other", Key: "k", Chat: "http://127.0.0.1:3",
+		Models: []string{"gemini-4-neon@1m", "gemini-4-hydrogen@1m"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{ID: "http", Name: "Stateless Claude", Key: "k", Anthropic: "http://127.0.0.1:2",
+		Models: []string{"claude-opus-5-5"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []provider.Group{
+		{ID: "neon", Name: "Neon", Members: []string{"kr-magpie/agy-cli/gemini-4-neon", "other/gemini-4-neon@1m"}},
+		{ID: "hydrogen", Name: "Hydrogen", Members: []string{"kr-magpie/agy-cli/gemini-4-hydrogen", "other/gemini-4-hydrogen@1m"}},
+		{ID: "nested", Name: "Nested", Members: []string{"other/gemini-4-neon@1m", "group/neon"}},
+		{ID: "other-remote", Name: "Other remote member", Members: []string{"kr-magpie/kimi-k3", "http/claude-opus-5-5"}},
+		{ID: "safe", Name: "Stateless Claude", Members: []string{"http/claude-opus-5-5"}},
+	} {
+		if err := provider.SaveGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
+// A group a remote magpie's agy-cli model is in goes out with no
+// promptCache, as its direct member does, while a remote member that is
+// no agy-cli model keeps the group's advertisement, as does a group no
+// stateful route reaches (#5037).
+func TestPiRemoteStatefulRoutesHaveNoPromptCache(t *testing.T) {
+	home := piRemoteStatefulHome(t)
+	a := pi(home)
+	if err := a.Field("model").Set("magpie/group/neon"); err != nil {
+		t.Fatal(err)
+	}
+	entries := piCacheEntries(t, home)
+	for _, ref := range []string{
+		"group/neon", "group/hydrogen", "group/nested",
+		"kr-magpie/agy-cli/gemini-4-neon", "kr-magpie/agy-cli/gemini-4-hydrogen",
+	} {
+		e, ok := entries[ref]
+		if !ok {
+			t.Fatalf("model %s missing from written models.json", ref)
+		}
+		if c, set := e["promptCache"]; set {
+			t.Errorf("remote stateful route %s advertises cache-warm replay: %v", ref, c)
+		}
+	}
+	if got := entries["kr-magpie/agy-cli/gemini-4-neon"]["api"]; got != "anthropic-messages" {
+		t.Errorf("remote agy-cli model lost its request API: %v", got)
+	}
+	for _, ref := range []string{"group/other-remote", "group/safe"} {
+		cache, ok := entries[ref]["promptCache"].(map[string]any)
+		if !ok || cache["short"] != float64(300) || cache["long"] != nil {
+			t.Errorf("stateless group %s lost its cache lifetime: %v", ref, entries[ref]["promptCache"])
+		}
 	}
 }

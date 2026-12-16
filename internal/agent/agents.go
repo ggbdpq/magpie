@@ -1235,8 +1235,10 @@ func piModelOn(m catalog.Model, gw string, native bool, on string) map[string]an
 	// agy-cli keeps a live ACP/MCP turn: Pi's stateless warm replay can
 	// abandon it while its tools are running (#7164, iamhucong). The plugin's
 	// identity survives a renamed provider, and any such group member can
-	// receive the replay, whatever API Pi asks on. Nor is one warmed that a
-	// ChatGPT sign-in serves (piUncappedRoute).
+	// receive the replay, whatever API Pi asks on — a remote magpie's one
+	// included, whose plugin has no provider here: the model id's shape says
+	// it (#10396, xiangsam). Nor is one warmed that a ChatGPT sign-in serves
+	// (piUncappedRoute).
 	if piStatefulRoute(m.ID) || piUncappedRoute(m.ID) {
 		return e
 	}
@@ -1259,10 +1261,13 @@ func piModelOn(m catalog.Model, gw string, native bool, on string) map[string]an
 }
 
 // piStatefulRoute is a model, or a group with a member, served by agy-cli,
-// whose turns hold a live session that a warm replay can abandon.
+// whose turns hold a live session that a warm replay can abandon. A remote
+// magpie's one is such a member too, its plugin without a provider here to
+// check, recognized by the model id's shape the remote's list keeps
+// (GroupHasRemotePlugin, #10396).
 func piStatefulRoute(id string) bool {
 	if provider.IsGroupRef(id) {
-		return provider.GroupHasPlugin(id, agyCLI)
+		return provider.GroupHasPlugin(id, agyCLI) || provider.GroupHasRemotePlugin(id, agyCLI)
 	}
 	p, _, ok := provider.Resolve(id)
 	return ok && p.PluginProvider() == agyCLI

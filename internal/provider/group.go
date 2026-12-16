@@ -1459,6 +1459,28 @@ func GroupHasPlugin(id, pluginID string) bool {
 	})
 }
 
+// GroupHasRemotePlugin says whether a ready member is a model another
+// magpie (remote-magpie preset) serves under pluginID's id ("agy-cli/…"):
+// the plugin lives on the remote magpie, so no provider here carries its
+// identity for GroupHasPlugin to find, while the remote's list keeps the
+// model id in its shape (#10396). Like GroupHasPlugin, the answer is kept
+// while the files stay the same, so agent drift polls find no members
+// again for each entry.
+func GroupHasRemotePlugin(id, pluginID string) bool {
+	return keptOf("group remote plugin "+pluginID+" "+id, func() bool {
+		_, ms, ok := GroupFinder()(id)
+		if !ok {
+			return false
+		}
+		for _, m := range ms {
+			if m.Provider.IsRemoteMagpie() && strings.HasPrefix(m.Model, pluginID+"/") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // FallbackGroup is the routing group a provider's fallback entry names
 // ("group/<id>", 01huadalang on Discord), as the gateway routes it (Live),
 // with its members ready now. ok is false for an entry naming a model,

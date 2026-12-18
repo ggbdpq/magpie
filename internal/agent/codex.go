@@ -753,6 +753,11 @@ func codexIn(at place) *Agent {
 		if caps := codexProviderCaps(path); caps != nil {
 			kvs = append(kvs, edit.KV{Path: "capabilities", Value: caps})
 		}
+		// the stream_idle_timeout_ms the user set against Codex's own 300000
+		// default (TheRealKamisama on #10420) isn't lost as it is written again
+		if idle := codexKeptIdleTimeout(path, "model_providers."+magpieID); idle != "" {
+			kvs = append(kvs, edit.KV{Path: "stream_idle_timeout_ms", Value: idle})
+		}
 		want, known := openaiAuth()
 		if want {
 			kvs = append(kvs, edit.KV{Path: "requires_openai_auth", Value: true})

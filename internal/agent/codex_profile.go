@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -189,6 +190,30 @@ func codexKeptToken(path, table, tok string) string {
 	return tok
 }
 
+// codexKeptIdleTimeout is the stream_idle_timeout_ms the provider table at
+// path already has, spelled as the whole number of milliseconds it holds, to
+// write back with when the table is written again. Codex's own 300000 gives
+// up on a response whose first parsable event is late, and a slow upload of
+// many images crosses it while only the gateway's keepalive comments have
+// come (TheRealKamisama on #10420); the value the user set against it is
+// theirs, as their bearer token is (codexKeptToken). Only what spells a
+// whole number is carried over, as that number: anything Codex would not
+// read as milliseconds — a word, a negative, a fraction — is not a setting
+// to keep, and a value magpie cannot read as a scalar (an array, an inline
+// table) is none of the table's scalars in the first place.
+func codexKeptIdleTimeout(path, table string) edit.Raw {
+	t, err := edit.GetTOMLTable(path, table)
+	if err != nil {
+		return ""
+	}
+	v := strings.ReplaceAll(t["stream_idle_timeout_ms"], "_", "")
+	n, err := strconv.ParseUint(strings.TrimPrefix(v, "+"), 10, 64)
+	if err != nil {
+		return ""
+	}
+	return edit.Raw(strconv.FormatUint(n, 10))
+}
+
 // codexProfileOnly: this Codex is wired by its profile alone.
 func codexProfileOnly(at place) bool { return stashLoad()[at.key(codexScopeKey)] == "profile" }
 
@@ -301,7 +326,13 @@ func codexProfileIn(at place) *Agent {
 	wired := func() bool { return get("model_provider") == magpieID && isMagpie(get("model")) }
 	// put writes the profile as it should be, touching nothing else
 	put := func(model string) error {
-		if err := edit.SetTOMLTable(path, table, codexProviderTable(at.v1(), codexKeptToken(path, table, at.gwKey()), codexProviderName(at, path, table))...); err != nil {
+		kvs := codexProviderTable(at.v1(), codexKeptToken(path, table, at.gwKey()), codexProviderName(at, path, table))
+		// the stream_idle_timeout_ms the user set against Codex's own 300000
+		// default (TheRealKamisama on #10420) isn't lost as it is written again
+		if idle := codexKeptIdleTimeout(path, table); idle != "" {
+			kvs = append(kvs, edit.KV{Path: "stream_idle_timeout_ms", Value: idle})
+		}
+		if err := edit.SetTOMLTable(path, table, kvs...); err != nil {
 			return err
 		}
 		if err := writeOwnList(catalogPath, ownList()); err != nil {

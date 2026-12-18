@@ -1645,7 +1645,8 @@ func withReasoningText(body []byte, required bool) (_ []byte, placed bool) {
 		for _, s := range it.Summary {
 			b.WriteString(s.Text)
 		}
-		if b.Len() == 0 {
+		hasSummary := b.Len() != 0
+		if !hasSummary {
 			if !required {
 				// an item with no text to give goes as it came: no
 				// placeholder is put in for an upstream that reads what
@@ -1657,6 +1658,10 @@ func withReasoningText(body []byte, required bool) (_ []byte, placed bool) {
 		var m map[string]json.RawMessage
 		if decodeJSONView(raw, &m) != nil {
 			continue
+		}
+		if hasSummary {
+			// Move the text into content so the upstream receives it once (#10615).
+			m["summary"] = json.RawMessage(`[]`)
 		}
 		m["content"], _ = json.Marshal([]map[string]string{{"type": "reasoning_text", "text": b.String()}})
 		if nb, err := marshalJSON(m); err == nil {

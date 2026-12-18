@@ -1291,6 +1291,7 @@ func renewed(agent, user string) {
 // is not asked; nothing is lifted: refused again, the new rest holds as
 // the vendor says.
 func eased(agent, user string, room func(model string) bool) {
+	defer saveDropped() // a notice the ask let go (askOnRenewalLocked)
 	restingUntil.Lock()
 	defer restingUntil.Unlock()
 	now := time.Now()
@@ -1370,6 +1371,15 @@ func askOnRenewalLocked(k string, r Rest, now time.Time) {
 	restingUntil.renewAsked[k] = until
 	r.first, r.askAt = false, now
 	restingUntil.note[k] = r
+	// the notice the refusal was shown by said the time the vendor named:
+	// a reading has found its window full no more before it (#10617), and
+	// the vendor is asked on that word, so the old cycle's time is let go
+	// beside the row's renewed windows. Refused again on the ask, the
+	// refusal is noted again (noteLimit). Written by saveDropped once the
+	// lock is let go.
+	if dropNotice(k) {
+		noticesDropped.Store(true)
+	}
 }
 
 // creditsKnown lifts the rests out of its allowance of a ChatGPT account

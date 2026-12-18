@@ -20,12 +20,16 @@ import (
 // a oneOf is asked as anyOf, which the backend takes in a strict schema
 // and its own error suggests ("approximate oneOf with anyOf"); to a
 // model choosing what to write, one of the branches is what either
-// says. A schema strict mode still can't take — a keyword it refuses
-// (allOf, not, if, uniqueItems, minProperties …), an object whose
-// properties aren't all required or that allows more, a lookaround in
-// a pattern — goes as written with strict false, as the backend would
-// refuse the request otherwise. Each rule was tried on the backend on
-// 2026-11-19 with strict true.
+// says. A discriminator goes as a copy without it where strict can
+// stay: it only says how a client picks an anyOf or oneOf branch, the
+// branches' own const and required are the rules, and left in it lost
+// the whole tool its strict without a word (#10585). A schema strict
+// mode still can't take — a keyword it refuses (allOf, not, if,
+// uniqueItems, minProperties …), an object whose properties aren't all
+// required or that allows more, a lookaround in a pattern — goes as
+// written with strict false, as the backend would refuse the request
+// otherwise. Each rule was tried on the backend on 2026-11-19 with
+// strict true.
 
 // codexToolStrict gives every function tool of m, a Responses request for
 // the ChatGPT backend, a strict the backend can compile, as above: where
@@ -81,15 +85,37 @@ func codexStrictTool(t map[string]any) bool {
 		if strictSchema(params, true) {
 			return false
 		}
+		if hasKey(params, "discriminator") {
+			// a discriminator is no rule of its own: it says how a
+			// client picks an anyOf branch, and the branches' const
+			// and required are the rules, so where a copy without it
+			// is one the grammar takes, it goes with the strict the
+			// client asked, not with the whole tool down to false
+			// (#10585)
+			if stripped, ok := withoutDiscriminator(params).(map[string]any); ok && strictSchema(stripped, true) {
+				t["parameters"] = stripped
+				return true
+			}
+		}
 		t["strict"] = false
 		return true
 	}
 	asAny, ok := oneOfAsAnyOf(params).(map[string]any)
 	if ok && strictSchema(asAny, true) {
 		t["parameters"] = asAny
-	} else {
-		t["strict"] = false
+		return true
 	}
+	if hasKey(params, "discriminator") {
+		// same, with a oneOf asked as anyOf first: the copy without
+		// the discriminator is what the grammar takes
+		if stripped, ok := withoutDiscriminator(params).(map[string]any); ok {
+			if sAny, ok := oneOfAsAnyOf(stripped).(map[string]any); ok && strictSchema(sAny, true) {
+				t["parameters"] = sAny
+				return true
+			}
+		}
+	}
+	t["strict"] = false
 	return true
 }
 
@@ -154,6 +180,47 @@ func oneOfAsAnyOf(s any) any {
 			if _, both := out["anyOf"]; !both {
 				delete(out, "oneOf")
 				out["anyOf"] = one
+			}
+		}
+		return out
+	}
+	return s
+}
+
+// withoutDiscriminator is a copy of the schema s with every
+// discriminator keyword (not a property of that name) gone, wherever a
+// strict schema can hold one. A discriminator only says how a client
+// picks an anyOf or oneOf branch — the branches' own const and required
+// are the rules — so the copy validates the same, and it is what the
+// grammar takes where the original lost the tool its strict (#10585).
+func withoutDiscriminator(s any) any {
+	switch x := s.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, c := range x {
+			out[i] = withoutDiscriminator(c)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, v := range x {
+			if k == "discriminator" {
+				continue
+			}
+			out[k] = v
+		}
+		for _, k := range schemaMaps {
+			if m, ok := x[k].(map[string]any); ok {
+				c := make(map[string]any, len(m))
+				for n, sub := range m {
+					c[n] = withoutDiscriminator(sub)
+				}
+				out[k] = c
+			}
+		}
+		for _, k := range append(schemaOne, schemaList...) {
+			if v, ok := x[k]; ok {
+				out[k] = withoutDiscriminator(v)
 			}
 		}
 		return out

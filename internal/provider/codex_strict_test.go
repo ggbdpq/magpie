@@ -49,6 +49,12 @@ func TestCodexToolStrict(t *testing.T) {
 			true, obj(`{"q":{"anyOf":[{"enum":["a"]},{"type":"number"}]}}`, `["q"]`)},
 		{"true, root anyOf", `{"type":"function","name":"f","strict":true,"parameters":{"anyOf":[` + obj(`{"q":{"type":"string"}}`, `["q"]`) + `]}}`, false, ""},
 		{"true, no parameters", `{"type":"function","name":"f","strict":true}`, false, ""},
+		{"true, a discriminator", `{"type":"function","name":"preview_demo","strict":true,"parameters":{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["clear","edit"]},"entries":{"type":"array","items":{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"rename"},"label":{"type":"string"}},"required":["kind","label"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"resize"},"size":{"type":"integer"}},"required":["kind","size"],"additionalProperties":false}],"discriminator":{"propertyName":"kind"}}}},"required":["mode","entries"]}}`,
+			true, `{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["clear","edit"]},"entries":{"type":"array","items":{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"rename"},"label":{"type":"string"}},"required":["kind","label"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"resize"},"size":{"type":"integer"}},"required":["kind","size"],"additionalProperties":false}]}}},"required":["mode","entries"]}`},
+		{"true, a discriminator and oneOf", `{"type":"function","name":"f","strict":true,"parameters":` + obj(`{"q":{"oneOf":[{"type":"string","const":"a"},{"type":"string","const":"b"}],"discriminator":{"propertyName":"q"}}}`, `["q"]`) + `}`,
+			true, obj(`{"q":{"anyOf":[{"type":"string","const":"a"},{"type":"string","const":"b"}]}}`, `["q"]`)},
+		{"true, a discriminator and allOf", `{"type":"function","name":"f","strict":true,"parameters":` + obj(`{"q":{"allOf":[{"type":"string"}],"discriminator":{"propertyName":"q"}}}`, `["q"]`) + `}`, false, ""},
+		{"true, a property named discriminator", `{"type":"function","name":"f","strict":true,"parameters":` + obj(`{"discriminator":{"type":"string"}}`, `["discriminator"]`) + `}`, true, ""},
 	} {
 		tool := strictTool(t, c.tool)
 		before := asJSON(tool["parameters"])
@@ -81,4 +87,81 @@ func TestCodexToolStrict(t *testing.T) {
 	if codexToolStrict(m) {
 		t.Error("a second pass changed something")
 	}
+}
+
+// A client's strict holds for a tool whose parameters carry a
+// discriminator: the keyword itself is no rule, so codexBody sends a copy
+// of the parameters without it and the strict the client asked, the
+// anyOf and its branches' const and required as they were (#10585). The
+// dynamic tools of the input go through the same check.
+func TestCodexBodyKeepsStrictWithADiscriminator(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	const params = `{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["clear","edit"]},"entries":{"type":"array","items":{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"rename"},"label":{"type":"string"}},"required":["kind","label"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"resize"},"size":{"type":"integer"}},"required":["kind","size"],"additionalProperties":false}],"discriminator":{"propertyName":"kind"}}}},"required":["mode","entries"]}`
+	tool := `{"type":"function","name":"preview_demo","description":"Preview a synthetic queue change; no external action.","strict":true,"parameters":` + params + `}`
+	check := func(out []byte) {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(out, &m); err != nil {
+			t.Fatal(err)
+		}
+		got := codexFunctionTool(m, "preview_demo")
+		if got == nil {
+			t.Fatalf("no preview_demo in %s", out)
+		}
+		if got["strict"] != true {
+			t.Fatalf("strict %v, want true: %s", got["strict"], out)
+		}
+		p, _ := got["parameters"].(map[string]any)
+		if hasKey(p, "discriminator") {
+			t.Fatalf("discriminator kept: %s", out)
+		}
+		props, _ := p["properties"].(map[string]any)
+		entries, _ := props["entries"].(map[string]any)
+		items, _ := entries["items"].(map[string]any)
+		if _, ok := items["anyOf"]; !ok {
+			t.Fatalf("anyOf lost: %s", out)
+		}
+	}
+	check(codexBody([]byte(`{"model":"gpt-6.1","instructions":"Call preview_demo exactly once.","input":[{"type":"message","role":"user","content":"hi"}],"tools":[` + tool + `]}`)))
+	check(codexBody([]byte(`{"model":"gpt-6.1","instructions":"Call preview_demo exactly once.","input":[{"type":"message","role":"user","content":"hi"},{"type":"additional_tools","tools":[` + tool + `]}]}`)))
+}
+
+// codexFunctionTool finds the function tool named name in a Responses
+// request, at the top or in the input's dynamic tools, or nil.
+func codexFunctionTool(m map[string]any, name string) map[string]any {
+	var find func(ts []any) map[string]any
+	find = func(ts []any) map[string]any {
+		for _, t := range ts {
+			tm, _ := t.(map[string]any)
+			switch tm["type"] {
+			case "function":
+				if n, _ := tm["name"].(string); n == name {
+					return tm
+				}
+			case "namespace":
+				nested, _ := tm["tools"].([]any)
+				if got := find(nested); got != nil {
+					return got
+				}
+			}
+		}
+		return nil
+	}
+	ts, _ := m["tools"].([]any)
+	if got := find(ts); got != nil {
+		return got
+	}
+	input, _ := m["input"].([]any)
+	for _, raw := range input {
+		it, _ := raw.(map[string]any)
+		switch it["type"] {
+		case "additional_tools", "tool_search_output":
+			nested, _ := it["tools"].([]any)
+			if got := find(nested); got != nil {
+				return got
+			}
+		}
+	}
+	return nil
 }

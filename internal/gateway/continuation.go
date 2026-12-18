@@ -563,6 +563,9 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 	var kept []Event       // the reply's end, while nothing is said in it
 	var before, this Usage // what the tries before this one billed, and this try
 	tried := false         // a try began: the next one's prompt is the reply's (restart)
+	// startIn: the input this try's message_start booked, for startStandIn
+	// — a chained magpie's fill is dropped from the booking (#10445)
+	var startIn int
 	// spoke: the reply has said something, a text or a call; relooped: this
 	// try's reasoning was found stuck in a loop before it had, and it is
 	// let go to ask again (loopReasks)
@@ -628,6 +631,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// client is told this try's prompt (a cut try's counts are
 			// only what it said before the cut)
 			this = ev.Usage
+			startIn = ev.Usage.Input
 			ev.Usage = ev.Usage.after(before, false)
 			ev.Usage.restart = tried
 			tried = true
@@ -636,6 +640,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		case KUsage:
 			this.add(ev.Usage)
 			ev.Usage = ev.Usage.carryUpdate(this, before)
+			startStandIn(u, ev.Usage, &startIn)
 			u.add(ev.Usage)
 		case KStop:
 			stop = ev.Stop

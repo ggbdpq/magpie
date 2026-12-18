@@ -13018,7 +13018,9 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		zen.end(col.add)
 	}
 	res2 := col.finish()
-	u.add(res2.Usage)
+	booked := res2.Usage
+	startStandIn(&booked, res2.Usage, &col.startIn)
+	u.add(booked)
 	u.add(Usage{Served: res2.Model})
 	res2.Usage.searches = max(res2.Usage.searches, u.searches)
 	out := renderUsage(from, res2, request, u)

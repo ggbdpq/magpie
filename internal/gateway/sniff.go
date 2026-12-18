@@ -32,6 +32,10 @@ type usageSniffer struct {
 	stop  stopFacts
 	over  bool // the JSON body outgrew the cap; give up on it
 	u     Usage
+	// startIn: the input the reply's message_start booked, for
+	// startStandIn — a chained magpie's fill is dropped from the booking
+	// (#10445)
+	startIn int
 	// end: how far data's lines may be one whole value (dataWhole)
 	end jsonEnd
 	// served: the model the reply says answered it, the last it named
@@ -401,9 +405,12 @@ func (s *usageSniffer) parse(b []byte) {
 			s.saw(v.Model)
 			if v.Message.Usage != nil {
 				s.u.add(v.Message.Usage.usage())
+				s.startIn = v.Message.Usage.InputTokens
 			}
 			if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				uv := v.Usage.usage()
+				startStandIn(&s.u, uv, &s.startIn)
+				s.u.add(uv)
 			}
 		}
 	}

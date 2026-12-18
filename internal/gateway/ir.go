@@ -813,6 +813,27 @@ func (u Usage) real() Usage {
 	return u
 }
 
+// startStandIn drops a message_start's prompt stand-in out of the booking
+// u, when the reply's own counts say no input was ever vendor-made: a
+// chained magpie fills its client's message_start with its own prompt
+// estimate (startFill) for the client's meter alone, and a reply relayed
+// on from one must not bill the estimate as its prompt (#10445). ev is
+// the usage the reply's delta told, or the whole reply's: an estimate
+// that leaves the input unclaimed confirms the start's number was a
+// stand-in. startIn is the input the reply's message_start booked; the
+// drop takes only that number back out — an input any other count
+// overwrote stands.
+func startStandIn(u *Usage, ev Usage, startIn *int) {
+	if *startIn <= 0 || u.Input != *startIn {
+		return
+	}
+	if e := ev.Estimated; e == nil || e.Input > 0 {
+		return
+	}
+	u.Input = 0
+	*startIn = 0
+}
+
 // prompt is every token the prompt came to, as OpenAI's and Gemini's
 // counts have it: Anthropic's leaves out what was read from its cache and
 // what was written to it.
@@ -949,6 +970,10 @@ type collector struct {
 	errSaid   json.RawMessage
 	errVendor string // the vendor's own code (Event.VendorCode)
 	errResets time.Time
+	// startIn is the input the reply's message_start booked, kept for
+	// startStandIn: a chained magpie's fill is dropped from the booking,
+	// never from what the client is told
+	startIn int
 }
 
 func (c *collector) last(k Kind) *Part {
@@ -1010,6 +1035,7 @@ func (c *collector) add(ev Event) {
 	switch ev.Kind {
 	case KStart:
 		c.res.ID, c.res.Model = ev.MsgID, ev.Model
+		c.startIn = ev.Usage.Input
 		c.res.Usage.add(ev.Usage)
 	case KText:
 		if p := c.last(Text); p != nil {

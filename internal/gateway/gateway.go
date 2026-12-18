@@ -5921,8 +5921,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			ctx = httptrace.WithClientTrace(ctx, nt.hooks(&asking, &asked, &wrote))
 			// the headers of its vendor's reply the provider passes on go
 			// with the try's own, to the agent if it is the one it gets
-			// (#4145)
-			ctx = withReplySink(ctx, c.p.ID, hw.heardUpstream)
+			// (#4145); what the reply says of the reasoning in its own
+			// headers is heard as they are (reasoning_included.go, #10529)
+			ctx = withReplySink(ctx, c.p.ID, func(got http.Header) {
+				heardReasoningHeader(hw, r, agent, from, c, got)
+				hw.heardUpstream(got)
+			})
 			if from != provider.Responses {
 				// the reasoning its calls carry that this one refused
 				// earlier in the conversation isn't sent to be refused

@@ -16,7 +16,11 @@ package gateway
 // whose response names reasoning.context "all_turns", the setting under
 // which the Responses API keeps earlier turns' reasoning in the context it
 // counts (Codex sends no context outside Responses Lite, and the API's
-// default, current_turn, drops it). What each provider's model last said
+// default, current_turn, drops it). An upstream that says it in the header
+// Codex reads, x-reasoning-included, says so too: the header passes on to
+// the agent and the word is kept as one naming all_turns is, for the tries
+// its reply's headers arrive after (#10529); the reply's body's word stands
+// over it. What each provider's model last said
 // is kept in reasoning-included.json, for the first turn after a restart
 // to be counted as the ones before it were. A reply naming another
 // context, a reasoning object naming none (the default, current_turn) or
@@ -234,6 +238,37 @@ func claimReasoning(hw *holdWriter, r *http.Request, agent string, from provider
 	} else {
 		hw.unnote(reasoningIncludedHeader)
 	}
+}
+
+// saidIncluded is whether a reply's own headers say x-reasoning-included
+// as Codex reads it: present, saying true. Codex reads the header's
+// presence alone, so a value magpie can't read is no word of its own — a
+// "false" passed on would say the opposite of a vendor meaning it.
+func saidIncluded(h http.Header) bool {
+	for _, v := range h.Values(reasoningIncludedHeader) {
+		if strings.EqualFold(strings.TrimSpace(v), "true") {
+			return true
+		}
+	}
+	return false
+}
+
+// heardReasoningHeader keeps what a Codex try's vendor reply said of its
+// context in the header passed on (heardReply): a vendor that sends
+// x-reasoning-included says its usage counts every turn's reasoning
+// (#10529), as one naming all_turns does, and the note goes on the try at
+// once, while its status is held, so an early keepalive says it too. What
+// it said is kept for the tries whose vendor replies' headers arrive after
+// they began (claimReasoning). The reply's body is heard later
+// (heardReasoning) and its word stands; a header saying anything else is
+// no word of its own (unknown is not false), and leaves what was known.
+func heardReasoningHeader(hw *holdWriter, r *http.Request, agent string, from provider.Protocol, c candidate, got http.Header) {
+	if !reasonedFor(r, agent, from, c.p) || !saidIncluded(got) {
+		return
+	}
+	hw.note(reasoningIncludedHeader, "true")
+	said := true
+	reasonedHeard("", reasonedKey(c.p, c.model), &said)
 }
 
 // heardReasoning keeps what a Codex try's answer said of its context: a

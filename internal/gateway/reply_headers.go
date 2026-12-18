@@ -51,6 +51,15 @@ func heardReply(ctx context.Context, p provider.Provider, res *http.Response) {
 		return
 	}
 	passed := p.PassedReplyHeaders(res.Header)
+	if saidIncluded(res.Header) {
+		// the vendor's own word on its usage, the header Codex reads by
+		// its presence alone (#10529): passed on as one the vendor listed
+		// would be, and said to the try that asked (reasoning_included.go)
+		if passed == nil {
+			passed = http.Header{}
+		}
+		passed.Set(reasoningIncludedHeader, "true")
+	}
 	if own, _ := ctx.Value(codexCatalogReply{}).(bool); own {
 		// The Codex route's tag is magpie's model list's, not the vendor's.
 		passed.Del("X-Models-Etag")

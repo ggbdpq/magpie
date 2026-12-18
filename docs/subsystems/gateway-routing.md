@@ -5527,7 +5527,16 @@ restart is counted as the ones before it were; a file that can't be read is
 not written over. Each Codex turn (by `User-Agent`/`originator` or agent) on a
 Responses provider carries the header as a note on its try
 (`claimReasoning`, so a keepalive's early headers carry it too) when the
-candidate's model last said `all_turns`. A reply naming another context, a
+candidate's model last said `all_turns`. An upstream that says it in the
+header itself — a relay whose proxy puts `x-reasoning-included: true` on
+its replies (#10529) — says the same in the dialect Codex reads: the header
+passes on with the reply's passed headers (`heardReply`, and only a value
+saying `true`, the only one Codex's presence-reading can mean), the try
+notes it as the headers arrive (`heardReasoningHeader`, so a keepalive that
+fires after them says it too), and what it said is kept for the model as
+`all_turns` would be; the reply's body's word, heard later, stands over it,
+so a body naming `current_turn` takes it back even when the header said it.
+A reply naming another context, a
 reasoning object naming none (the default, `current_turn`), or a turn
 translated to another protocol takes the claim back for the next turn; a
 reply with no reasoning object leaves what was known. A ChatGPT account's turns
@@ -5545,6 +5554,7 @@ conversation at all (`codexAsked`): another client's were noted with no model,
 which wrote the whole file for each new conversation (abcd___1 on Discord,
 `TestReasoningIncludedNotWrittenForOtherClients`). `TestReasoningIncludedLearnedFromReply`,
 `TestReasoningIncludedLearnedFromLargeReply`,
+`TestReasoningIncludedLearnedFromUpstreamHeader`,
 `TestReasoningIncludedNotOnChatGPT`, `TestReasoningIncludedOnSocketUpgrade`.
 
 ## A Realtime session

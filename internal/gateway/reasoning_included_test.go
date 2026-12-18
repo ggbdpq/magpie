@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -190,6 +191,59 @@ func TestReasoningIncludedLearnedFromReply(t *testing.T) {
 	said(true)
 	if said(true) {
 		t.Fatal("a reasoning object naming no context left the header on")
+	}
+}
+
+// A vendor that says x-reasoning-included itself, as the reporter's relay
+// proxy said it on every reply (#10529), says its usage counts every turn's
+// reasoning: the header passes on to Codex whatever reasoning-included.json
+// cached, and what it said is kept for the model, so a turn whose reply's
+// headers say nothing of it says it from the start, as an early keepalive
+// would send it. A reply naming current_turn takes it back, as it takes the
+// body's word back.
+func TestReasoningIncludedLearnedFromUpstreamHeader(t *testing.T) {
+	fresh(t)
+	path := reasonedPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"models":{"fake/m1":{"all":false,"at":1}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var ctx atomic.Value
+	ctx.Store("") // the reply's body names no reasoning object: only its header speaks
+	up := reasonedUp(&ctx)
+	inner := up.reply
+	up.reply = func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			w.Header().Set(reasoningIncludedHeader, "true")
+		}
+		inner(w, r, n)
+	}
+	sockUp(t, up)
+	code, h, body := codexTurnOn(t, "thread-h", true)
+	if code != 200 || !strings.Contains(body, "answer") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if h.Get(reasoningIncludedHeader) != "true" {
+		t.Fatal("a reply whose vendor said x-reasoning-included itself didn't say it to Codex")
+	}
+	if !reasonedAll("fake/m1") {
+		t.Fatal("what the vendor's reply said in its own header wasn't heard for the provider's model")
+	}
+	code, h, body = codexTurnOn(t, "thread-h", true)
+	if code != 200 || !strings.Contains(body, "answer") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if h.Get(reasoningIncludedHeader) != "true" {
+		t.Fatal("a turn whose reply's header says nothing of the context lost the word its vendor had said")
+	}
+	ctx.Store("current_turn")
+	if _, _, body = codexTurnOn(t, "thread-h", true); !strings.Contains(body, "answer") {
+		t.Fatalf("%s", body)
+	}
+	if reasonedAll("fake/m1") {
+		t.Fatal("a reply naming current_turn didn't take the header's word back")
 	}
 }
 

@@ -1793,12 +1793,18 @@ func switchSavedLogin(agent, user string) (from string, _ error) {
 		}
 		from = live.User
 		// the credentials being replaced, as fresh as the agent has them;
-		// in use still if the one taking over was: it is next in line now
+		// next in line if the one taking over was, but never over the
+		// user's own off: a paused one stays paused (#10602), and one
+		// stopped for a while keeps its own time, never the other's
 		live.Seen = time.Now().UTC().Truncate(time.Second)
 		ls = upsertLogin(ls, live)
 		for i := range ls {
 			if ls[i].Agent == agent && strings.EqualFold(ls[i].User, live.User) {
-				ls[i].On, ls[i].Paused, ls[i].OffUntil = want.On, false, want.OffUntil
+				if ls[i].Paused {
+					ls[i].On = false
+				} else {
+					ls[i].On = want.On
+				}
 			}
 		}
 		if err := writeLogins(ls); err != nil {

@@ -120,6 +120,26 @@ func (l localIDs) list(ms []catalog.Model) []catalog.Model {
 	return out
 }
 
+// picks is picks with each model named by an id of the provider's own
+// given the id the user lists it by: what Save keeps, so providers.json
+// holds the ids the models are listed by. An editor whose picks predate
+// SetModelID, or ids typed as the vendor spells them, would otherwise
+// write the own ids back while ModelIDs still held, and a remapped model
+// would show twice, listed by both (#10604).
+func (l localIDs) picks(picks []string) []string {
+	if l.none() || len(picks) == 0 {
+		return picks
+	}
+	out := make([]string, 0, len(picks))
+	for _, id := range picks {
+		if local, ok := l.local[id]; ok {
+			id = local
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 // ids is set (of the provider's own ids) with each given another id by it.
 func (l localIDs) ids(set map[string]bool) map[string]bool {
 	if l.none() {

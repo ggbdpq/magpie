@@ -2692,7 +2692,11 @@ func normalize(p Provider) Provider {
 	if !p.IsRemoteMagpie() {
 		p.customAddresses() // against its base URL as written above
 	}
-	p.Models = cleanList(p.Models)
+	// picks are kept by the ids the models are listed by: a save of picks
+	// made before SetModelID, or of ids typed as the vendor spells them,
+	// would write the provider's own ids back, and the remapped models
+	// would show twice (#10604)
+	p.Models = cleanList(p.ids().picks(p.Models))
 	if p.ID == "devin" {
 		// picked from the built-in's list before its API was served
 		// (ce8d0e065), which had Adaptive and Fusion: Devin's chat API

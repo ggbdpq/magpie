@@ -736,6 +736,16 @@ func userRefresh(ctx context.Context) bool {
 	return v
 }
 
+// UserAsked is whether ctx is the user's own refresh of the model lists
+// (UserRefresh): the editor's Fetch models, RefreshLists, `magpie
+// provider refresh`. A provider that keeps several accounts' lists reads
+// it to ask every account's list again, the saved lists' age out of the
+// way (copilotFetchSaved); a listing magpie begins itself never carries
+// the mark, and keeps the age's say.
+func UserAsked(ctx context.Context) bool {
+	return userRefresh(ctx)
+}
+
 // commitProviders keeps ps for Cached and on disk, with a list a plugin
 // fell back to replaced by the one it told last, and gives what was kept.
 // epoch, when given, is the invalidation the read began under: a newer

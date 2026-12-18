@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/plugin"
 )
 
 // copilotSavedListAge is how old another account's list is before it is
@@ -55,9 +56,14 @@ func copilotPoolModels(ctx context.Context, user string, ms []catalog.Model) []c
 
 // copilotFetchSaved asks for the models of the Copilot accounts on behind
 // first, each with its own sign-in and through its own proxy. One that
-// can't be asked now keeps what it listed last.
+// can't be asked now keeps what it listed last. The user's own refresh
+// (plugin.UserAsked) asks every account on's list again, the age's say
+// and the one-at-once hold out of the way: a 19-hour-old list kept a
+// model its plan no longer served, still selectable and advertised
+// (#10576). A listing magpie begins itself keeps the day's say.
 func copilotFetchSaved(ctx context.Context, first string) {
 	now := copilotSavedNow()
+	again := plugin.UserAsked(ctx)
 	type due struct {
 		c  copilotLoginApp
 		at time.Time
@@ -71,9 +77,13 @@ func copilotFetchSaved(ctx context.Context, first string) {
 		asked := copilotSavedAsked.m[strings.ToLower(c.User)]
 		_, at, ok := catalog.LiveShared(accountModels("copilot", c.User))
 		if !ok {
-			if now.Sub(asked) >= copilotSavedRetry {
+			if again || now.Sub(asked) >= copilotSavedRetry {
 				fresh = append(fresh, due{c, at})
 			}
+			continue
+		}
+		if again {
+			stale = append(stale, due{c, at})
 			continue
 		}
 		if asked.After(at) {
@@ -84,7 +94,12 @@ func copilotFetchSaved(ctx context.Context, first string) {
 		}
 	}
 	sort.SliceStable(stale, func(i, j int) bool { return stale[i].at.Before(stale[j].at) })
-	ask := append(fresh, stale[:min(len(stale), copilotSavedAtOnce)]...)
+	var ask []due
+	if again {
+		ask = append(fresh, stale...)
+	} else {
+		ask = append(fresh, stale[:min(len(stale), copilotSavedAtOnce)]...)
+	}
 	for _, d := range ask {
 		copilotSavedAsked.m[strings.ToLower(d.c.User)] = now
 	}

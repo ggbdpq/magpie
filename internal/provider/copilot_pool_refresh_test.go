@@ -22,9 +22,9 @@ func copilotModelsReply(ids ...string) []byte {
 	data := []map[string]any{}
 	for _, id := range ids {
 		data = append(data, map[string]any{
-			"id":                    id,
+			"id":                   id,
 			"model_picker_enabled": true,
-			"capabilities":          map[string]any{"type": "chat"},
+			"capabilities":         map[string]any{"type": "chat"},
 		})
 	}
 	b, _ := json.Marshal(map[string]any{"data": data})

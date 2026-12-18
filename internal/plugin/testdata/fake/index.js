@@ -707,6 +707,11 @@ export const FakePlugin = async ({ client, magpie }) => ({
         // Command Code's Go and ZCode do
         if (r === null && process.env.FAKE_MODELS_THROW === "own")
           return { "fake-1": { ...p.models["fake-1"] }, [Symbol.for("magpie.fellBack")]: true }
+        // "static": it hands back a table of its own without saying so, as
+        // WorkBuddy's plugin does: its defaults remade as a new table, so
+        // no reference of the host's is handed back, and no mark set
+        if (r === null && process.env.FAKE_MODELS_THROW === "static")
+          return { "fake-1": { ...p.models["fake-1"] } }
         // "why": and says why beside the mark, as agy-cli does; $FAKE_WHY
         // is what it says ("" or none: nothing)
         if (r === null && process.env.FAKE_MODELS_THROW === "why")

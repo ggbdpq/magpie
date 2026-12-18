@@ -12,6 +12,72 @@ import (
 	"time"
 )
 
+// A plugin whose models hook can't reach its vendor and catches the
+// failure, handing back its own defaults remade as a table of its own —
+// not the list it was given, and no Symbol.for("magpie.fellBack") on it,
+// as WorkBuddy's plugin does (10605) — fell back all the same: the host
+// says so, and keepListed keeps the list it told last. Left unrecognized,
+// the remade defaults stand for the vendor's list and the user's picks
+// for the models they lack are dropped, coming back with the network and
+// dropping again at each outage.
+func TestUnsaidFallbackListKeepsTheLastOne(t *testing.T) {
+	sandbox(t)
+	t.Setenv("FAKE_MODELS_THROW", "static")
+	var down atomic.Bool
+	var name atomic.Value
+	name.Store("extra")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			// the connection dropped, as a network outage drops it
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		fmt.Fprint(w, name.Load())
+	}))
+	defer srv.Close()
+	t.Setenv("FAKE_MODELS", srv.URL+"/models")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	abs, _ := filepath.Abs("testdata/fake/index.js")
+	if _, err := Add(ctx, abs); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"k1", "k2"} {
+		if _, err := APIKey(ctx, "fakeco", 0, nil, k, NewAccount); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(ps []Provider, id string) bool {
+		t.Helper()
+		if len(ps) != 1 || len(ps[0].Accounts) != 2 {
+			t.Fatalf("Providers = %+v", ps)
+		}
+		in := slices.ContainsFunc(ps[0].Models, func(m Model) bool { return m.ID == id })
+		for _, a := range ps[0].Accounts {
+			if slices.Contains(a.Models, id) != in {
+				t.Fatalf("account %s's models %v, the provider's having %s: %v", a.Key, a.Models, id, in)
+			}
+		}
+		return in
+	}
+	ps, err := Providers(ctx)
+	if err != nil || !has(ps, "fake-extra") || ps[0].FellBack {
+		t.Fatalf("with the vendor up, Providers = %+v, %v", ps, err)
+	}
+
+	down.Store(true)
+	ps, err = Providers(ctx)
+	if err != nil || !has(ps, "fake-extra") || ps[0].FellBack {
+		t.Fatalf("the plugin's fallback list wasn't recognized as a fallback: fellBack=%v, listError=%q, the list told last went (%v): %+v", ps[0].FellBack, ps[0].ListError, err, ps)
+	}
+
+	down.Store(false)
+	name.Store("newer")
+	if ps, err = Providers(ctx); err != nil || !has(ps, "fake-newer") || has(ps, "fake-extra") {
+		t.Fatalf("with the vendor back, Providers = %+v, %v", ps, err)
+	}
+}
 // A plugin whose models hook can't reach its vendor and gives its
 // defaults back keeps the list it told last, for the provider and each
 // account, as a built-in whose fetch fails keeps the one it fetched last;

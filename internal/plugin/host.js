@@ -2835,12 +2835,17 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
       const told = local ? { local: true } : refresh ? { refresh: true } : {}
       const ask = () => listing.run(l, () => inScope(id, k, () => ph.models(given, { auth: authCopy(k), signal: ctl.signal, ...told })))
       const next = limit > 0 ? await inTime(ask, Math.max(limit - (Date.now() - began), 0), "the plugin's model list", ctl) : await ask()
-      // a hook that asked its vendor, got no list and gave back the one it
-      // was given fell back: magpie keeps the list it had, as a built-in
-      // whose fetch failed keeps the one it fetched last; so does one that
-      // says so, handing back a list of its own (Symbol.for("magpie.fellBack")
-      // on it: Command Code's Go table, ZCode's models)
-      out.fellBack = (next === given.models && l.tried && !l.lastOk) || next?.[Symbol.for("magpie.fellBack")] === true
+      // a hook that asked its vendor and didn't get an answer has no list
+      // from the vendor to tell: whatever list it hands back is its own
+      // fallback, the one it was given or the defaults it keeps remade,
+      // and magpie keeps the list it had, as a built-in whose fetch failed
+      // keeps the one it fetched last; so does one that says so, handing
+      // back a list of its own (Symbol.for("magpie.fellBack") on it:
+      // Command Code's Go table, ZCode's models). A list made of what the
+      // plugin keeps (localModels) asks no vendor: its hook's own fetch
+      // being turned away says nothing of a fallback, unless the hook gave
+      // the list back as it was.
+      out.fellBack = (l.tried && !l.lastOk && (!l.local || next === given.models)) || next?.[Symbol.for("magpie.fellBack")] === true
       // a list made of what is kept that names no model has nothing kept
       // (agy-tui's account with no folder of its own yet): the list told
       // last stands, not an empty one in its place

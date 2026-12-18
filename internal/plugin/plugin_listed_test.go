@@ -78,6 +78,7 @@ func TestUnsaidFallbackListKeepsTheLastOne(t *testing.T) {
 		t.Fatalf("with the vendor back, Providers = %+v, %v", ps, err)
 	}
 }
+
 // A plugin whose models hook can't reach its vendor and gives its
 // defaults back keeps the list it told last, for the provider and each
 // account, as a built-in whose fetch fails keeps the one it fetched last;

@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -2151,7 +2152,7 @@ func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (draw
 			}
 			out.Images = append(out.Images, picture{Mime: mime, Data: data})
 		} else if e.URL != "" {
-			out.Images = append(out.Images, picture{URL: e.URL})
+			out.Images = append(out.Images, picture{URL: atOrigin(e.URL, url)})
 		}
 	}
 	if len(out.Images) == 0 {
@@ -2159,6 +2160,26 @@ func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (draw
 		return out, saidStatus(vendorMessage(b)), fmt.Errorf("%s answered with no image%s", provider.HostOf(url), vendorSaid(vendorMessage(b)))
 	}
 	return out, code, nil
+}
+
+// atOrigin reads a site-relative URL in a vendor's answer against the
+// endpoint the drawing went to: a path without its origin names the
+// vendor's own host, where it serves the image it drew (#10613). Anything
+// else comes as it came — an absolute URL, or a path against an endpoint
+// that reads as nothing — and the download says why it can't, as before.
+func atOrigin(u, endpoint string) string {
+	if !strings.HasPrefix(u, "/") {
+		return u
+	}
+	base, err := url.Parse(endpoint)
+	if err != nil || base.Host == "" {
+		return u
+	}
+	ref, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	return base.ResolveReference(ref).String()
 }
 
 // fetchPicture downloads an image an edit was given by URL, for an images

@@ -566,6 +566,15 @@ var (
 	// model's glitch, not the account's, and asked again it mostly answers
 	// (magpie-community/plugins#579)
 	cutWords = lazyre.New(`(?i)tool call, written as text, was cut short|native tool call has no name; it is not sent on as a tool`)
+
+	// accountInactiveWords are the words for an account its vendor has made
+	// inactive: the OpenAI-shaped 403 with the code "account_inactive" and
+	// the message "account is not active" (type permission_error), as bohr
+	// answered three of baijiu666's accounts on one request (#10532), and
+	// "account inactive" beside. A state ruled on the account before
+	// anything of the request was read — an account it is, not a refusal of
+	// what was sent: another account of the same provider serves on.
+	accountInactiveWords = lazyre.New(`(?i)account[_ ](?:is[ _])?(?:not[ _]active|inactive)`)
 )
 
 // Why a candidate failed, as rest tells it.
@@ -823,6 +832,17 @@ func failure(status int, body []byte) string {
 		return failQuota
 	case status == 429:
 		return failRate
+	case accountInactiveWords.Match(body):
+		// the vendor says the account itself is not active (#10532): the
+		// account's state, not its windows and not the request. Read as a
+		// plain 403 it was forbiddenAlike's alike refusal — each mate's
+		// rest taken back (unforbid) — and the inactive accounts were
+		// tried again on every request that followed. It rests as one its
+		// vendor restricted (failRestricted), until the vendor turns it on
+		// again; its mates, still active, are asked as ever (riskRefused
+		// leaves them in). Last here, so the money and rate readings
+		// beside it keep the whys they already had
+		return failRestricted
 	}
 	return failOther
 }

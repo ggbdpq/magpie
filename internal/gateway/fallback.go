@@ -2661,13 +2661,17 @@ func elsewhere(left []candidate, c candidate) []candidate {
 // of a Claude account or organization (claudeAccountOff): the same. Nor
 // GitHub's turning a Copilot account away under its terms
 // (provider.CopilotToSHint): it refuses the account's GitHub token before
-// the request is sent, so nothing of the request was read.
+// the request is sent, so nothing of the request was read. Nor a vendor's
+// account the words say is inactive (accountInactiveWords, #10532): the
+// account's state, ruled before the request was read, and its mates that
+// are still active serve on.
 func riskRefused(c candidate, status int, header http.Header, body []byte) bool {
 	if failureOf(c, status, body) != failRestricted || remoteModelRest(c, failRestricted, header) {
 		return false
 	}
 	status = carriedStatus(status, body)
-	return !googleSuspended(c.p, status, body) && !claudeAccountOff(c.p, status, body) && !bodyHas(wordsOf(body), provider.CopilotToSHint)
+	return !googleSuspended(c.p, status, body) && !claudeAccountOff(c.p, status, body) &&
+		!bodyHas(wordsOf(body), provider.CopilotToSHint) && !accountInactiveWords.Match(wordsOf(body))
 }
 
 // elsewhereWeighed is elsewhere on a list of candidates beside their

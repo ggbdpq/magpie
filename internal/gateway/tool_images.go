@@ -41,7 +41,8 @@ import (
 
 // toolImageRefusedWords are a vendor's words for a tool output that may
 // hold text alone: "Only text tool outputs are supported" (the vendor's
-// 400 above), and the same said of a tool result or tool message. Two
+// 400 above), SenseNova's "supports only text tool outputs" (#10500),
+// and the same said of a tool result or tool message. Two
 // more are the same refusal in other words, each with a user's report
 // that the image went through in a user turn:
 //   - "Requests ending with a model turn are not supported": a Gemini
@@ -53,7 +54,7 @@ import (
 //     is what the move leaves.
 //
 // Each is read only on a try whose body held a tool's image (hasToolImage).
-var toolImageRefusedWords = lazyre.New(`(?i)only text tool (?:outputs?|results?|messages?|content) (?:is |are )?(?:supported|allowed|accepted)|tool (?:outputs?|results?|messages?)(?: content)? (?:must|can only|may only) (?:be|contain) (?:plain )?text\b|only text (?:content |parts? )?(?:is |are )?(?:supported|allowed|accepted) in tool (?:outputs?|results?|messages?)|requests ending with a model turn are not supported|\binput/\d+/output: must be string\b`)
+var toolImageRefusedWords = lazyre.New(`(?i)only text tool (?:outputs?|results?|messages?|content) (?:is |are )?(?:supported|allowed|accepted)|\bsupports? only text tool outputs\b|tool (?:outputs?|results?|messages?)(?: content)? (?:must|can only|may only) (?:be|contain) (?:plain )?text\b|only text (?:content |parts? )?(?:is |are )?(?:supported|allowed|accepted) in tool (?:outputs?|results?|messages?)|requests ending with a model turn are not supported|\binput/\d+/output: must be string\b`)
 
 // toolImageRefused is whether a failure was the vendor turning away an
 // image in a tool's output, not every image (imageRefused).

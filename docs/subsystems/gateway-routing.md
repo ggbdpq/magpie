@@ -4708,8 +4708,9 @@ model sees), and the words aren't `imageRefused`'s, so the 400 ended the
 turn, and every later turn too, the screenshot being in the history.
 
 A 400, 415 or 422 whose words say a tool's output takes text alone
-(`toolImageRefused`: those words, OpenCode Go's Gemini "Requests ending
-with a model turn are not supported" (#5820) and its validator's
+(`toolImageRefused`: those words, SenseNova's "supports only text tool
+outputs" (#10500), OpenCode Go's Gemini "Requests ending with a model
+turn are not supported" (#5820) and its validator's
 "input/N/output: must be string" (#9361)), on a try whose body held a
 tool's image (`hasToolImage`), marks the provider's model for the
 server's run (`refuseToolImages`, `Server.toolBlind`), and the same

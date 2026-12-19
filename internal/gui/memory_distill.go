@@ -108,8 +108,32 @@ func completeThrough(gw func() *gateway.Server) memdistill.Complete {
 }
 
 // distillReplyLimit is a side call's reply limit before room for thinking:
-// the tidy's plan is ~1.2–1.5k tokens.
+// the tidy's plan is ~1.2–1.5k tokens. It is also the floor under a
+// model's own, for a model the catalog knows no limit of.
 const distillReplyLimit = 4096
+
+// sideReplyLimit is the reply limit a side call to model is asked at: the
+// model's own max output as the catalog carries it (the user's Max output
+// set on the provider, else the vendor's list or models.dev), at least
+// distillReplyLimit. A reasoning model's thinking shares that budget with
+// its reply, so a tidy chunk asked at distillReplyLimit alone was spent
+// on thinking and cut with nothing said, failing the run (gzoldou,
+// #10705); the model's own says how much there is to spend. A model the
+// catalog carries no limit of, and one whose own is no larger, keeps
+// distillReplyLimit.
+func sideReplyLimit(model string) int {
+	limit := distillReplyLimit
+	p, m, ok := provider.Resolve(model)
+	if !ok {
+		return limit
+	}
+	for _, e := range provider.Served() {
+		if e.Group == "" && e.Provider.ID == p.ID && (e.Model == m || e.ID == model) && e.Output > limit {
+			limit = e.Output
+		}
+	}
+	return limit
+}
 
 // sideWait is how long a side call's vendor has to answer each time the
 // request goes out to it: a model thinking without end used to be waited
@@ -152,8 +176,9 @@ func completeVia(gw *gateway.Server, ctx context.Context, model, effort, system,
 // default asked a model without none its lowest level, and glm-5.4,
 // whose thinking that level doesn't bound, filled every reply (#8874).
 // A reply cut with nothing said at a picked level, or one that took
-// longer than sideWait, is asked once more with thinking off, at
-// distillReplyLimit and temperature 0, where the model can go without.
+// longer than sideWait, is asked once more with thinking off, at the
+// model's reply limit (sideReplyLimit) and temperature 0, where the model
+// can go without.
 func completeAs(gw *gateway.Server, agent, ua string, ctx context.Context, model, effort, system, user string) (string, error) {
 	if gw == nil {
 		return "", errors.New("the gateway isn't served by this magpie")
@@ -167,8 +192,9 @@ func completeAs(gw *gateway.Server, agent, ua string, ctx context.Context, model
 		}
 	}
 	cool, retried := false, false
+	limit := sideReplyLimit(model)
 	for {
-		body, path, err := askBody(proto, model, distillReplyLimit, system, user)
+		body, path, err := askBody(proto, model, limit, system, user)
 		if err != nil {
 			return "", err
 		}

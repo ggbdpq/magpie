@@ -104,6 +104,50 @@ func TestDistillCompleteThroughGateway(t *testing.T) {
 	}
 }
 
+// A reasoning model's thinking shares the reply limit with its answer, so
+// a tidy chunk asked at distillReplyLimit is cut with nothing said and the
+// tidy fails (gzoldou, #10705): a side call is asked at the model's own
+// reply limit when the catalog knows one, and at distillReplyLimit still
+// when it doesn't.
+func TestDistillReplyLimitFollowsTheModel(t *testing.T) {
+	sandboxHome(t)
+	var u ownAskUp
+	up := u.server(t, func(path string, body map[string]any) string {
+		if n, _ := body["max_tokens"].(float64); n <= distillReplyLimit {
+			// the thinking alone spent the reply limit: no text (gzoldou,
+			// #10705's MiniMax M3.1-Flash)
+			return glmCutChat(int64(n))
+		}
+		return chatReply(`{"merge":[],"stale":[]}`, "stop")
+	})
+	if err := provider.Save(provider.Provider{ID: "dt", Name: "DT", Chat: up.URL + "/v1", Models: []string{"m1", "m2"}, Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	// the vendor's list gives m1's reply limit; m2's isn't known
+	if err := catalog.SaveLive("dt", up.URL+"/v1", []catalog.Model{{ID: "m1", Output: 16384}}); err != nil {
+		t.Fatal(err)
+	}
+	prev := served.Swap(gateway.New())
+	t.Cleanup(func() { served.Store(prev) })
+
+	if _, err := distillComplete(context.Background(), "dt/m2", "", "s", "u"); err != nil {
+		t.Fatal(err)
+	}
+	_, bodies := u.take()
+	if len(bodies) == 0 || bodies[0]["max_tokens"] != float64(distillReplyLimit) {
+		t.Fatalf("a model of unknown reply limit asked %v", bodies)
+	}
+
+	reply, err := distillComplete(context.Background(), "dt/m1", "", "s", "u")
+	if err != nil || reply != `{"merge":[],"stale":[]}` {
+		t.Fatalf("%q %v", reply, err)
+	}
+	_, bodies = u.take()
+	if len(bodies) == 0 || bodies[0]["max_tokens"] != float64(16384) {
+		t.Fatalf("m1 asked %v, want one call at its own 16384", bodies)
+	}
+}
+
 // The nightly tidy's routes: switched on and off, and the last tidy
 // undone once, the memories it set aside back where they were.
 func TestDreamRoutes(t *testing.T) {

@@ -1076,8 +1076,11 @@ function routingPage(part) {
   const noURLWord = (w) => t("key set to {api} only, no {api} URL · sent on the others", { api: API[w.noURL] || w.noURL });
   // group is the tier Smart and Use before expiry put one in: 90% of a
   // week alone (weekLow) is kept with those that have room, as what it
-  // has left is lost at its reset (ysicing_01858 on Discord)
-  const group = (w) => w.used >= 98 ? "spent" : w.used >= 90 && !w.weekLow ? "low" : "fine";
+  // has left is lost at its reset (ysicing_01858 on Discord), and a
+  // month all but used up that its pace can't spend down by its reset
+  // (drainSoon) too — more than half of what is left is lost unless it
+  // is spent now (hefengdea, #10582)
+  const group = (w) => w.drainSoon ? "fine" : w.used >= 98 ? "spent" : w.used >= 90 && !w.weekLow ? "low" : "fine";
   // tiered: its routing holds one running low back (routes.seatTier)
   const tiered = (w) => !w.routing || w.routing === "pace";
   const renews = (w) => (w.renews || []).map((s) => known0(s) ? at(s) : 0);

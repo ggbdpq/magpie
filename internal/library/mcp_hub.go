@@ -499,6 +499,10 @@ func (theHub) Tools(ctx context.Context, agentID string) []gateway.HubTool {
 	}
 	lists := make([][]gateway.HubTool, len(ss))
 	listed := make([]bool, len(ss))
+	// mu guards lists and listed: they are read for the answer as soon as
+	// the wait below gives up, while a goroutine left asking is still to
+	// write its own
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for i, s := range ss {
 		wg.Add(1)
@@ -517,18 +521,37 @@ func (theHub) Tools(ctx context.Context, agentID string) []gateway.HubTool {
 			if err != nil {
 				return
 			}
+			mu.Lock()
 			listed[i] = true
+			mu.Unlock()
 			noteCard(s, says, ts)
 			for _, t := range ts {
 				var name string
 				if json.Unmarshal(t["name"], &name) != nil || name == "" || slices.Contains(s.DisabledTools, name) {
 					continue
 				}
+				mu.Lock()
 				lists[i] = append(lists[i], gateway.HubTool{Server: s.Name, Tool: name, Spec: t, Roots: wantsCaller(s, name), Wait: s.callWait()})
+				mu.Unlock()
 			}
 		}()
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	// a backend wedged inside magpie — a lock of its never given back
+	// (#10430) — would hold this wait past every wait there is, and, the
+	// hub listing before it routes a call (hubTools), every call on the
+	// hub hung with it until magpie was restarted. The caller's deadline
+	// is the limit: what the others listed by then is the answer, the
+	// wedged one's goroutine left to its own end.
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	mu.Lock()
 	own := ownPrefixes(ss, listed, direct)
 	// one of magpie's own tools that can only say how to set it up gives
 	// way to a Remote magpie's router that listed beside it (deadOwn)
@@ -545,6 +568,7 @@ func (theHub) Tools(ctx context.Context, agentID string) []gateway.HubTool {
 		}
 		out = append(out, l...)
 	}
+	mu.Unlock()
 	return out
 }
 

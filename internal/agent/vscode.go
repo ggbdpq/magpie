@@ -30,9 +30,11 @@ package agent
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	syncatomic "sync/atomic"
@@ -685,15 +687,43 @@ func vscodeGroupJSON(k vscodeKind, vendor string) map[string]any {
 // setModelConfiguration), and a whole rewrite on each Sync and pick sent
 // that model at its first level (chim3744 on Discord: max went out as
 // low). The settings of a model magpie no longer lists stay too, as the
-// user's. The model list is magpie's whole, so a model gone from the
-// catalog leaves it.
+// user's. The catalog decides which models stay, not their modelOptions.
 func vscodeGroupKept(cur string, v map[string]any) any {
+	if v["vendor"] == vscodeEndpoint {
+		v = vscodeOptionsKept(cur, v)
+	}
 	var have, want map[string]json.RawMessage
 	b, err := json.Marshal(v)
 	if err != nil || json.Unmarshal([]byte(cur), &have) != nil || have == nil || json.Unmarshal(b, &want) != nil || want == nil {
 		return v
 	}
 	return mergeTheirs(have, want, []string{"models"})
+}
+
+// Custom Endpoint keeps sampling options on the model itself (#9471).
+// Match by id, not position, and don't change v: every profile uses it.
+func vscodeOptionsKept(cur string, v map[string]any) map[string]any {
+	options := map[string]json.RawMessage{}
+	for _, m := range gjson.Get(cur, "models").Array() {
+		if o := m.Get("modelOptions"); o.IsObject() {
+			options[m.Get("id").String()] = json.RawMessage(o.Raw)
+		}
+	}
+	if len(options) == 0 {
+		return v
+	}
+	models := slices.Clone(v["models"].([]any))
+	for i, entry := range models {
+		m := entry.(map[string]any)
+		if o, ok := options[m["id"].(string)]; ok {
+			m = maps.Clone(m)
+			m["modelOptions"] = o
+			models[i] = m
+		}
+	}
+	out := maps.Clone(v)
+	out["models"] = models
+	return out
 }
 
 // vscodeChatID is Copilot Chat's extension id.

@@ -592,3 +592,39 @@ func TestVSCodeKeepsThePickedEffort(t *testing.T) {
 		t.Fatalf("a gone model stayed: %s", g)
 	}
 }
+
+// #9471: Custom Endpoint's sampling options belong to one model in one
+// profile, even when the catalog changes the model's position.
+func TestVSCodeKeepsModelOptions(t *testing.T) {
+	dir := filepath.Join(syncHome(t), "vscode", "User")
+	a := vscodeAt(dir)
+	lm := filepath.Join(dir, "chatLanguageModels.json")
+	writeFile(t, lm, `[{"name":"magpie","vendor":"customendpoint","apiType":"chat-completions","models":[
+		{"id":"relay/gone","modelOptions":{"temperature":0}},
+		{"id":"relay/glm-4.6","url":"http://127.0.0.1:9/v1/chat/completions","modelOptions":{"temperature":1,"top_p":null}}
+	]}]`)
+	writeFile(t, filepath.Join(dir, "globalStorage", "storage.json"), `{"userDataProfiles":[{"location":"work"}]}`)
+	work := filepath.Join(dir, "profiles", "work", "chatLanguageModels.json")
+	writeFile(t, work, "[]")
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"glm-4.6", "new"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := edit.GetJSONItem(lm, vscodeGroup)
+	const kept = `models.#(id=="relay/glm-4.6")`
+	model := gjson.Get(g, kept)
+	added := gjson.Get(g, `models.#(id=="relay/new")`)
+	if gjson.Get(g, "models.#").Int() != 2 || !added.Exists() || added.Get("modelOptions").Exists() || model.Get("url").String() != vscodeURL() {
+		t.Fatalf("model list not refreshed: %s", g)
+	}
+	if temp := model.Get("modelOptions.temperature"); temp.Type != gjson.Number || temp.Float() != 1 || model.Get("modelOptions.top_p").Raw != "null" {
+		t.Fatalf("Sync lost modelOptions (temperature 1, top_p null): %s", model.Raw)
+	}
+	g, _ = edit.GetJSONItem(work, vscodeGroup)
+	if m := gjson.Get(g, kept); !m.Exists() || m.Get("modelOptions").Exists() {
+		t.Fatalf("work profile should list the model without options: %s", g)
+	}
+}

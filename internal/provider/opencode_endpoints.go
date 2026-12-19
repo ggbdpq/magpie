@@ -39,6 +39,10 @@ func openCodeRoot(base string) (root, catalogID string) {
 	return "", ""
 }
 
+// OpenCodeGoURL says whether this endpoint is at OpenCode Go, not Zen.
+// A provider can have its other APIs elsewhere.
+func OpenCodeGoURL(base string) bool { return openCodeGateway(base) == "go" }
+
 // openCodeGateway says which of OpenCode's gateways base is at: "go" for
 // Go's (…/zen/go, or the inference API's …/inference/go, whatever follows:
 // /v1, or /openai/v1 and /anthropic, the URLs models.dev and Go's docs

@@ -98,3 +98,68 @@ func TestDeferredInlineDefinitionPreserved(t *testing.T) {
 		})
 	}
 }
+
+// #5293 (roywongx): the same ToolSearch answer on OpenCode Go was a
+// 400 ("tool_reference requires a native Anthropic Messages target") or a
+// 503 naming no block. Check the first request, not a retry after a 503.
+func TestOpenCodeGoDeepSeekToolSearch(t *testing.T) {
+	fresh(t)
+	const flash = "deepseek-v4.1-flash"
+	for _, p := range []provider.Provider{
+		{ID: "go", Key: "k", Anthropic: provider.OpenCodeGoAnthropic, Models: []string{flash, "claude-haiku-5-5", "deepseek-v4-pro"}},
+		{ID: "legacy", Key: "k", Anthropic: "https://opencode.ai/zen/go", Models: []string{flash}},
+		{ID: "zen", Key: "k", Anthropic: "https://opencode.ai/zen", Models: []string{flash}},
+		{ID: "mixed", Key: "k", Chat: provider.OpenCodeGoChat, Anthropic: "https://api.anthropic.com", Models: []string{flash}},
+	} {
+		if err := provider.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := New()
+	for _, tc := range []struct {
+		model string
+		text  bool
+	}{
+		{"go/" + flash, true},
+		{"legacy/" + flash, true},
+		{"go/claude-haiku-5-5", false},
+		{"go/deepseek-v4-pro", false},
+		{"zen/" + flash, false},
+		{"mixed/" + flash, false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			up := &openDesignVendor{takes: true}
+			s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				rec := httptest.NewRecorder()
+				up.ServeHTTP(rec, r)
+				return rec.Result(), nil
+			})}
+			if code, out := serve(s, "/v1/messages", toolSearchTurn(tc.model)); code != 200 {
+				t.Fatalf("status %d: %s", code, out)
+			}
+			got := up.sent()
+			if len(got) != 1 {
+				t.Fatalf("asked %d times, want once", len(got))
+			}
+			res := gjson.Get(got[0], "messages.2.content.0")
+			if res.Get("tool_use_id").String() != "toolu_1" || res.Get("content.0.text").String() != "Found 1 tool." {
+				t.Fatalf("ToolSearch result changed: %s", res)
+			}
+			b := res.Get("content.1")
+			if !tc.text {
+				if b.Get("type").String() != "tool_reference" || b.Get("tool_name").String() != "WebFetch" {
+					t.Fatalf("reference not kept: %s", res)
+				}
+				return
+			}
+			if b.Get("type").String() != "text" || b.Get("text").String() != "Tool WebFetch is loaded and can be called now." {
+				t.Fatalf("ToolSearch reference did not go as text: %s", res)
+			}
+			tools := gjson.Get(got[0], "tools")
+			if tools.Get("1.name").String() != "WebFetch" || tools.Get("1.defer_loading").Exists() || !tools.Get("2.defer_loading").Bool() {
+				t.Fatalf("only WebFetch should be loaded: %s", tools)
+			}
+		})
+	}
+}

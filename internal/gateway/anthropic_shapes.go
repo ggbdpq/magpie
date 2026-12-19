@@ -277,9 +277,7 @@ func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
 // messages p was sent.
 func (s *Server) sentShapes(p provider.Provider, body []byte) []byte {
 	sent := s.withoutRefusedShapes(p, body)
-	if deferredOutUpFront(p, provider.Anthropic, sent) {
-		sent = withoutDeferredTools(sent)
-	}
+	sent = deferredUpFront(p, sent)
 	if declaresDeferred(p, provider.Anthropic) {
 		sent = withToolsDeclared(sent)
 	}
@@ -1171,12 +1169,22 @@ func withToolsDeclared(body []byte) []byte {
 	return withFields(body, map[string]any{"tools": tools})
 }
 
-// deferredOutUpFront is a provider sent no deferred-tool block from the
-// first ask (withoutDeferredTools), as forwardOnce sends it: Kimi's
-// Anthropic endpoint turns the whole request away with a 400 that names
-// nothing to learn from (#2042), DeepSeek's own takes a tool_addition at
-// no position (#5404), and OpenCode's DeepSeek route hides the refusal
-// behind a 422 "Endpoint is unavailable.".
-func deferredOutUpFront(p provider.Provider, to provider.Protocol, body []byte) bool {
-	return isKimi(p, to) || isDeepSeekAnthropic(p, to) || p.IsOpenCode() && strings.Contains(strings.ToLower(modelOf(body)), "deepseek")
+// deferredUpFront is the Messages body as sent before any refusal:
+// Kimi refuses deferred blocks without saying which (#2042), DeepSeek's
+// own API takes no tool_addition (#5404), and OpenCode's DeepSeek hides
+// the refusal behind "Endpoint is unavailable." (#2338).
+func deferredUpFront(p provider.Provider, body []byte) []byte {
+	if isKimi(p, provider.Anthropic) || isDeepSeekAnthropic(p, provider.Anthropic) {
+		return withoutDeferredTools(body)
+	}
+	// OpenCode Go's Flash also refuses nested references (#5293). Turn
+	// them into text after lifting inline definitions, which can make
+	// more references. A 503 teaches nothing about other models.
+	if provider.OpenCodeGoURL(p.Base(provider.Anthropic)) && topGet(body, "model").String() == "deepseek-v4.1-flash" {
+		return withRefsAsText(withoutDeferredTools(body))
+	}
+	if p.IsOpenCode() && strings.Contains(strings.ToLower(modelOf(body)), "deepseek") {
+		return withoutDeferredTools(body)
+	}
+	return body
 }

@@ -5376,18 +5376,29 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 	// message, as after Claude Code's own call. Only once a reply: told
 	// again, the words go to the client as written.
 	var calls textCalls
+	// The reply's calls of a tool of the caller's by its bare name
+	// (bareCalls), which the run's Claude Code has none of (its built-ins
+	// are off, --tools "") and answered "No such tool available: <name>",
+	// the model taking that for a fact and giving up on tools the client
+	// has (#10713). A reply that ends with them and calls none of the
+	// client's tools goes on: once its turn's result is in, the run is
+	// told the tools' run names (bareCallsAsk), and the reply goes on in
+	// its next message, as after its calls written as text. Only once a
+	// reply: told again, the words go to the client as written.
+	var bare bareCalls
 	// A turn whose result came with no message begun since the last one:
 	// Claude Code took the user's message and answered nothing, or only
 	// in words of its own (<synthetic>). Its segment, left open, was
 	// closed empty when the run ended, and a reply asked for whole went
 	// as a 200 with no content and no usage, which the client took for
 	// the answer (steven_4422, 18 images to claude-sonnet-5-5).
-	begun := false       // a message began since the turn's last result
-	aside := ""          // what Claude Code said in its own words this turn
-	retell := false      // the run is told to make its calls once this turn's result is in
-	answerAsked := false // the interactive mode's turn was asked for its answer tool's call
-	retold := false      // this reply was told so
-	var pmu sync.Mutex   // held for each line, and by quiet's settle
+	begun := false            // a message began since the turn's last result
+	aside := ""               // what Claude Code said in its own words this turn
+	retell := false           // the run is told to make its calls once this turn's result is in
+	retellAsk := textCallsAsk // what it is told: its calls written as text, or its bare names as its run has them
+	answerAsked := false      // the interactive mode's turn was asked for its answer tool's call
+	retold := false           // this reply was told so
+	var pmu sync.Mutex        // held for each line, and by quiet's settle
 	var quiet *time.Timer
 	text := func(s string) {
 		if s != "" && !r.schema {
@@ -5395,7 +5406,13 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			r.emit(Event{Kind: KText, Text: s})
 		}
 	}
-	said := func(s string) { text(calls.push(s)) }
+	said := func(s string) {
+		if bare.seen {
+			bare.push(s)
+			return
+		}
+		text(calls.push(s))
+	}
 	// what each message's end does, once its stop is known
 	end := func(why string) {
 		// A message that stops to call tools but shows the client none of
@@ -5409,14 +5426,30 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			inside = true // the answer is the next message's, or the result's
 		} else if why == "refusal" && !theirs {
 			// the attempt Claude Code retracts: its held words go with it
-			inside, refused, calls = true, true, textCalls{}
+			inside, refused, calls, bare = true, true, textCalls{}, bareCalls{}
 		} else if why != "" {
 			held, seen := calls.end()
+			bareHeld, bareSeen := bare.end()
 			switch {
+			case bareSeen && !theirs && why == "end_turn" && !retold && r.stdin != nil:
+				// its bare-name words held back: the run is told the
+				// tools' run names to make the calls with, and the reply
+				// goes on in its answer
+				retell, retold, inside = true, true, true
+				retellAsk = bareCallsAsk(bare.names)
+				log.Printf("claude: a reply called the client's %s by its bare name (%d bytes held back); its run is told to make them", strings.Join(bare.names, ", "), len(bareHeld))
+				return
 			case seen && !theirs && why == "end_turn" && !retold && r.stdin != nil:
 				retell, retold, inside = true, true, true
 				log.Printf("claude: a reply wrote its tool calls as text (%d bytes held back); its run is told to make them", len(held))
 				return
+			case bareSeen && theirs:
+				// it went on to call the client's tools as its run has
+				// them: those are the reply's, its bare-name words left out
+			case bareSeen:
+				// told already, or with no stdin to be told with: the
+				// words go to the client as written
+				text(bareHeld)
 			case seen && theirs:
 				// it called the client's tools too: those are the reply's
 				log.Printf("claude: a reply wrote tool calls as text beside real ones; the text (%d bytes) is left out", len(held))
@@ -5459,6 +5492,9 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			r.answerName != "" && name == r.answerName ||
 			r.advice != nil && name == advisorTool
 		refused := r.allowed != nil && !r.allowed[name]
+		// whether the name, bare or resolved, is a tool the caller
+		// declared: a bare call of one is recorded below
+		declared := r.tools != nil && r.tools[name]
 		// a tool the client announced but hasn't loaded yet (Claude
 		// Code's deferred tools, told by name in the conversation and
 		// not in tools until a ToolSearch) is called by the client's
@@ -5479,6 +5515,16 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		// (mcpCall): the client is never shown it
 		if !ok || search || refused {
 			own[index] = true
+			// a bare name the caller declared is its tool called without
+			// the run's prefix: Claude Code has none of its own tools
+			// (--tools "") to answer it with, and answered "No such tool
+			// available: <name>", the model taking that for a fact and
+			// giving up (#10713). Recorded, the run is told the tool's
+			// run name once the reply ends without making the call.
+			if !ok && declared && !refused {
+				bare.record(name)
+				log.Printf("claude: a reply called %s by its bare name; the run has it as %s", name, bridgeName(name))
+			}
 			return "", false
 		}
 		theirs, shown = true, true
@@ -5516,7 +5562,7 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 		if lateFrom != "" {
 			lateSpent, lateFrom = lateFrom, ""
 		}
-		calls, retold = textCalls{}, false
+		calls, retold, bare = textCalls{}, false, bareCalls{}
 		r.mu.Lock()
 		r.asked = nil
 		r.mu.Unlock()
@@ -5820,12 +5866,14 @@ func (r *subscriptionRun) readOutput(rd io.Reader) {
 			return
 		}
 		if envelope.Type == "result" && retell && !envelope.IsError {
-			// the turn whose reply wrote its calls as text is over: the run
-			// is told to make them, and the reply goes on in its answer
+			// the turn whose reply wrote its calls as text, or called them
+			// by their bare names, is over: the run is told to make them,
+			// and the reply goes on in its answer
 			retell = false
 			calls = textCalls{}
+			bare = bareCalls{}
 			ask, _ := json.Marshal(map[string]any{"type": "user", "uuid": newUUID(), "message": map[string]any{"role": "user",
-				"content": []map[string]any{{"type": "text", "text": textCallsAsk}}}})
+				"content": []map[string]any{{"type": "text", "text": retellAsk}}}})
 			if err := r.tell(ask); err != nil {
 				inside = false
 				r.emit(Event{Kind: KError, Text: "Claude Code could not be told to make the tool calls its reply wrote as text: " + err.Error(), Status: http.StatusBadGateway, RequestID: reqID})

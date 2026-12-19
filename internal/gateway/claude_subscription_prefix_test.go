@@ -107,20 +107,46 @@ while read -r line; do
   echo '{"type":"user","uuid":"u'$$'-'$n'","sessionId":"'$sid'","message":{"role":"user","content":"x"}}' >> "$f"
   case "$line" in *CALLTOOL*)
     m=$((m+1))
+    name=mcp__tools__read
+    [ -f `+logs+`/bare ] && name=read
     echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m'$$'-'$m'","model":"claude-opus-5-5","usage":{"input_tokens":1}}}}'
-    echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"mcp__tools__read"}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"'$name'"}}}'
     echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}}'
     echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
     echo '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}}'
     echo '{"type":"stream_event","event":{"type":"message_stop"}}'
-    echo '{"type":"assistant","uuid":"a'$$'-'$m'","sessionId":"'$sid'","message":{"id":"m'$$'-'$m'","role":"assistant","content":[{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"mcp__tools__read","input":{}}]}}' >> "$f"
-    echo '{"type":"assistant","uuid":"a'$$'-'$m'","message":{"id":"m'$$'-'$m'","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"mcp__tools__read","input":{}}]}}'
+    echo '{"type":"assistant","uuid":"a'$$'-'$m'","sessionId":"'$sid'","message":{"id":"m'$$'-'$m'","role":"assistant","content":[{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"'$name'","input":{}}]}}' >> "$f"
+    echo '{"type":"assistant","uuid":"a'$$'-'$m'","message":{"id":"m'$$'-'$m'","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_R'$$'_'$n'","name":"'$name'","input":{}}]}}'
+    if [ -f `+logs+`/bare ]; then
+      # the bare name is no tool of its (--tools ""): it answers so
+      # itself, and the model gives up in words
+      say "the read tool is not available"
+      continue
+    fi
     # the call's id outside the command substitution: macOS's sh (bash
     # 3.2) reads '$$' in one as $'…' and leaves the pid out
     call='{"tool_call_id":"toolu_R'$$'_'$n'","name":"read","arguments":{}}'
     got=$(curl --noproxy '*' -s -m 20 -X POST -H 'Content-Type: application/json' --data "$call" "$cb")
     case "$got" in *"No tool can be used"*) got=refused ;; *) got=answered ;; esac
     echo '{"type":"user","uuid":"r'$$'-'$n'","sessionId":"'$sid'","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_R'$$'_'$n'","content":"x"}]}}' >> "$f"
+    say "pid $$ had $had turn $n call $got"
+    continue ;;
+  esac
+  case "$line" in *"as mcp__tools__read"*)
+    # told the tool's run name, the model makes the call as told
+    m=$((m+1))
+    echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m'$$'-'$m'","model":"claude-opus-5-5","usage":{"input_tokens":1}}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_B'$$'_'$n'","name":"mcp__tools__read"}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+    echo '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}}'
+    echo '{"type":"stream_event","event":{"type":"message_stop"}}'
+    echo '{"type":"assistant","uuid":"a'$$'-'$m'","sessionId":"'$sid'","message":{"id":"m'$$'-'$m'","role":"assistant","content":[{"type":"tool_use","id":"toolu_B'$$'_'$n'","name":"mcp__tools__read","input":{}}]}}' >> "$f"
+    echo '{"type":"assistant","uuid":"a'$$'-'$m'","message":{"id":"m'$$'-'$m'","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_B'$$'_'$n'","name":"mcp__tools__read","input":{}}]}}'
+    call='{"tool_call_id":"toolu_B'$$'_'$n'","name":"read","arguments":{}}'
+    got=$(curl --noproxy '*' -s -m 20 -X POST -H 'Content-Type: application/json' --data "$call" "$cb")
+    case "$got" in *"No tool can be used"*) got=refused ;; *) got=answered ;; esac
+    echo '{"type":"user","uuid":"r'$$'-'$n'","sessionId":"'$sid'","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_B'$$'_'$n'","content":"x"}]}}' >> "$f"
     say "pid $$ had $had turn $n call $got"
     continue ;;
   esac

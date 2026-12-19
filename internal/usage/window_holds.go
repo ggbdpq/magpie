@@ -476,7 +476,7 @@ func baseRates(pr catalog.Price) catalog.Price {
 
 // apiPricer is each call's model at its API list price: its maker's, else
 // the provider's own list, else the maker's of the model the user said it
-// is the same as (provider.SamePriceIn), never a price the user set for the
+// is the same as (provider.SameAsIn), never a price the user set for the
 // subscription (which may well be nothing) nor a rate it bills at. A model
 // none of those prices is priced as the model the reply named (Served), as
 // the ledger is (#1498), and so is a call the vendor answered with another
@@ -487,20 +487,31 @@ func apiPricer() func(Record) *catalog.Price {
 	wires := st.Wires()
 	prices := map[[5]string]*catalog.Price{}
 	one := func(providerID, model string) *catalog.Price {
+		maker := model
 		v, ok := provider.MakerPrice(model)
 		if !ok || v.Cost(1e6, 1e6, 0, 0) == 0 {
+			maker = ""
 			ok = false
 			if p, err := provider.Find(providerID); err == nil {
 				v, ok = p.ListPrice(model)
 			}
 		}
 		if !ok || v.Cost(1e6, 1e6, 0, 0) == 0 { // the model the user said it is (#2344)
-			v, ok = provider.SamePriceIn(st, providerID, model)
+			maker = provider.SameAsIn(st, providerID, model)
+			if maker == "" {
+				return nil
+			}
+			v, ok = provider.MakerPrice(maker)
 		}
 		if !ok || v.Cost(1e6, 1e6, 0, 0) == 0 {
 			return nil
 		}
 		pr := v
+		// Cache the maker's hours, not the first call's rate: CostAt
+		// prices each call at its own time. A provider's own list stands.
+		if provider.HourBilled(maker) {
+			pr.Peak = provider.MakerPeak(maker, pr)
+		}
 		return &pr
 	}
 	return func(r Record) *catalog.Price {

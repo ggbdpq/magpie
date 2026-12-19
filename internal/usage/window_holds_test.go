@@ -12,10 +12,8 @@ import (
 	"github.com/yetone/magpie/internal/settings"
 )
 
-// holdsHome is a home whose models.dev copy prices a Claude and an OpenAI
-// model as their vendors list them: Anthropic's with its cache writes (5
-// minutes 1.25× input, an hour 2×), OpenAI's with cached input and no
-// cache write price at all.
+// holdsHome prices Anthropic's cache writes (5 minutes 1.25× input, an
+// hour 2×), OpenAI's cached input but no writes, and DeepSeek off-peak.
 func holdsHome(t *testing.T) {
 	t.Helper()
 	sessionHome(t)
@@ -25,6 +23,7 @@ func holdsHome(t *testing.T) {
 	os.WriteFile(catalog.CachePath(), []byte(`{
 "anthropic":{"id":"anthropic","models":{"claude-opus-4-7":{"id":"claude-opus-4-7","cost":{"input":5,"output":25,"cache_read":0.5,"cache_write":6.25}},
   "claude-sonnet-4-6":{"id":"claude-sonnet-4-6","cost":{"input":3,"output":15,"cache_read":0.3,"cache_write":3.75}}}},
+"deepseek":{"id":"deepseek","models":{"deepseek-flash":{"id":"deepseek-flash","canonical_model_id":"deepseek/deepseek-v4.1-flash","cost":{"input":0.15,"output":0.6,"cache_read":0.003}}}},
 "openai":{"id":"openai","models":{"gpt-5.5":{"id":"gpt-5.5","cost":{"input":1.25,"output":10,"cache_read":0.125}}}}}`), 0600)
 }
 
@@ -471,6 +470,54 @@ func TestQuotaReportsReckonByTheLog(t *testing.T) {
 	}
 	if qs[0].Windows[1].HoldsWhy != provider.HoldsLow {
 		t.Fatalf("7 days: why %q, want %q", qs[0].Windows[1].HoldsWhy, provider.HoldsLow)
+	}
+}
+
+// #6455: what a WorkBuddy window holds at API prices is what DeepSeek
+// would charge at each call's hour, not what WorkBuddy bills.
+func TestWindowHoldsAtTheMakersPeak(t *testing.T) {
+	holdsHome(t)
+	now := holdClock(t, time.Date(2026, 11, 13, 11, 0, 0, 0, time.UTC))
+	reset := now.Add(time.Hour)
+	r := Record{Agent: "opencode", Provider: "workbuddy", ProviderAccount: "sam@example.com",
+		Model: "deepseek-v4.1-flash", Input: 1_000_000, Status: 200}
+	r.Time = now.Add(-24 * time.Hour)
+	Append(r)                           // the log reaches back past the start
+	r.Time = now.Add(-61 * time.Minute) // Friday 09:59 UTC, at peak
+	Append(r)
+	r.Time = now.Add(-time.Hour) // 10:00, off-peak
+	Append(r)
+	qs := []provider.SubscriptionQuota{{Provider: r.Provider, User: r.ProviderAccount, Windows: []provider.QuotaWindow{
+		{Name: "Credits", Used: 50, ResetsAt: &reset, Span: 5 * time.Hour}}}}
+	w := WithWindowHolds(qs, now)[0].Windows[0]
+	h := w.Holds
+	if h == nil || !h.Priced || h.Routed.Calls != 2 || !near(h.Routed.Cost, 0.45) || !near(h.Cost, 0.90) {
+		t.Errorf("WorkBuddy: %+v (%s), want 0.30 + 0.15 routed, 0.90 whole", h, w.HoldsWhy)
+	}
+
+	s := settings.Load()
+	s.ModelSameAs = map[string]string{"workbuddy/wb-flash": r.Model}
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	r.Time = now.Add(-61 * time.Minute)
+	if got, ok := NewCoster()(r); !ok || !near(got, 0.15) {
+		t.Errorf("WorkBuddy's own cost: %v, %v; want 0.15", got, ok)
+	}
+	api := APICoster()
+	for _, c := range []struct {
+		model, served string
+		want          float64
+	}{
+		{"wb-flash", "", 0.30}, // the model the user said it is
+		{"other", "deepseek-v4.1-flash", 0.30},
+		{"gpt-5.5", "", 1.25},
+		{"other", "", 0},
+	} {
+		r.Model, r.Served = c.model, c.served
+		if got, ok := api(r); ok != (c.want != 0) || !near(got, c.want) {
+			t.Errorf("%s served %q: %v, %v; want %v", r.Model, r.Served, got, ok, c.want)
+		}
 	}
 }
 

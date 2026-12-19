@@ -1184,8 +1184,12 @@ windows (`paidApart`, `HoldsBalance`: Codex's credits, a ClinePass key's
 balance), not when it is one window's own left told again in that window's
 unit (Meoo's "0 积分" beside its 积分用量, chen on Discord, v0.1.5874,
 `TestWithWindowHoldsTriesAWindowItsBalanceRetells`). Past prices aren't kept, so
-the cost is at today's API list prices. A call whose own id has no API price
-is costed as the model the reply named (Served), as the ledger is (#1498).
+the cost is at today's API list prices. At DeepSeek's own list price,
+`apiPricer` keeps its peak hours and `Record.CostAt` applies them at each
+call's time. That is the API equivalent of a WorkBuddy window, not a
+change to what WorkBuddy bills (#6455, `TestWindowHoldsAtTheMakersPeak`).
+A call whose own id has no API price is costed as the model the reply
+named (Served), as the ledger is (#1498).
 Where a call was over a long-context tier's size, the whole is also told at
 the models' base rates, the tiers left out and a peak hour's price kept
 (`BaseCost`, `baseRates`, #5861, NorethSea): a plan's own use pays no such

@@ -3580,7 +3580,7 @@ type left struct {
 	// drainSoon: a budget window all but used up whose pace can't spend
 	// what is left by its reset (Allowance.DrainsSoon, routes.Seat.DrainSoon)
 	drainSoon bool
-	renews  []time.Time
+	renews    []time.Time
 	// fullest: when the window used is the share of renews
 	// (Allowance.Fullest), zero when not known
 	fullest time.Time

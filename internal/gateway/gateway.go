@@ -3335,10 +3335,19 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 			// make, as on CodexPath, and magpie's summaries go back as text;
 			// a provider set to compact natively is asked Codex's own (#1099)
 			if bodyHas(body, `"compaction`) {
+				native := s.nativeCompactionFor(modelOf(body))
 				var compact bool
-				if body, compact = codexInputAs(body, true, s.nativeCompactionFor(modelOf(body))); compact {
+				if body, compact = codexInputAs(body, true, native); compact {
 					s.codexCompact(w, r, body)
 					return
+				}
+				// a plugin that wants the request as the agent sent it gets
+				// magpie's own summaries restored in its copy too (#10439):
+				// the magpie1: item Codex sends back is magpie's, not the
+				// agent's, and the upstream it goes to refuses what only
+				// magpie can read
+				if asSent != nil {
+					asSent.body, _ = codexInputAs(asSent.body, true, native)
 				}
 			}
 		}

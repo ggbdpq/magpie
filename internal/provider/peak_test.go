@@ -66,6 +66,35 @@ func TestPeakOf(t *testing.T) {
 		{"relay named ollama cloud", Provider{ID: "ollama-cloud", Preset: "ollama-cloud", Chat: "https://relay.example/v1"}, "deepseek-v4-pro", ""},
 		{"ollama lookalike host", Provider{ID: "x", Chat: "https://ollama.com.evil.example/v1"}, "deepseek-v4-pro", ""},
 		{"opencode go at ollama's model", preset("opencode-go"), "deepseek-v4-pro:0813", ""},
+		// Bailian's and the Qwen AI platform's China Token Plans (2026-12-14):
+		// the five DeepSeek models their personal and team plans halve outside
+		// DeepSeek's peak hours, never flat deepseek-v4-pro, Qwen/GLM models,
+		// the international plans, DashScope pay as you go or a relay
+		{"bailian plan flash", preset("bailian-token-plan"), "deepseek-v4.1-flash", catalog.PeakDeepSeek},
+		{"bailian plan flash 1214", preset("bailian-token-plan"), "deepseek-v4.1-flash-1214", catalog.PeakDeepSeek},
+		{"bailian plan flash 1017", preset("bailian-token-plan"), "deepseek-v4.1-flash-1017", catalog.PeakDeepSeek},
+		{"bailian plan pro 0813", preset("bailian-token-plan"), "deepseek-v4-pro-0813", catalog.PeakDeepSeek},
+		{"bailian plan v4 flash 0731", preset("bailian-token-plan"), "deepseek-v4-flash-0731", catalog.PeakDeepSeek},
+		{"bailian plan prefixed flash", preset("bailian-token-plan"), "deepseek/deepseek-v4.1-flash-1214", catalog.PeakDeepSeek},
+		{"bailian plan flat v4 pro", preset("bailian-token-plan"), "deepseek-v4-pro", ""},
+		{"bailian plan qwen", preset("bailian-token-plan"), "qwen4-max", ""},
+		{"bailian plan glm", preset("bailian-token-plan"), "glm-5.4", ""},
+		{"qwen plan flash", preset("qwen-token-plan"), "deepseek-v4.1-flash", catalog.PeakDeepSeek},
+		{"qwen plan flash 1214", preset("qwen-token-plan"), "deepseek-v4.1-flash-1214", catalog.PeakDeepSeek},
+		{"qwen plan flash 1017", preset("qwen-token-plan"), "deepseek-v4.1-flash-1017", catalog.PeakDeepSeek},
+		{"qwen plan pro 0813", preset("qwen-token-plan"), "deepseek-v4-pro-0813", catalog.PeakDeepSeek},
+		{"qwen plan v4 flash 0731", preset("qwen-token-plan"), "deepseek-v4-flash-0731", catalog.PeakDeepSeek},
+		{"qwen plan flat v4 pro", preset("qwen-token-plan"), "deepseek-v4-pro", ""},
+		{"custom at bailian plan host", Provider{ID: "my-bailian", Chat: bailianTokenPlanBase}, "deepseek-v4.1-flash-1214", catalog.PeakDeepSeek},
+		{"custom at qwen plan host", Provider{ID: "my-qwen", Chat: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"}, "deepseek-v4-pro-0813", catalog.PeakDeepSeek},
+		{"removed bailian plan", Provider{ID: "bailian-token-plan"}, "deepseek-v4.1-flash", catalog.PeakDeepSeek},
+		{"removed qwen plan", Provider{ID: "qwen-token-plan"}, "deepseek-v4-flash-0731", catalog.PeakDeepSeek},
+		{"alibaba intl token plan", preset("alibaba-token-plan"), "deepseek-v4.1-flash", ""},
+		{"qwencloud intl token plan", preset("qwencloud-token-plan"), "deepseek-v4.1-flash", ""},
+		{"qwen cn pay as you go", preset("qwen-cn"), "deepseek-v4.1-flash", ""},
+		{"qwen cn third-party flat", preset("qwen-cn"), "vanchin/deepseek-v4.1-flash", ""},
+		{"relay cloned from bailian plan", Provider{ID: "r", Preset: "bailian-token-plan", Chat: "https://relay.example/v1"}, "deepseek-v4.1-flash", ""},
+		{"bailian lookalike host", Provider{ID: "x", Chat: "https://token-plan.cn-beijing.maas.aliyuncs.com.evil.example/compatible-mode/v1"}, "deepseek-v4.1-flash", ""},
 	} {
 		if got := c.p.PeakOf(c.model); got != c.want {
 			t.Errorf("%s %s: %q, want %q", c.name, c.model, got, c.want)
@@ -402,5 +431,200 @@ func TestUnknownProviderAtMakersPeak(t *testing.T) {
 				t.Errorf("%s gpt-6-astra at %v: %+v %v, want 2 at every hour", id, c.at, pr, ok)
 			}
 		}
+	}
+}
+
+// bailianPlanCatalog is models.dev's api.json as of 2026-12-17, these entries
+// byte for byte (descriptions and the like left out): alibaba-token-plan-cn at
+// its membership's $0, alibaba (Model Studio international) listing its
+// standard/peak rates for deepseek-v4.1-flash-1214 ($0.30/$1.20/$0.006),
+// deepseek-v4-flash-0731 ($0.44/$1.32/$0.044) and April's flat deepseek-v4-pro
+// ($1.65/$3.30), DeepSeek's own API with deepseek-flash moved to
+// deepseek/deepseek-v4.1-flash-1214, Mistral reselling -1017 at $0.30/$1.20,
+// and OpenRouter for a user's catalog override.
+const bailianPlanCatalog = `{
+"alibaba-token-plan-cn":{"id":"alibaba-token-plan-cn","models":{
+"deepseek-v4.1-flash":{"id":"deepseek-v4.1-flash","cost":{"input":0,"output":0,"cache_read":0},"canonical_model_id":"deepseek/deepseek-v4.1-flash"},
+"deepseek-v4.1-flash-1214":{"id":"deepseek-v4.1-flash-1214","cost":{"input":0,"output":0,"cache_read":0},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1214"},
+"deepseek-v4.1-flash-1017":{"id":"deepseek-v4.1-flash-1017","cost":{"input":0,"output":0,"cache_read":0},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1017"},
+"deepseek-v4-pro-0813":{"id":"deepseek-v4-pro-0813","cost":{"input":0,"output":0,"cache_read":0},"canonical_model_id":"deepseek/deepseek-v4-pro-0813"},
+"deepseek-v4-flash-0731":{"id":"deepseek-v4-flash-0731","cost":{"input":0,"output":0,"cache_read":0}},
+"deepseek-v4-pro":{"id":"deepseek-v4-pro","cost":{"input":0,"output":0,"cache_read":0}},
+"qwen4-max":{"id":"qwen4-max","cost":{"input":0,"output":0}}}},
+"alibaba":{"id":"alibaba","api":"https://dashscope-intl.aliyuncs.com/compatible-mode/v1","models":{
+"deepseek-v4.1-flash-1214":{"id":"deepseek-v4.1-flash-1214","cost":{"input":0.3,"output":1.2,"cache_read":0.006},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1214"},
+"deepseek-v4-flash-0731":{"id":"deepseek-v4-flash-0731","cost":{"input":0.44,"output":1.32,"cache_read":0.044}},
+"deepseek-v4-pro":{"id":"deepseek-v4-pro","cost":{"input":1.65,"output":3.3,"cache_read":0.14}},
+"qwen4-max":{"id":"qwen4-max","cost":{"input":1.5,"output":6,"cache_read":0.3}}}},
+"deepseek":{"id":"deepseek","api":"https://api.deepseek.com","models":{
+"deepseek-flash":{"id":"deepseek-flash","cost":{"input":0.15,"output":0.6,"cache_read":0.003},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1214"},
+"deepseek-v4-pro":{"id":"deepseek-v4-pro","cost":{"input":0.66,"output":1.98,"cache_read":0.022},"canonical_model_id":"deepseek/deepseek-v4-pro-0813"}}},
+"mistral":{"id":"mistral","models":{
+"deepseek-v4-1-flash-1017":{"id":"deepseek-v4-1-flash-1017","cost":{"input":0.3,"output":1.2,"cache_read":0.007},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1017"}}},
+"openrouter":{"id":"openrouter","models":{
+"deepseek-v4.1-flash-1214":{"id":"deepseek-v4.1-flash-1214","cost":{"input":0.28,"output":1.12,"cache_read":0.01}}}}
+}`
+
+// Bailian's and the Qwen AI platform's China Token Plans halve the five
+// DeepSeek models their 2026-12-14 overviews name outside DeepSeek's peak
+// hours (09:00–12:00 and 14:00–18:00 UTC+8 on weekdays, weekends and China's
+// public holidays off-peak all day), matching DeepSeek's official rates:
+// V4.1 Flash (undated, -1017 and -1214) is $0.15/$0.60/$0.003 off-peak and
+// $0.30/$1.20/$0.006 at peak, V4 Pro 0813 is $0.66/$1.98/$0.022 and
+// $1.32/$3.96/$0.044, and V4 Flash 0731 is half Alibaba's standard rate
+// ($0.22/$0.66/$0.022 off-peak, $0.44/$1.32/$0.044 at peak), never 4x from
+// alibaba's international flat entry and never Mistral's resale on -1017.
+// Un-suffixed deepseek-v4-pro, Qwen models, the international Token Plans, a
+// user's price or catalog override, and a relay keep their own prices.
+func TestBailianTokenPlanDeepSeekOffPeakPrice(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	if err := os.MkdirAll(filepath.Dir(catalog.CachePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog.CachePath(), []byte(bailianPlanCatalog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Reset()
+	t.Cleanup(catalog.Reset)
+
+	preset := func(id string) Provider {
+		p, err := FromPreset(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, id := range []string{"bailian-token-plan", "qwen-token-plan"} {
+		pr := Preset(id)
+		found := false
+		for _, m := range pr.Models {
+			if m == "deepseek-v4.1-flash-1214" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s preset models %v lack deepseek-v4.1-flash-1214", id, pr.Models)
+		}
+	}
+
+	none := settings.Settings{}
+	price := func(s settings.Settings, p Provider, model string, tm time.Time) catalog.Price {
+		t.Helper()
+		pr, ok := p.PriceAt(s, model, tm)
+		if !ok {
+			t.Fatalf("%s %s: unpriced", p.ID, model)
+		}
+		return pr.In(tm)
+	}
+	utc := func(day, hm string) time.Time {
+		v, err := time.Parse("2006-01-02 15:04", day+" "+hm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	peak := utc("2026-12-17", "02:00") // Thursday, 10:00 in China
+	off := utc("2026-12-17", "11:00")  // Thursday, 19:00 in China
+
+	for _, id := range []string{"bailian-token-plan", "qwen-token-plan"} {
+		plan := preset(id)
+		pricer := plan.Pricer()
+		for _, c := range []struct {
+			model string
+			off   catalog.Price
+			peaks bool
+		}{
+			{"deepseek-v4.1-flash", catalog.Price{Input: 0.15, Output: 0.6, CacheRead: 0.003}, true},
+			{"deepseek-v4.1-flash-1214", catalog.Price{Input: 0.15, Output: 0.6, CacheRead: 0.003}, true},
+			{"deepseek-v4.1-flash-1017", catalog.Price{Input: 0.15, Output: 0.6, CacheRead: 0.003}, true},
+			{"deepseek-v4-pro-0813", catalog.Price{Input: 0.66, Output: 1.98, CacheRead: 0.022}, true},
+			{"deepseek-v4-flash-0731", catalog.Price{Input: 0.22, Output: 0.66, CacheRead: 0.022}, true},
+			{"deepseek-v4-pro", catalog.Price{Input: 1.65, Output: 3.3, CacheRead: 0.14}, false},
+			{"qwen4-max", catalog.Price{Input: 1.5, Output: 6, CacheRead: 0.3}, false},
+		} {
+			if list, ok := plan.ListPrice(c.model); !ok || !list.Same(c.off) {
+				t.Errorf("%s ListPrice(%s) = %+v, %v; want %+v", id, c.model, list, ok, c.off)
+			}
+			if list, ok, free := pricer.Prices(none, c.model); !ok || free || !list.Same(c.off) {
+				t.Errorf("%s Pricer(%s) = %+v, %v, free=%v; want %+v", id, c.model, list, ok, free, c.off)
+			}
+			wantPeak := c.off
+			if c.peaks {
+				wantPeak = c.off.Times(2)
+			}
+			if gotOff, gotPeak := price(none, plan, c.model, off), price(none, plan, c.model, peak); !gotOff.Same(c.off) || !gotPeak.Same(wantPeak) {
+				t.Errorf("%s %s: off %+v (want %+v), peak %+v (want %+v)", id, c.model, gotOff, c.off, gotPeak, wantPeak)
+			}
+		}
+	}
+
+	// Every boundary minute of DeepSeek's schedule, weekends and statutory
+	// holidays, across far zones.
+	bailian := preset("bailian-token-plan")
+	zones := []*time.Location{time.UTC, time.FixedZone("+14", 14*3600), time.FixedZone("-11", -11*3600)}
+	for _, c := range []struct {
+		day, hm string
+		peak    bool
+	}{
+		{"2026-12-17", "00:59", false}, // 08:59 in China
+		{"2026-12-17", "01:00", true},  // 09:00 in China
+		{"2026-12-17", "03:59", true},  // 11:59 in China
+		{"2026-12-17", "04:00", false}, // 12:00 noon break
+		{"2026-12-17", "05:59", false}, // 13:59 noon break
+		{"2026-12-17", "06:00", true},  // 14:00 in China
+		{"2026-12-17", "09:59", true},  // 17:59 in China
+		{"2026-12-17", "10:00", false}, // 18:00 in China
+		{"2026-12-19", "02:00", false}, // Saturday
+		{"2026-12-20", "07:00", false}, // Sunday
+		{"2026-10-05", "02:00", false}, // 国庆节 on a Monday
+	} {
+		for _, z := range zones {
+			tm := utc(c.day, c.hm).In(z)
+			want := catalog.Price{Input: 0.15, Output: 0.6, CacheRead: 0.003}
+			if c.peak {
+				want = want.Times(2)
+			}
+			if got := price(none, bailian, "deepseek-v4.1-flash-1214", tm); !got.Same(want) {
+				t.Errorf("%s %s in %s: %+v, want %+v", c.day, c.hm, z, got, want)
+			}
+		}
+	}
+
+	// International Token Plans keep alibaba's flat prices at every hour.
+	for _, id := range []string{"alibaba-token-plan", "qwencloud-token-plan"} {
+		intl := preset(id)
+		want := catalog.Price{Input: 0.3, Output: 1.2, CacheRead: 0.006}
+		if a, b := price(none, intl, "deepseek-v4.1-flash-1214", peak), price(none, intl, "deepseek-v4.1-flash-1214", off); !a.Same(want) || !b.Same(want) {
+			t.Errorf("%s deepseek-v4.1-flash-1214: peak %+v, off %+v; want flat %+v", id, a, b, want)
+		}
+	}
+
+	// User-set price is the off-peak base and doubles at peak, untouched by alibaba's halving.
+	in, out, cache := 0.12, 0.48, 0.01
+	userSet := settings.Settings{ModelPrices: map[string]settings.ModelPrice{
+		"bailian-token-plan/deepseek-v4.1-flash-1214": {Input: &in, Output: &out, CacheRead: &cache, CacheWrite: &cache},
+	}}
+	if a, b := price(userSet, bailian, "deepseek-v4.1-flash-1214", off), price(userSet, bailian, "deepseek-v4.1-flash-1214", peak); a.Input != 0.12 || b.Input != 0.24 {
+		t.Errorf("user-set price: off %+v, peak %+v; want 0.12, 0.24", a, b)
+	}
+
+	// User-set Catalog override keeps that catalog's own list price unhalved as the off-peak base.
+	customCat := bailian
+	customCat.Catalog = "openrouter"
+	if list, ok := customCat.ListPrice("deepseek-v4.1-flash-1214"); !ok || list.Input != 0.28 || list.Output != 1.12 {
+		t.Errorf("user-set catalog ListPrice = %+v, %v; want OpenRouter's 0.28/1.12", list, ok)
+	}
+
+	// A relay cloned from bailian-token-plan at its own URL bills flat, not halved or doubled.
+	relay := bailian
+	relay.ID = "my-relay"
+	relay.Chat, relay.Responses, relay.Anthropic = "https://relay.example/v1", "", ""
+	if a, b := price(none, relay, "deepseek-v4.1-flash-1214", off), price(none, relay, "deepseek-v4.1-flash-1214", peak); a.Input != 0.3 || b.Input != 0.3 {
+		t.Errorf("cloned relay: off %+v, peak %+v; want flat 0.30", a, b)
 	}
 }

@@ -74,6 +74,11 @@ func TestMakerPriceIsTheMakersOwn(t *testing.T) {
 		// DeepSeek's deepseek-flash, by its canonical, not Mistral's resale
 		{"deepseek/deepseek-v4.1-flash-1017", 0.15, 0.6, 0.003},
 		{"deepseek-v4-1-flash-1017", 0.15, 0.6, 0.003},
+		// the rolling V4.1 Flash family: models.dev advances deepseek-flash's
+		// canonical to the newest snapshot, and the dated snapshots keep
+		// DeepSeek's one price
+		{"deepseek-v4.1-flash-1214", 0.15, 0.6, 0.003},
+		{"deepseek/deepseek-v4.1-flash", 0.15, 0.6, 0.003},
 		// Zhipu's own, not Mistral's glm-5-2
 		{"glm-5-2", 1.19516, 4.18306, 0.29879},
 		{"zai-org/GLM-5.2", 1.19516, 4.18306, 0.29879},

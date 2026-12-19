@@ -76,6 +76,28 @@ func TestPlanPeakUntil(t *testing.T) {
 		{"command code plan saturday", ccPlugin, "deepseek/deepseek-v4-pro", utc(12, 2, 0), time.Time{}},
 		{"command code plan flat model", ccPlugin, "deepseek/deepseek-v4-flash-fast", utc(10, 2, 0), time.Time{}},
 		{"command code plan other model", ccPlugin, "moonshotai/kimi-k3", utc(10, 2, 0), time.Time{}},
+		// Bailian's and the Qwen AI platform's China Token Plans: the five
+		// DeepSeek models discounted outside 01:00 to 04:00 and 06:00 to 10:00
+		// UTC on non-holiday weekdays
+		{"bailian plan morning peak", preset("bailian-token-plan"), "deepseek-v4.1-flash", utc(10, 2, 15), utc(10, 4, 0)},
+		{"bailian plan flash 1214 afternoon peak", preset("bailian-token-plan"), "deepseek-v4.1-flash-1214", utc(10, 6, 0), utc(10, 10, 0)},
+		{"bailian plan flash 1017 peak", preset("bailian-token-plan"), "deepseek-v4.1-flash-1017", utc(10, 9, 59), utc(10, 10, 0)},
+		{"bailian plan pro 0813 peak", preset("bailian-token-plan"), "deepseek-v4-pro-0813", utc(10, 1, 0), utc(10, 4, 0)},
+		{"bailian plan v4 flash 0731 peak", preset("bailian-token-plan"), "deepseek-v4-flash-0731", utc(10, 7, 30), utc(10, 10, 0)},
+		{"bailian plan midday gap", preset("bailian-token-plan"), "deepseek-v4.1-flash", utc(10, 4, 30), time.Time{}},
+		{"bailian plan after 18:00 China", preset("bailian-token-plan"), "deepseek-v4.1-flash", utc(10, 10, 0), time.Time{}},
+		{"bailian plan saturday", preset("bailian-token-plan"), "deepseek-v4.1-flash", utc(12, 2, 0), time.Time{}},
+		{"bailian plan chinese holiday", preset("bailian-token-plan"), "deepseek-v4.1-flash", time.Date(2026, 10, 5, 2, 0, 0, 0, time.UTC), time.Time{}},
+		{"bailian plan flat v4 pro", preset("bailian-token-plan"), "deepseek-v4-pro", utc(10, 2, 0), time.Time{}},
+		{"bailian plan qwen model", preset("bailian-token-plan"), "qwen4-max", utc(10, 2, 0), time.Time{}},
+		{"qwen plan peak", preset("qwen-token-plan"), "deepseek-v4.1-flash-1214", utc(10, 2, 15), utc(10, 4, 0)},
+		{"custom at bailian plan host", Provider{ID: "my-bailian", Chat: bailianTokenPlanBase}, "deepseek-v4.1-flash", utc(10, 2, 15), utc(10, 4, 0)},
+		{"removed bailian plan", Provider{ID: "bailian-token-plan"}, "deepseek-v4.1-flash", utc(10, 2, 15), utc(10, 4, 0)},
+		{"alibaba intl plan", preset("alibaba-token-plan"), "deepseek-v4.1-flash", utc(10, 2, 15), time.Time{}},
+		{"qwencloud intl plan", preset("qwencloud-token-plan"), "deepseek-v4.1-flash", utc(10, 2, 15), time.Time{}},
+		{"qwen cn pay as you go", preset("qwen-cn"), "deepseek-v4.1-flash", utc(10, 2, 15), time.Time{}},
+		{"relay cloned from bailian plan", Provider{ID: "r", Preset: "bailian-token-plan", Chat: "https://relay.example/v1"}, "deepseek-v4.1-flash", utc(10, 2, 15), time.Time{}},
+		{"bailian lookalike host", Provider{ID: "x", Chat: "https://token-plan.cn-beijing.maas.aliyuncs.com.evil.example/compatible-mode/v1"}, "deepseek-v4.1-flash", utc(10, 2, 15), time.Time{}},
 		{"zero time", zaiPlan, "glm-5.3", time.Time{}, time.Time{}},
 	} {
 		got := c.p.PlanPeakUntil(c.model, c.at)

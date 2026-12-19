@@ -109,3 +109,48 @@ func TestPricedByCanonicalIDOfTwoPrices(t *testing.T) {
 		}
 	}
 }
+
+// DeepSeek's deepseek-flash moves its canonical_model_id to the latest dated
+// snapshot (-1017, then -1214), while selling every V4.1 Flash snapshot at one
+// price ($0.15/$0.60/$0.003) and while Mistral resells -1017 at $0.30/$1.20.
+// Every dated V4.1 Flash snapshot, and the undated id, takes DeepSeek's own
+// price under either catalog generation; DeepSeek V4 Pro's April -0423
+// release, sold before August's -0813 price cut, does not take -0813's price.
+func TestPricedByRollingFlashSnapshots(t *testing.T) {
+	for _, c := range []struct {
+		name, canon string
+	}{
+		{"october snapshot", "deepseek/deepseek-v4.1-flash-1017"},
+		{"december snapshot", "deepseek/deepseek-v4.1-flash-1214"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			writeCatalog(t, `{"deepseek":{"id":"deepseek","models":{`+
+				`"deepseek-flash":{"id":"deepseek-flash","cost":{"input":0.15,"output":0.6,"cache_read":0.003},"canonical_model_id":"`+c.canon+`"},`+
+				`"deepseek-v4-pro":{"id":"deepseek-v4-pro","cost":{"input":0.66,"output":1.98,"cache_read":0.022},"canonical_model_id":"deepseek/deepseek-v4-pro-0813"}}},`+
+				`"mistral":{"id":"mistral","models":{`+
+				`"deepseek-v4-1-flash-1017":{"id":"deepseek-v4-1-flash-1017","cost":{"input":0.3,"output":1.2,"cache_read":0.007},"canonical_model_id":"deepseek/deepseek-v4.1-flash-1017"}}}}`)
+			for _, id := range []string{
+				"deepseek-v4.1-flash",
+				"deepseek-v4.1-flash-1017",
+				"deepseek-v4-1-flash-1017",
+				"deepseek-v4.1-flash-1214",
+				"deepseek-v4-1-flash-1214",
+				"deepseek/deepseek-v4.1-flash-1017",
+				"deepseek/deepseek-v4.1-flash-1214",
+			} {
+				if pr, ok := PricedBy([]string{"deepseek"}, id); !ok || pr.Input != 0.15 || pr.Output != 0.6 || pr.CacheRead != 0.003 {
+					t.Errorf("PricedBy(deepseek, %q) = %+v, %v; want 0.15/0.6/0.003", id, pr, ok)
+				}
+				if pr, ok := MakerPriced([]string{"mistral", "deepseek"}, id); !ok || pr.Input != 0.15 || pr.Output != 0.6 || pr.CacheRead != 0.003 {
+					t.Errorf("MakerPriced(%q) = %+v, %v; want DeepSeek's 0.15/0.6/0.003, not Mistral's resale", id, pr, ok)
+				}
+			}
+			if pr, ok := PricedBy([]string{"deepseek"}, "deepseek-v4-pro-0813"); !ok || pr.Input != 0.66 || pr.Output != 1.98 || pr.CacheRead != 0.022 {
+				t.Errorf("deepseek-v4-pro-0813 = %+v, %v; want 0.66/1.98/0.022", pr, ok)
+			}
+			if pr, ok := PricedBy([]string{"deepseek"}, "deepseek-v4-pro-0423"); ok {
+				t.Errorf("deepseek-v4-pro-0423 priced %+v from -0813", pr)
+			}
+		})
+	}
+}

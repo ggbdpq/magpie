@@ -1144,7 +1144,17 @@ const ShapeRefusedHeader = "X-Magpie-Shape-Refused"
 // Vercel Token Pass and can only be used with Token Pass models."
 // (vercel.com/docs/ai-gateway/token-pass, Errors): the model, not the
 // key, which serves the pass's models as before (justacati on X).
-var ModelUnserved = lazyre.New(`(?i)model.{0,80}(not (supported|accessible|available|found|enabled|allowed)|unsupported|does ?n[o']t exist|may not exist or you may not have access|unknown|invalid)|agy bridge: model [a-z0-9._:/-]+ is unavailable to this agy account|can only be used with token pass models|not_found_error.{0,40}"model: |(no such|unknown|invalid|unsupported) model|model_not_found|invalid_model|has no provider supported|deployment[ _]?not[ _]?found|deployment.{0,60}does ?n[o']t exist|模型.{0,12}(不存在|不支持|无权|未开通|不认识|无法识别)|(不认识|无法识别).{0,12}模型`)
+// Unknown and invalid read only beside their model — "model is
+// unknown/invalid", the way "unknown model" reads already — not across
+// clauses: WorkBuddy's 400 for a request its vendor rejected over the
+// parameters said "Invalid request parameters: the request parameters
+// were rejected by the model provider (model provider's code
+// invalid_parameter_value)", "model provider" and "invalid" far apart,
+// and healthy accounts rested for a day for it (#10737). A vendor's note
+// that its model has no zero-data-retention upstream reads by its words
+// ("This model has no zero-data-retention upstream"), which the far
+// invalid of an OpenAI error's type read only by accident.
+var ModelUnserved = lazyre.New(`(?i)model.{0,80}(not (supported|accessible|available|found|enabled|allowed)|unsupported|does ?n[o']t exist|may not exist or you may not have access)|model\s+(is\s+)?(unknown|invalid)|no zero-data-retention upstream|agy bridge: model [a-z0-9._:/-]+ is unavailable to this agy account|can only be used with token pass models|not_found_error.{0,40}"model: |(no such|unknown|invalid|unsupported) model|model_not_found|invalid_model|has no provider supported|deployment[ _]?not[ _]?found|deployment.{0,60}does ?n[o']t exist|模型.{0,12}(不存在|不支持|无权|未开通|不认识|无法识别)|(不认识|无法识别).{0,12}模型`)
 
 // signInWords are words of a refusal about the sign-in itself, which a
 // model named beside them doesn't make the model's: "model gpt-x: invalid

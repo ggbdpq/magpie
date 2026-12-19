@@ -67,6 +67,10 @@ type audioForm struct {
 	// language and format are the form's language and response_format,
 	// for a vendor asked in its own shape (DashScope's, speech_dashscope.go)
 	language, format string
+	// granularities is the form's timestamp_granularities[], each a word
+	// or a segment, for a vendor asked in its own shape (Google's,
+	// transcribe_gemini.go); OpenAI's own take rides in the form as sent
+	granularities []string
 	// masked is the prompt as it goes to a vendor, when masking changed it
 	masked *string
 }
@@ -104,8 +108,19 @@ func readAudioForm(ctype string, body []byte) (*audioForm, error) {
 				a.prompt = string(v)
 			case "language":
 				a.language = strings.TrimSpace(string(v))
-			default:
+			case "response_format":
 				a.format = strings.TrimSpace(string(v))
+			}
+		case "timestamp_granularities[]":
+			if p.FileName() != "" {
+				continue
+			}
+			v, err := io.ReadAll(io.LimitReader(p, 1<<20))
+			if err != nil {
+				return nil, errors.New("the multipart form doesn't parse: " + err.Error())
+			}
+			if g := strings.TrimSpace(string(v)); g != "" {
+				a.granularities = append(a.granularities, g)
 			}
 		}
 	}

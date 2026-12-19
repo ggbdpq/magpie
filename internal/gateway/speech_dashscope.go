@@ -181,8 +181,10 @@ func fetchVendorFile(ctx context.Context, p provider.Provider, url string, limit
 }
 
 // nativeAt asks a DashScope plan's qwen-audio ASR model on its own API,
-// and a Volcengine Agent Plan's at openspeech (speech_volcengine.go); any
-// other is asked at OpenAI's /audio/transcriptions as the form came.
+// and a Volcengine Agent Plan's at openspeech (speech_volcengine.go), and
+// a Gemini transcription model of Google's own on its Interactions API
+// (transcribe_gemini.go); any other is asked at OpenAI's
+// /audio/transcriptions as the form came.
 func (a *audioForm) nativeAt(p provider.Provider, model string) (*vendorAsk, string) {
 	if codexTranscribes(p, model) {
 		return a.codexTranscription(p)
@@ -192,6 +194,9 @@ func (a *audioForm) nativeAt(p provider.Provider, model string) (*vendorAsk, str
 	}
 	if xiaomiTranscribes(p, model) {
 		return a.xiaomiTranscription(p, model)
+	}
+	if base := geminiTranscribeBase(p, model); base != "" {
+		return a.geminiTranscription(p, model, base)
 	}
 	if !dashScopeAudio(p, model, catalog.ServesTranscription) {
 		return nil, ""

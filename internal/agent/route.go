@@ -104,6 +104,15 @@ func sameOption(a, b Option) bool {
 // minutes.
 var builtOptions stampedLists[Option]
 
+// dshMediaOnly keeps a plugin's image and video generators out of dsh's
+// chat picker and routes (#6270). The shared catalog still serves them
+// for generation. Only the declared outputs count, never the model id.
+func dshMediaOnly(agent string, e *provider.Entry) bool {
+	return (agent == "dsh" || agent == dsbotID) && e.Group == "" && e.Provider.IsPlugin() &&
+		!slices.Contains(e.Outputs, "text") &&
+		(slices.Contains(e.Outputs, "image") || slices.Contains(e.Outputs, "video"))
+}
+
 // buildVia is viaMagpie built afresh.
 func buildVia(agent, prefix string) []Option {
 	var out, groups []Option
@@ -157,6 +166,9 @@ func buildVia(agent, prefix string) []Option {
 	set := settings.Shared()   // the prices the user set, read once for the list
 	var tiered map[string]bool // provider.UltraModels, read at the first fast model
 	for _, e := range shown {
+		if dshMediaOnly(agent, &e) {
+			continue
+		}
 		if e.Group != "" {
 			groups = append(groups, Option{Value: prefix + e.ID, Label: e.Name, Note: "routing group · via magpie",
 				Icon: e.Provider.Icon, Icons: e.Icons, Group: RoutingGroups, Ref: e.ID})
@@ -434,6 +446,9 @@ func buildModels(agent string) []catalog.Model {
 	// one heading, keyed by the first of them (Kanade_01022 on X)
 	headingKey := map[string]string{}
 	for i, e := range shown {
+		if dshMediaOnly(agent, &e) {
+			continue
+		}
 		efforts := entryEfforts(agent, e)
 		// the kinds the model's source listed (a video, say), which an
 		// agent that can send them is told of (zcodeInputs, #5098)

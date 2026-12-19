@@ -678,7 +678,7 @@ func jsonSchema(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	if decodeNumbers(raw, &v) != nil {
 		return raw
 	}
 	var walk func(any) any
@@ -705,6 +705,15 @@ func jsonSchema(raw json.RawMessage) json.RawMessage {
 					default:
 						out[k] = val
 					}
+				case "minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties":
+					// ProtoJSON writes these int64 counts as strings. JSON
+					// Schema takes nonnegative integers (#9826).
+					if s, ok := val.(string); ok {
+						if n, err := strconv.ParseUint(s, 10, 63); err == nil {
+							val = n
+						}
+					}
+					out[k] = val
 				case "nullable", "propertyOrdering", "example":
 				case "default", "const", "enum", "examples":
 					// These hold JSON data, whose keys are never keywords

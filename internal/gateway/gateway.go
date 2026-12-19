@@ -12352,8 +12352,9 @@ var optionalFields = []string{"store", "metadata", tierField, cacheKeyField, "pr
 	"prompt_cache_options", "safety_identifier", "stream_options", "parallel_tool_calls", "verbosity", "thinking", "enable_thinking"}
 
 // refusedOptional lists optional fields an upstream explicitly rejects as
-// unsupported. An invalid value must reach the client without dropping the
-// field or caching it as unsupported for later requests.
+// unsupported, or states an accepted-value set for (Ark's 仅接受, #9943).
+// An invalid value must reach the client without dropping the field or
+// caching it as unsupported for later requests.
 func refusedOptional(status int, msg, body []byte) []string {
 	return refusedFields(status, msg, body, optionalFields)
 }
@@ -12454,6 +12455,24 @@ var leadingRejectedOptionalField = lazyre.New("(?i)^\\s*([a-z_]+)\\s+is\\s+(?:un
 // another field's value named so is that value's refusal (#9114).
 var valueRejectedForField = lazyre.New("(?i)['\"\\x60][^'\"\\x60]{0,64}['\"\\x60]\\s+is\\s+(?:unsupported|not supported)\\s+for\\s+['\"\\x60]([a-z_]+)['\"\\x60]")
 
+// acceptedValuesForField is a vendor stating the values a field takes at
+// all, as a set: Volcengine Ark's "service_tier only supports auto,
+// default, fast, flex" (#9943), or "must be one of …". The set is the
+// API's own, not one model's, so the field is refused by name; a refusal
+// of one value keeps its shape ("'priority' is not supported for
+// 'service_tier' on this model", valueRejectedForField) and reaches the
+// client as it came. The value list after the words is what keeps a prose
+// use of them from a field's name.
+var acceptedValuesForField = lazyre.New(`(?i)['"\x60]?([a-z_]+)['"\x60]?\s*[:：]?\s*(?:only\s+(?:accepts|supports)|must\s+be\s+one\s+of)\s*[:：]?\s*(?:['"\x60][a-z0-9_.\-]+['"\x60]|[a-z0-9_.\-]+)`)
+
+// chineseAcceptedValuesForField is the same statement in Chinese:
+// Volcengine Ark's "service_tier 仅接受 auto、default、fast、flex" (#9943),
+// as the reporter had it, and its 只/仅支持 words. 不支持 is a refusal's
+// words and never matches. The value list anchors it too: a type's words
+// with a Chinese value ("store 只支持字符串") name no latin value and are
+// not read as one.
+var chineseAcceptedValuesForField = lazyre.New(`['"\x60「“]?([a-z_]+)['"\x60」”]?\s*[:：]?\s*(?:仅|只)(?:接受|支持)\s*(?:['"\x60][a-z0-9_.\-]+['"\x60]|[a-z0-9_.\-]+)`)
+
 // extraInputsField is a field named before Pydantic's "Extra inputs are
 // not permitted", as a line of its own: Mistral's "store: Extra inputs are
 // not permitted" (code 3051, CyberCaius on Discord), a "body.store: …", or
@@ -12529,6 +12548,16 @@ func unsupportedOptionalField(fault any, field string) bool {
 				if match[1] == field {
 					return true
 				}
+			}
+		}
+		for _, match := range acceptedValuesForField.FindAllStringSubmatch(v, -1) {
+			if match[1] == field {
+				return true
+			}
+		}
+		for _, match := range chineseAcceptedValuesForField.FindAllStringSubmatch(v, -1) {
+			if match[1] == field {
+				return true
 			}
 		}
 		for _, match := range unsupportedFieldList.FindAllStringSubmatchIndex(v, -1) {

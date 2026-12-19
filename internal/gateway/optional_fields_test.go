@@ -202,6 +202,20 @@ func TestRefusedOptionalNamesOnlyUnsupportedFields(t *testing.T) {
 		{"model-error", `{"error":{"message":"The model 'metadata' is not supported."}}`, 400, nil},
 		{"rate-limit", `{"error":{"message":"Unknown name \"store\": Cannot find field."}}`, 429, nil},
 		{"server-error", `{"error":{"message":"Unknown name \"store\": Cannot find field."}}`, 500, nil},
+		// Volcengine Ark's enum statement, as #9943's reporter had it: the
+		// field's accepted set, not one value's refusal
+		{"ark-only-accepts", `{"error":{"message":"service_tier 仅接受 auto、default、fast、flex","type":"invalid_request_error","param":"service_tier","code":null}}`, 400, []string{"service_tier"}},
+		{"ark-only-accepts-plain", `service_tier 仅接受 auto、default、fast、flex`, 400, []string{"service_tier"}},
+		{"ark-only-accepts-quoted", `{"error":{"message":"'service_tier' 仅接受 auto、default、fast、flex"}}`, 400, []string{"service_tier"}},
+		{"only-supports", `{"error":{"message":"service_tier only supports auto, default, fast, flex","type":"invalid_request_error"}}`, 400, []string{"service_tier"}},
+		{"only-accepts-colon", `{"error":{"message":"service_tier: only supports auto, default, fast, flex"}}`, 400, []string{"service_tier"}},
+		{"must-be-one-of", `{"error":{"message":"service_tier must be one of: auto, default, fast, flex"}}`, 400, []string{"service_tier"}},
+		{"other-field-only-supports", `{"error":{"message":"prompt_cache_retention only supports none, 24h"}}`, 400, []string{"prompt_cache_retention"}},
+		{"unknown-field-only-supports", `{"error":{"message":"reasoning must be one of low, high"}}`, 400, nil},
+		// the passive shape says where it may be served, not what it takes
+		{"only-supported-passive", `{"error":{"message":"service_tier is only supported on dedicated endpoints"}}`, 400, nil},
+		// a type's words with a Chinese value name no latin value to take
+		{"chinese-type-statement", `{"error":{"message":"store 只支持字符串类型"}}`, 400, nil},
 		{"required-field", `{"error":{"message":"Unknown name \"messages\": Cannot find field."}}`, 400, nil},
 	} {
 		for _, proxy := range []string{"direct", "litellm", "openrouter"} {
@@ -318,5 +332,46 @@ func TestServiceTierRefusedForTheValueRetried(t *testing.T) {
 	}
 	if srv.fits("fake", tierField, provider.Responses) {
 		t.Errorf("the tier not remembered unfit for the provider")
+	}
+}
+
+// Volcengine Ark states the field's accepted set where a tier it doesn't
+// take is asked: "service_tier 仅接受 auto、default、fast、flex" (#9943),
+// and the same in English. The set is the API's own, so the field is
+// refused for the provider: asked again without the tier, and not sent it
+// again, while an unrelated field stays.
+func TestServiceTierOnlyAcceptsRetried(t *testing.T) {
+	for _, refused := range []string{
+		`{"error":{"message":"service_tier 仅接受 auto、default、fast、flex","type":"invalid_request_error","param":"service_tier","code":null}}`,
+		`{"error":{"message":"service_tier only supports auto, default, fast, flex","type":"invalid_request_error","param":"service_tier","code":null}}`,
+	} {
+		f := &fake{t: t, reply: optionalFieldReply(provider.Responses)}
+		f.refuse = func(b []byte) (int, string) {
+			var v map[string]json.RawMessage
+			json.Unmarshal(b, &v)
+			if _, present := v["service_tier"]; present {
+				return 400, refused
+			}
+			return 0, ""
+		}
+		setup(t, provider.Responses, f)
+		srv := New()
+		path, body := optionalFieldAsk(provider.Responses)
+		request := string(withFields([]byte(body), map[string]any{"service_tier": "ultrafast", "metadata": map[string]string{"session": "synthetic"}}))
+		for turn, want := range []int{2, 1} {
+			calls := f.calls
+			code, reply := postTo(t, srv, path, request)
+			if code != 200 || f.calls-calls != want {
+				t.Fatalf("turn %d: %d after %d calls, want %d: %s", turn+1, code, f.calls-calls, want, reply)
+			}
+			var sent map[string]json.RawMessage
+			json.Unmarshal(f.got, &sent)
+			if sent["service_tier"] != nil || sent["metadata"] == nil {
+				t.Errorf("turn %d: the tier kept or unrelated metadata lost: %s", turn+1, f.got)
+			}
+		}
+		if srv.fits("fake", tierField, provider.Responses) {
+			t.Errorf("the tier not remembered unfit for the provider")
+		}
 	}
 }

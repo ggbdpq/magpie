@@ -13,7 +13,10 @@ import (
 // Shares of an allowance past which an account is kept for when the others
 // can't take a request: low (in Smart and Use before expiry, of a rate cap:
 // Seat.WeekLow), and all but used up — where the agent signed
-// in to it is signed in to another, too (provider.SpentShare).
+// in to it is signed in to another, too (provider.SpentShare). One all but
+// used up only of a budget window its pace can't spend down by its reset
+// (Seat.DrainSoon) is kept with those that have room instead, as most of
+// what is left is lost unless it is spent now (#10582).
 const (
 	LowShare  = 90
 	UsedShare = provider.SpentShare
@@ -518,8 +521,10 @@ var LeastUsed = Strategy{ByUse: true, Order: func(_ string, seats []Seat) []int 
 // are Smart's: one at 90% or more of a rate cap that counts the model —
 // the five hours, which it would be sent into before its allowance was
 // read again — waits until the others can't answer (a week at 90% alone
-// doesn't: what it has left is lost at its reset, Seat.WeekLow), one all
-// but used up until nothing else can; each tier by the share used, of those
+// doesn't: what it has left is lost at its reset, Seat.WeekLow; a month
+// all but used up its pace can't spend down by its reset doesn't either,
+// Seat.DrainSoon, #10582), one all but used up until nothing else can;
+// each tier by the share used, of those
 // all but used up one under 100% first, then one that goes on on its
 // credits (spentFirst). Among the rest, one not known that tells what it
 // has left as it answers goes first while it isn't, as in Smart, else it

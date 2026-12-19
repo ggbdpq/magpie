@@ -346,7 +346,7 @@ func TestSeedRestsHoldsItsBounds(t *testing.T) {
 }
 
 // claudeInCatalog signs a Claude account in under the test's home, the
-// way Claude Code's own files do, with a stand-in CLI that answers auth.
+// way Claude Code's own files do; the account is named from ~/.claude.json.
 func claudeInCatalog(t *testing.T) {
 	t.Helper()
 	home := os.Getenv("HOME")
@@ -355,12 +355,6 @@ func claudeInCatalog(t *testing.T) {
 		"accessToken": "tok-a", "refreshToken": "r", "expiresAt": time.Now().Add(8 * time.Hour).UnixMilli(), "subscriptionType": "max"}}), 0o600)
 	os.WriteFile(filepath.Join(home, ".claude.json"), mustJSON(map[string]any{
 		"oauthAccount": map[string]any{"emailAddress": "a@example.com", "accountUuid": "u-a"}}), 0o600)
-	bin := t.TempDir()
-	testenv.Program(t, filepath.Join(bin, "claude"), `#!/bin/sh
-case "$1" in auth) echo '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}';; esac
-exit 0
-`)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	provider.ForgetAccounts()
 	t.Cleanup(provider.ForgetAccounts)
 }

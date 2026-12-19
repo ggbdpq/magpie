@@ -40,10 +40,11 @@ func syntheticFacts(m *Model, r liveModel) {
 }
 
 // KeepListedLevels gives each model of out the levels its own list gave it,
-// in place of the ones Decorate took from the catalog: Synthetic's list
-// names levels the catalog lacks (xhigh), and an Infinite alias no catalog
-// knows by its id (#7430). A model its list gave no levels keeps the
-// catalog's.
+// in place of the ones Decorate took from the catalog: a signed-in
+// account's own list keeps its levels over what a stale local cache names
+// (#10741), and Synthetic's list names levels the catalog lacks (xhigh),
+// an Infinite alias no catalog knows by its id (#7430). A model its list
+// gave no levels keeps the catalog's.
 func KeepListedLevels(out, live []Model) {
 	listed := make(map[string][]string, len(live))
 	for _, m := range live {

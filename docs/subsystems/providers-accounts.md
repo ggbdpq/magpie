@@ -876,8 +876,10 @@ and its reply limit in `max_output_length`. These take precedence over the
 older compatible fields when usable; the output limit must be a positive
 integer that fits an `int`. Missing or malformed values leave those fields
 and the catalog fallback usable. The levels its list gives are kept over
-the catalog's (`catalog.KeepListedLevels`, for a provider at Synthetic's
-host only); every other provider's list still takes the catalog's levels
+the catalog's (`catalog.KeepListedLevels`), as are the levels of a
+signed-in account's own list, which a stale local cache
+(`~/.codex/models_cache.json`) must not overwrite; every other provider's
+list still takes the catalog's levels
 in `Decorate`. Its `infinite:` aliases keep
 their own ids and have `Infinite` in their names, since that service mode can
 resolve to the same model and display name as regular inference

@@ -130,7 +130,12 @@ func (p Provider) listed() []catalog.Model {
 		// a relay's ids of one model at each effort as that model, with
 		// those efforts (effort_variants.go)
 		out := catalog.Decorate(live, known)
-		if p.synthetic() {
+		if p.synthetic() || signedIn {
+			// an account's own list keeps the levels it lists: a stale
+			// ~/.codex/models_cache.json wrote over a ChatGPT account's
+			// persistent (#10741), as Synthetic's list keeps its own
+			// (#7430). A model its list gives no levels keeps the
+			// cache's.
 			catalog.KeepListedLevels(out, live)
 		}
 		// out is Decorate's own, and foldEffortVariants gives it or a

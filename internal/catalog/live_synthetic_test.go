@@ -69,8 +69,9 @@ func TestFetchSyntheticMetadataPrecedenceAndFallback(t *testing.T) {
 }
 
 // Decorate still gives a model the catalog's levels over its list's, for
-// every vendor; KeepListedLevels, which only Synthetic's lists go through,
-// gives the list's back, and leaves a model its list gave none.
+// every vendor; KeepListedLevels, which Synthetic's lists go through (a
+// signed-in account's own list does too), gives the list's back, and
+// leaves a model its list gave none.
 func TestListedLevelsKeptOnlyWhenAsked(t *testing.T) {
 	known := []Model{{ID: "model", Efforts: []string{"low", "high"}, Provider: "vendor"}, {ID: "bare", Efforts: []string{"low"}}}
 	live := []Model{{ID: "model", Efforts: []string{"none", "xhigh", "max"}}, {ID: "bare"}}

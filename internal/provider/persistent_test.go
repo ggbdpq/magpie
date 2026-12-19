@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -117,5 +118,80 @@ func TestCodexBodyPersistentIsDisabled(t *testing.T) {
 		if m.Reasoning["effort"] != want {
 			t.Errorf("%s: sent %v, want %s (%s)", in, m.Reasoning["effort"], want, out)
 		}
+	}
+}
+
+// A stale ~/.codex/models_cache.json wrote over the levels of a ChatGPT
+// account's own list (#10741): the cache, as an older Codex wrote it, has
+// no persistent on gpt-6.3-astra yet, Decorate gave the account the
+// cache's levels, and Persistent quietly became max until the cache was
+// deleted. An account's own list keeps the levels it lists, as Synthetic's
+// list keeps its own (#7430): the cache fills in what the list doesn't
+// say, it doesn't overwrite what it does. A cache that can't be read is
+// no list at all: the live list stands.
+func TestCodexStaleCacheKeepsTheListedEfforts(t *testing.T) {
+	home := signIn(t) // Codex on me@example.com, its models_cache.json beside it
+	// the cache as an older Codex wrote it: gpt-6.3-astra without
+	// persistent, gpt-6.2-sol with the levels its own list leaves out
+	writeFile(t, filepath.Join(home, ".codex", "models_cache.json"), map[string]any{
+		"etag": "old",
+		"models": []any{
+			map[string]any{
+				"slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "visibility": "list", "priority": 1,
+				"supported_reasoning_levels": []any{
+					map[string]any{"effort": "low"}, map[string]any{"effort": "medium"},
+					map[string]any{"effort": "high"}, map[string]any{"effort": "xhigh"}, map[string]any{"effort": "max"},
+				},
+			},
+			map[string]any{
+				"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list", "priority": 2,
+				"supported_reasoning_levels": []any{
+					map[string]any{"effort": "low"}, map[string]any{"effort": "high"},
+				},
+			},
+		},
+	})
+	filememo.Forget()
+	// the list OpenAI serves the account now: persistent on the Astra,
+	// no levels said for the Sol
+	if err := catalog.SaveLive("codex", CodexBase, []catalog.Model{
+		{ID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", Context: 272000,
+			Efforts: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}},
+		{ID: "gpt-6.2-sol", Name: "GPT-6.2-Sol"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	codex, _, ok := Resolve("codex/gpt-6.3-astra")
+	if !ok || codex.Account == nil || codex.Account.Agent != "codex" {
+		t.Fatalf("codex/gpt-6.3-astra resolves to %+v", codex)
+	}
+	got := codex.listed()
+	var astra, sol *catalog.Model
+	for i := range got {
+		switch got[i].ID {
+		case "gpt-6.3-astra":
+			astra = &got[i]
+		case "gpt-6.2-sol":
+			sol = &got[i]
+		}
+	}
+	if astra == nil || sol == nil {
+		t.Fatalf("the account's list: %+v", got)
+	}
+	live := []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
+	if !slices.Equal(astra.Efforts, live) {
+		t.Errorf("a stale cache wrote over the account's own levels: %v, want %v", astra.Efforts, live)
+	}
+	// a model its list gives no levels keeps the cache's
+	if !slices.Equal(sol.Efforts, []string{"low", "high"}) {
+		t.Errorf("the levels the cache names that the list doesn't: %v, want [low high]", sol.Efforts)
+	}
+	// a cache that can't be read is no list at all: the live list stands
+	if err := os.Remove(filepath.Join(home, ".codex", "models_cache.json")); err != nil {
+		t.Fatal(err)
+	}
+	filememo.Forget()
+	if got := codex.listed(); len(got) == 0 || got[0].ID != "gpt-6.3-astra" || !slices.Equal(got[0].Efforts, live) {
+		t.Errorf("with no cache the account's own levels moved: %+v", got)
 	}
 }

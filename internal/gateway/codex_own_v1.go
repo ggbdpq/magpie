@@ -38,6 +38,7 @@ func codexOwnOffMagpie(r *http.Request, body []byte, model string) (to *http.Req
 	if model == "" || strings.Contains(model, "/") || !local(r) {
 		return nil, ""
 	}
+	kind := requestCallKind(r.Header, requestSessionMetadata(r.Header, body))
 	// one of Codex's hidden side calls on its own model that a setting
 	// sends elsewhere — a thread's title or description, a composer
 	// prediction, the app's prompt suggestions — is magpie's to answer where it stands (codexTitlesTo
@@ -46,7 +47,19 @@ func codexOwnOffMagpie(r *http.Request, body []byte, model string) (to *http.Req
 	// 404 and Codex named the thread after its first message, whatever the
 	// settings said (#4590). With no setting magpie has nothing of its own
 	// to answer it with, and it goes on the sign-in as the thread's turns do.
-	if codexSideSet(requestCallKind(r.Header, requestSessionMetadata(r.Header, body))) {
+	if codexSideSet(kind) {
+		return nil, ""
+	}
+	// a memory write or consolidation call on one of Codex's own bare
+	// defaults, Codex's config naming no model for its memories (#10428),
+	// follows the model its conversation is on: codexMemoryStandIn moves
+	// it there, as it does a memory call that reaches the ChatGPT
+	// backend's route (codexFollowTo). Left here, on a machine where no
+	// ChatGPT account is to be had, it was answered 404 and the memory
+	// quietly stopped while the conversation ran on. With a model set for
+	// memories, CodexSideSet holds and the call goes there as a side call
+	// does.
+	if isMemoryKind(kind) && CodexSideSet != nil && !CodexSideSet("memories") {
 		return nil, ""
 	}
 	if !fromCodex(r.Header) && agentOf(r) != "codex" {

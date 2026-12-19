@@ -269,3 +269,63 @@ func TestCodexSideCallOnOwnModelUnsetGoesOnSignIn(t *testing.T) {
 		}
 	}
 }
+
+// A memory call on one of Codex's own bare defaults, on a thread started
+// while magpie was Codex's provider and now routed to a third-party
+// Responses provider that has none of those names, with Codex's config
+// naming no model for its memories (#10428): the memory route follows
+// the conversation's model (codexMemoryStandIn), but this route answered
+// 404 before the memory route ever saw the call — on a provider that
+// serves neither the name asked nor has it switched off, the memory
+// quietly stopped while the conversation ran on.
+func TestCodexMemoryCallOnMagpieThreadFollowsTheSession(t *testing.T) {
+	fresh(t)
+	f := relayOn(t, "fourth")
+	// no ChatGPT account in magpie: no sign-in to put the call on, which
+	// is what answers it 404 today
+	t.Setenv("MAGPIE_NO_ACCOUNTS", "1")
+	provider.ForgetAccounts()
+	// the reporter's machine: Codex's models cache lists gpt-6-luna, which
+	// is what makes it one of Codex's own here (codexOwnModel)
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "models_cache.json"),
+		[]byte(`{"etag":"e1","models":[{"slug":"gpt-6-luna","display_name":"gpt-6-luna","priority":1}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider.ForgetAccounts()
+	was := CodexSideSet
+	CodexSideSet = func(string) bool { return false }
+	t.Cleanup(func() { CodexSideSet = was })
+	s := New()
+	// codexTurn is a turn of Codex's own (fromCodex), as codexCall doesn't
+	// send Codex's headers and so never reaches codexOwnOffMagpie.
+	codexTurn := func(model, source string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"`+model+`","stream":true,"input":"hi"}`))
+		req.RemoteAddr = "127.0.0.1:51000"
+		req.Header.Set("User-Agent", "codex_cli_rs/0.164.0 (Mac OS 26.2.0; arm64) Terminal")
+		req.Header.Set("Originator", "codex_cli_rs")
+		req.Header.Set("Authorization", "Bearer "+TokenFor("codex"))
+		if source != "" {
+			req.Header.Set("x-codex-turn-metadata", `{"thread_source":"`+source+`"}`)
+		}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := codexTurn("gpt-6-astra", ""); rec.Code != 200 {
+		t.Fatalf("the turn: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := codexTurn("gpt-6-luna", "memory_consolidation"); rec.Code != 200 {
+		t.Fatalf("the memory call was answered instead of following the conversation's model: %d %q", rec.Code, rec.Body.String())
+	}
+	reqs := f.requests()
+	if len(reqs) != 2 || modelOf([]byte(reqs[1])) != "gpt-6-astra" {
+		t.Fatalf("the conversation's provider got %d requests, the last on %q", len(reqs), modelOf([]byte(reqs[len(reqs)-1])))
+	}
+	if r := lastRoute(s); r.Moved == nil || r.Moved.To != "gpt-6-astra" {
+		t.Fatalf("trace: provider %q moved %+v, want the call moved onto the conversation's model", r.Provider, r.Moved)
+	}
+}

@@ -374,6 +374,8 @@ type Request struct {
 	// (render). A stream still carries them: the loop guard reads a
 	// stream as the client is sent it, and would miss a loop it isn't sent.
 	hideThoughts bool
+	// A Gemini client can receive the inline images a Chat model returns.
+	chatImages bool
 	// A streaming Chat client asking Gemini for argument fragments (#9072).
 	streamFunctionCallArguments bool
 

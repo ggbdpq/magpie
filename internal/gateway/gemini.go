@@ -288,7 +288,7 @@ func parseGemini(body []byte) (*Request, error) {
 	if err := json.Unmarshal(body, &g); err != nil {
 		return nil, fmt.Errorf("invalid request: %v", err)
 	}
-	r := &Request{Model: g.Model, Stream: g.Stream, hideThoughts: true}
+	r := &Request{Model: g.Model, Stream: g.Stream, hideThoughts: true, chatImages: true}
 	r.System = geminiText(g.SystemInstruction)
 	if r.System != "" {
 		r.systemParts = []string{r.System}

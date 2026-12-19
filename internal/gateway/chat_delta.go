@@ -111,7 +111,7 @@ func chatDeltaInPlace(data string) (p chatPiece, ok bool) {
 			if v[0] == '[' {
 				calls = v
 			}
-		case `"extra_content"`:
+		case `"extra_content"`, `"images"`:
 			ok = v[0] == 'n'
 		default:
 			ok = liveOtherKey(k)

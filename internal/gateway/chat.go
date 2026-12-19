@@ -1762,6 +1762,7 @@ func (u Usage) chat() map[string]any {
 // arguments aren't yet whole JSON is held, by its index, and given whole,
 // in index order, when the reply ends.
 type chatDecoder struct {
+	images    bool // the client can receive an image (Gemini)
 	started   bool
 	tool      int       // index of the open tool call, -1 for none
 	toolID    string    // id of the open tool call, as some relays repeat it on every fragment
@@ -2001,6 +2002,7 @@ func (d *chatDecoder) decodeWhole(data string, emit func(Event)) error {
 			Index json.RawMessage `json:"index"`
 			Delta struct {
 				Content          json.RawMessage `json:"content"`
+				Images           json.RawMessage `json:"images"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
 				ReasoningText    string          `json:"reasoning_text"`
@@ -2024,7 +2026,7 @@ func (d *chatDecoder) decodeWhole(data string, emit func(Event)) error {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := decodeJSON([]byte(data), &ch); err != nil {
+	if err := decodeJSON(eventBytes(data), &ch); err != nil {
 		// an error in a shape of its own, {"error":"…"}, is still the
 		// reply's end, not a chunk to pass over (#1933)
 		if e, ok := carriedError(data); ok {
@@ -2097,6 +2099,9 @@ func (d *chatDecoder) decodeWhole(data string, emit func(Event)) error {
 			d.markedThought(content, emit)
 		} else {
 			d.said(t, content, emit)
+			if d.images && !d.thought && len(c.Delta.Images) > 0 && c.Delta.Images[0] == '[' {
+				d.pictures(c.Delta.Images, emit)
+			}
 		}
 		if len(c.Delta.ToolCalls) > 0 {
 			d.end(emit)
@@ -2118,6 +2123,27 @@ func (d *chatDecoder) decodeWhole(data string, emit func(Event)) error {
 		emit(Event{Kind: KUsage, Usage: ch.Usage.streamed(&d.prompt)})
 	}
 	return nil
+}
+
+// pictures emits OpenRouter's inline images, after their text. A link
+// isn't one, and an unreadable entry mustn't cost the rest of the reply.
+func (d *chatDecoder) pictures(images []byte, emit func(Event)) {
+	eachElement(images, func(item []byte) bool {
+		src := strings.TrimSpace(gjson.Get(bytesStr(item), "image_url.url").String())
+		if !strings.HasPrefix(src, "data:image/") {
+			return true
+		}
+		pic, err := pictureOf(src)
+		if err != nil || len(pic.Data) == 0 {
+			return true
+		}
+		if mt, _, err := mime.ParseMediaType(pic.Mime); err == nil {
+			_, data, _ := strings.Cut(src, ",")
+			d.end(emit)
+			emit(Event{Kind: KImage, Name: mt, Text: data})
+		}
+		return true
+	})
 }
 
 // ours is whether a choice of this index is the reply's: translation has

@@ -13070,7 +13070,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		}
 		return writeVendorErrorFrom(w, from, actual, p, res, msg, b), msg
 	}
-	dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
+	dec := carryReasoning(decoderFor(p, actual, request), from, actual, sealerIn(r.Context(), p))
 	rd, sse := eventStream(res)
 	if !sse {
 		// the provider ignored stream:true; read the whole reply as one
@@ -13580,22 +13580,22 @@ func build(proto provider.Protocol, r *Request, model, host string, rejectTemp b
 //
 // A ChatGPT account is given a declared tool whose name its backend
 // refuses under another (provider.CodexToolName); the model's call to it
-// comes back by the name the agent declared, from tools, the request's.
+// comes back by the name the agent declared, from the request's tools.
 //
 // Each Gemini thought signature the reply gives is noted as p's
 // (signersNoted), so it goes back to p alone (ownSignatures).
-func decoderFor(p provider.Provider, proto provider.Protocol, tools []Tool) func(data string, emit func(Event)) error {
-	return signersNoted(decoderOf(p, proto, tools), p.ID)
+func decoderFor(p provider.Provider, proto provider.Protocol, r *Request) func(data string, emit func(Event)) error {
+	return signersNoted(decoderOf(p, proto, r), p.ID)
 }
 
-func decoderOf(p provider.Provider, proto provider.Protocol, tools []Tool) func(data string, emit func(Event)) error {
-	if proto == provider.Chat && p.IsPlugin() {
-		d := &chatDecoder{past: true}
+func decoderOf(p provider.Provider, proto provider.Protocol, r *Request) func(data string, emit func(Event)) error {
+	if proto == provider.Chat {
+		d := &chatDecoder{past: p.IsPlugin(), images: r.chatImages}
 		return d.decode
 	}
 	dec := decoder(proto)
 	if proto == provider.Responses && accountAgent(p) == "codex" {
-		if back := codexNamesBack(tools); back != nil {
+		if back := codexNamesBack(r.Tools); back != nil {
 			return func(data string, emit func(Event)) error {
 				return dec(data, func(ev Event) {
 					if n, ok := back[ev.Name]; ok {

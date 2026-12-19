@@ -294,6 +294,39 @@ func TestClaudeDesktopMSIXLibrary(t *testing.T) {
 	}
 }
 
+// #9790: after Desktop moves its userData out of the MSIX package, the
+// Library gives its MCP servers and Cowork skills to the new folder.
+func TestClaudeDesktopMSIXMoved(t *testing.T) {
+	h := sandbox(t)
+	old := desktopdir.OS
+	desktopdir.OS = "windows"
+	t.Cleanup(func() { desktopdir.OS = old })
+	local := filepath.Join(h, "AppData", "Local")
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("APPDATA", filepath.Join(h, "AppData", "Roaming"))
+	left := filepath.Join(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude", "claude_desktop_config.json")
+	write(t, left, `{}`)
+	data := filepath.Join(local, "Claude-Data", "claude_pzs8sxrjxfjjc")
+	write(t, filepath.Join(data, "Local State"), `{}`)
+	config := filepath.Join(data, "claude_desktop_config.json")
+	write(t, config, `{"mcpServers":{"mine":{"command":"keep"}}}`)
+	root := desktopAccount(t, data, "org", "acct", `{"skills":[]}`)
+
+	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "list", Agents: []string{"claude-desktop"}}))
+	if got := desktopServers(t, config); got["fs"]["command"] != "list" || got["mine"]["command"] != "keep" {
+		t.Errorf("MCP servers in Claude-Data: %v", got)
+	}
+	if got := read(t, left); got != `{}` {
+		t.Errorf("wrote into the old LocalCache: %s", got)
+	}
+	src := filepath.Join(h, "src")
+	skill(t, filepath.Join(src, "pdf"), "pdf", "Read PDFs")
+	ok(t)(InstallSkills(src, []string{"pdf"}, []string{"claude-desktop"}))
+	if !desktopEntries(t, root)["pdf"].Enabled || read(t, filepath.Join(root, "skills", "pdf", "SKILL.md")) == "" {
+		t.Error("no pdf skill in Claude-Data")
+	}
+}
+
 // bg5eau on X: Claude Desktop 2.31226.1, packaged, reads its 3p mode's
 // file in the real %LOCALAPPDATA%\Claude-3p, an older one in the package's:
 // a server the library gives Desktop goes into each that is there.

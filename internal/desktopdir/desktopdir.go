@@ -56,7 +56,7 @@ type Dirs struct {
 	// ThreeP is Claude-3p, Desktop's whole userData in its 3p mode.
 	ThreeP string
 	// Package is the MSIX package's LocalCache folder Data, Mode and ThreeP
-	// are in, "" for Desktop not installed as a package.
+	// were in before Data moved, "" for an unpackaged Desktop.
 	Package string
 }
 
@@ -110,7 +110,7 @@ func Sets(goos, home string, getenv func(string) string) []Dirs {
 			return []Dirs{classic}
 		}
 		packaged := Dirs{
-			Data:    filepath.Join(pkg, "Roaming", "Claude"),
+			Data:    packageData(local, pkg),
 			Mode:    filepath.Join(pkg, "Local", "Claude"),
 			ThreeP:  filepath.Join(pkg, "Local", "Claude-3p"),
 			Package: pkg,
@@ -236,11 +236,27 @@ func packageDir(local string) string {
 	}
 	sort.Strings(dirs)
 	for _, d := range dirs {
-		if !lastRun(filepath.Join(d, "Roaming", "Claude"), filepath.Join(d, "Local", "Claude-3p")).IsZero() {
+		if !lastRun(packageData(local, d), filepath.Join(d, "Local", "Claude-3p")).IsZero() {
 			return d
 		}
 	}
 	return dirs[0]
+}
+
+// Desktop 19.9903.1.0 moves its own userData out of the package to
+// %LOCALAPPDATA%\Claude-Data\<package family in lowercase> (#9790).
+// Follow it only where Desktop ran, not a leftover config file.
+func packageData(local, cache string) string {
+	old := filepath.Join(cache, "Roaming", "Claude")
+	family := strings.ToLower(filepath.Base(filepath.Dir(cache)))
+	moved := filepath.Join(local, "Claude-Data", family)
+	if t := lastRun(moved); !t.IsZero() {
+		fi, err := os.Stat(filepath.Join(old, "Local State"))
+		if os.IsNotExist(err) || err == nil && fi.Mode().IsRegular() && t.After(fi.ModTime()) {
+			return moved
+		}
+	}
+	return old
 }
 
 // windowsDir is %LOCALAPPDATA%\Claude (or Claude-3p), else the first folder
@@ -257,7 +273,7 @@ func windowsDir(local string, threep bool) string {
 	ents, _ := os.ReadDir(local)
 	var found []string
 	for _, e := range ents {
-		if n := e.Name(); e.IsDir() && strings.HasPrefix(n, "Claude") && strings.Contains(n, "-3p") == threep {
+		if n := e.Name(); e.IsDir() && !strings.EqualFold(n, "Claude-Data") && strings.HasPrefix(n, "Claude") && strings.Contains(n, "-3p") == threep {
 			found = append(found, n)
 		}
 	}

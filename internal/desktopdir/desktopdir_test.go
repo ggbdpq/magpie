@@ -58,6 +58,32 @@ func TestFindMSIX(t *testing.T) {
 	}
 }
 
+// The moved userData belongs to an installed package, not to another
+// publisher or to an uninstalled Desktop. Claude-Data itself is never
+// the folder to write deploymentMode into.
+func TestFindMSIXMoved(t *testing.T) {
+	home := t.TempDir()
+	local := filepath.Join(home, "AppData", "Local")
+	data := filepath.Join(local, "Claude-Data", "anthropicpbc.claude_fnn82j28hfe8t")
+	now := time.Now()
+	ran(t, data, now)
+	if d := Find("windows", home, env(nil)); d.Mode != filepath.Join(local, "Claude") || d.Data == data || Installed("windows", home, env(nil)) {
+		t.Errorf("Claude-Data alone: %+v", d)
+	}
+	pkg := filepath.Join(local, "Packages", "AnthropicPBC.Claude_fnn82j28hfe8t", "LocalCache")
+	previous := filepath.Join(pkg, "Roaming", "Claude")
+	ran(t, previous, now.Add(-time.Hour))
+	ran(t, filepath.Join(local, "Claude-Data", "claude_other"), now.Add(time.Hour))
+	sets := Sets("windows", home, env(nil))
+	if d := sets[0]; d.Data != data || d.Package != pkg || d.Mode != filepath.Join(pkg, "Local", "Claude") || d.ThreeP != filepath.Join(pkg, "Local", "Claude-3p") {
+		t.Errorf("moved: %+v", sets)
+	}
+	ran(t, previous, now.Add(time.Hour))
+	if d := Find("windows", home, env(nil)); d.Data != previous {
+		t.Errorf("LocalCache used again: %+v", d)
+	}
+}
+
 // The usual install (Squirrel: %APPDATA%\Claude, %LOCALAPPDATA%\Claude-3p)
 // keeps its folders, and so does a machine with no Desktop at all. An
 // %APPDATA%\Claude holding only claude_desktop_config.json (another tool's

@@ -2821,8 +2821,14 @@ func (p Provider) KnownBorrowed(model string) bool {
 
 // knownElsewhere are the reasoning levels of a model the provider's list
 // doesn't have — one of the vendor's own its list leaves out (a preview),
-// or typed in: the vendor's word on it, before the others'.
+// or typed in: the vendor's word on it, before the others'. Those of the
+// model the user said it is the same as stand in for its own when the
+// catalog lists the model by its very id (sameAsLevels), as they do on the
+// list (ListedEfforts).
 func (p Provider) knownElsewhere(model string) []string {
+	if lv, ok := sameAsLevels(p.ID, model, heldSettings()); ok {
+		return lv
+	}
 	if e, ok := catalog.ListedBy(p.Catalogs(), model); ok {
 		return e
 	}
@@ -2845,6 +2851,30 @@ func (p Provider) Levelless(model string) bool {
 	}
 	e, ok := catalog.ListedBy(makerCatalogs(), model)
 	return ok && len(e) == 0
+}
+
+// sameAsLevels are the reasoning levels of the model the user said pid's
+// model is the same as (settings' ModelSameAs, the editor's Same as), for
+// one the catalog lists by its very id: a listed model's own entry kept
+// its levels whatever the user said — lookupAs hears the word only where
+// the catalog has nothing to say (TestSameAsGivesAnUnlistedModelItsSpecs)
+// — while the routing groups and the price followed it all along
+// (mergeKey, SamePriceIn). Its levels were the one word that didn't
+// (ZJH100's self-hosted glm-4.6 behind deepseek-v4.1-flash, #10743). A
+// model its own list gives levels for keeps those (effortsOf), one the
+// catalog doesn't list takes the target's already (catalog.UserSame), and
+// an override (#8107) still wins: nothing inherited under one.
+func sameAsLevels(pid, model string, s settings.Settings) ([]string, bool) {
+	ref := pid + "/" + model
+	if len(s.ModelEffortOverrides[ref]) > 0 {
+		return nil, false
+	}
+	same := strings.TrimSpace(s.ModelSameAs[ref])
+	if same == "" || !catalog.Lists(model) {
+		return nil, false
+	}
+	e := catalog.EffortsOf(same)
+	return e, len(e) > 0
 }
 
 // effortsOf is a model's reasoning levels: its vendor's, as models.dev
@@ -4803,6 +4833,15 @@ func sharedEntry(p *Provider, m catalog.Model, s settings.Settings) Entry {
 		Images: images, ImageInput: imageInput, Context: ctx, WindowSet: p.ContextOf(m.ID) > 0, MaxContext: m.MaxContext, Output: output, OutputSet: outputOf(s, p.ID, m.ID) > 0, Free: m.Free, Rate: m.Rate, RateWas: m.RateWas, Tag: m.Tag, Tiers: m.Tiers, Released: m.Released,
 		Inputs: InputsOf(m), Outputs: m.OutputModalities, Codex: m.Codex,
 		AlwaysThinks: m.AlwaysThinks, DynamicTools: m.DynamicTools, DefaultEffort: m.DefaultEffort}
+	if lv, ok := sameAsLevels(p.ID, m.ID, s); ok {
+		// the levels of the model the user said this one is, in place of
+		// its own entry's (#10743); the vendor's Codex-shaped word below
+		// and the user's override still win
+		e.Efforts = lv
+		if !slices.Contains(lv, e.DefaultEffort) {
+			e.DefaultEffort = ""
+		}
+	}
 	if lv, ok := catalog.CodexLevels(m.Codex); ok {
 		// the levels the vendor lists the model at in Codex's shape are
 		// its word, over models.dev's for the same id (Decorate)

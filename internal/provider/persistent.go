@@ -78,8 +78,14 @@ func (p Provider) withPersistent(model string, efforts []string) []string {
 
 // ListedEfforts are the reasoning levels m's list gives it at p
 // (EffortsOf), with Persistent where p can send it (withPersistent): the
-// levels the provider editor offers to keep.
+// levels the provider editor offers to keep. Those of the model the user
+// said it is the same as stand in for its own when the catalog lists the
+// model by its very id (sameAsLevels), as they do the entry's
+// (sharedEntry).
 func (p Provider) ListedEfforts(m catalog.Model) []string {
+	if lv, ok := sameAsLevels(p.ID, m.ID, heldSettings()); ok {
+		return p.withPersistent(m.ID, lv)
+	}
 	return p.withPersistent(m.ID, effortsOf(m))
 }
 

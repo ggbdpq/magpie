@@ -28,11 +28,34 @@ func errorShape(proto provider.Protocol) int {
 	return 0
 }
 
+// Codex tells one recording from a full history only by the exact message
+// under audio_too_large (codex-api error.rs, audio_input_error_kind). A
+// response.failed can name just the code and message, with no error type.
+func audioLimit(e gjson.Result) bool {
+	if !e.IsObject() || e.Get("code").String() != "audio_too_large" {
+		return false
+	}
+	m := e.Get("message")
+	return m.Type == gjson.String && strings.TrimSpace(m.String()) != ""
+}
+
+// responsesAudioLimit reads only a Responses client's structured 400.
+// Keep the message untrimmed: it is the client's to classify.
+func responsesAudioLimit(proto provider.Protocol, status int, body []byte) string {
+	if proto == provider.Responses && status == http.StatusBadRequest {
+		if e := topGet(body, "error"); audioLimit(e) && json.Valid(body) {
+			return e.Get("message").String()
+		}
+	}
+	return ""
+}
+
 // writeVendorErrorFrom answers a vendor's error as writeVendorError does,
 // but for a vendor that speaks the client's own API (upstream's error
 // shape is the client's): the vendor's body goes to the client as it came,
 // its status, type, a numeric code and every field magpie doesn't know
-// (ne9ko9 on Discord). Only the message is magpie's: the provider's name
+// (ne9ko9 on Discord). Only the message is magpie's (except for a
+// Responses audio limit, whose words are protocol): the provider's name
 // and the vendor's words, with a note of why where magpie has one (an
 // account's Explain, a region, the wrong endpoint), a busy relay said so
 // (saysBusy) and a 413's hint. A prompt too long for the model is said as
@@ -40,6 +63,10 @@ func errorShape(proto provider.Protocol) int {
 // the agent compact). Every other byte is the vendor's. A body not in the client's
 // shape is rebuilt in it, as before.
 func writeVendorErrorFrom(w http.ResponseWriter, proto, upstream provider.Protocol, p provider.Provider, res *http.Response, msg string, body []byte) int {
+	if errorShape(upstream) == errorShape(proto) && responsesAudioLimit(proto, res.StatusCode, body) != "" {
+		// The caller still records msg, including the provider's name.
+		return sendKeptError(w, res, res.StatusCode, body)
+	}
 	// the agent is told the vendor's words first, as it said them, and
 	// magpie's after (upstreamTold); a try's held reply keeps magpie's
 	// reading, which what follows the try reads, and is told so only on
@@ -109,6 +136,10 @@ func writeKeptError(w http.ResponseWriter, proto, upstream provider.Protocol, p 
 	if text != said.String() {
 		out = setErrorField(out, "message", text)
 	}
+	return sendKeptError(w, res, status, out), true
+}
+
+func sendKeptError(w http.ResponseWriter, res *http.Response, status int, out []byte) int {
 	ct := res.Header.Get("Content-Type")
 	if !strings.Contains(strings.ToLower(ct), "json") {
 		ct = "application/json"
@@ -116,7 +147,7 @@ func writeKeptError(w http.ResponseWriter, proto, upstream provider.Protocol, p 
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(status)
 	w.Write(out)
-	return status, true
+	return status
 }
 
 // setErrorField sets name in b's error object to v, splicing it where the

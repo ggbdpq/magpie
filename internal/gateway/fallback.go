@@ -4855,7 +4855,17 @@ func (h *holdWriter) releaseWithQuotaReset(back time.Time) {
 			streamError(h.w, h.alive.proto, h.alive.model, h.failure, who+" "+h.failMsg)
 		case h.status >= 400:
 			// an error status, once the agent has a stream: told as its error
-			streamError(h.w, h.alive.proto, h.alive.model, h.status, retellText(h.retold, provider.APIError(h.held.Bytes(), http.StatusText(h.status))))
+			b := h.held.Bytes()
+			if words := responsesAudioLimit(h.alive.proto, h.status, b); words != "" {
+				// Use the same Said as a failed Responses event. Reducing it
+				// to text would turn the audio limit into invalid_prompt.
+				sw := newSSEWriter(h.w)
+				sw.begun = true
+				ev := Event{Kind: KError, Status: h.status, Text: words, Said: b}
+				makeEncoder(h.alive.proto, sw, &Request{Model: h.alive.model}).event(ev)
+				return
+			}
+			streamError(h.w, h.alive.proto, h.alive.model, h.status, retellText(h.retold, provider.APIError(b, http.StatusText(h.status))))
 		default:
 			// a reply given whole by a vendor that ignored stream:true,
 			// after the agent was kept alive: sent as the stream it asked
@@ -5490,6 +5500,9 @@ func eventOf(name string, data []byte) (kind, status int, msg string) {
 			// the error names its own status, and it is the one it fails
 			// as (#4855), not the one its words guess
 			return eventError, said, msg
+		}
+		if (typ == "response.failed" || typ == "error") && audioLimit(gjson.ParseBytes(raw)) {
+			return eventError, http.StatusBadRequest, msg
 		}
 		return eventError, streamStatus(msg), msg
 	}

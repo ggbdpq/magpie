@@ -15203,6 +15203,9 @@ func writeVendorError(w http.ResponseWriter, proto provider.Protocol, status int
 			param = p.String()
 		}
 	}
+	if words := responsesAudioLimit(proto, status, body); words != "" {
+		return writeErrorAs(w, proto, status, errorTypeFor(status), words, code, param)
+	}
 	return writeErrorSaid(w, proto, status, msg, code, param)
 }
 

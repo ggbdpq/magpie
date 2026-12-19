@@ -2591,11 +2591,16 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 // whose error event is access_program_not_enabled (magpie-releases#18).
 // Asked again, on this account or another, it is refused the same way, so
 // it is neither retried nor resumed, and a client answered whole gets its
-// code and param. Read by the error object's type, never by its words.
+// code and param. Read by the error object's type or its explicit audio
+// limit code, never by its words.
 func requestRefused(data string) (int, json.RawMessage) {
 	for _, path := range []string{"error", "response.error"} {
 		e := gjson.Get(data, path)
-		if e.IsObject() && e.Get("type").String() == "invalid_request_error" {
+		if !e.IsObject() {
+			continue
+		}
+		if e.Get("type").String() == "invalid_request_error" ||
+			audioLimit(e) && namedStatusOf([]byte(e.Raw)) <= http.StatusBadRequest {
 			return http.StatusBadRequest, json.RawMessage(`{"error":` + e.Raw + `}`)
 		}
 	}

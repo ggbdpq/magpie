@@ -131,6 +131,11 @@ func loadRests() {
 		return
 	}
 	restsLoaded.from[path] = true
+	// and the accounts whose kept readings say they are used up rest on
+	// from what those readings say (#10497), whether or not rests.json
+	// can be read: the two stand on different files, and one failing says
+	// nothing of the other
+	seedQuotaRests()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -186,6 +191,76 @@ func loadRests() {
 		restingUntil.note[k] = r
 	}
 	restingUntil.Unlock()
+}
+
+// seedQuotaRests rests each signed-in subscription account whose kept
+// readings — the ones kept on disk across restarts (quotas.json) — say a
+// window of the account whole is used up and when it starts again, till
+// then: what the account's own refusal would have rested it for
+// (restAfter's "window"), minus the refusal a restart lost. Restarted,
+// magpie asked the used-up account first once more, and paid the vendor's
+// refusal, before the first reading of its own came back and moved it
+// (baijiu666, #10497): the kept reading knew, and nothing acted on it.
+// The accounts are the ones a request is asked over (provider.All,
+// AccountsOn), not the providers file's list alone: the sign-ins are the
+// catalog's, and an agent's readings go by them. An account the readings
+// say goes on past a used-up window on credits it holds (OnCredits), a
+// Codex account the user lets spend its credits (provider.CodexCredits)
+// and a Claude account Anthropic serves past its plan on extra usage
+// (provider.ClaudeExtraUsage) no window used up stops (spendsCredits,
+// claude_extra.go): resting one would bench an account that answers, so
+// the readings bench nobody of those. A rest seeded here lifts the ways
+// any refusal's does — a reading that finds the window full no more
+// (renewed), an account found to hold credits (creditsKnown), "Try now" —
+// and ends at the reset the window named, held to the most the user lets
+// a limit rest one (provider.LimitRestCap), then to the longest an
+// account out of quota sits out (longestQuota). Only what a reading
+// states is seeded: nothing kept (never read, its file unreadable, its
+// reset passed) rests nobody; a window of single models only is left to
+// the refusal of one of them, which names it (Rest.Model); and a rest
+// kept from before (rests.json, or one this run took) stands over a
+// seeded one.
+func seedQuotaRests() {
+	now := time.Now()
+	// what each agent's accounts said last, without the first ask's wait
+	// for a fresh reading (Unwaited): the readings kept on disk are what
+	// is seeded, and the reading it starts lifts a rest it finds unwarranted
+	release := provider.Unwaited()
+	defer release()
+	for _, p := range provider.All() {
+		if p.Account == nil || p.IsRemoteMagpie() {
+			continue
+		}
+		for _, a := range p.AccountsOn() {
+			acct := a.Account
+			ag := acct.UsageAgent()
+			if acct.User == "" || ag == "" {
+				continue
+			}
+			al := allowances(ag)[acct.User]
+			if al.OnCredits() || ag == "codex" && provider.CodexCredits(acct.User) || ag == "claude" && provider.ClaudeExtraUsage() {
+				continue
+			}
+			until := al.Full("", 100, now)
+			if until.IsZero() {
+				continue // nothing says the account is used up, or till when
+			}
+			if most := a.Provider.LimitRestMost(); most > 0 && now.Add(most).Before(until) {
+				until = now.Add(most)
+			}
+			if c := now.Add(longestQuota); c.Before(until) {
+				until = c
+			}
+			k := a.Provider.ID + "@" + strings.ToLower(acct.User)
+			restingUntil.Lock()
+			if _, ok := restingUntil.m[k]; !ok {
+				r := Rest{Why: failQuota, By: "window", Until: onWall(until), Key: k}
+				r.agent, r.user = ag, acct.User
+				restingUntil.m[k], restingUntil.note[k] = r.Until, r
+			}
+			restingUntil.Unlock()
+		}
+	}
 }
 
 // restKeysStored says whether a rest key — a provider's id, or id#key,

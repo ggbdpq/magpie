@@ -132,7 +132,6 @@ func codexHead(s *state, b []byte, main bool) bool {
 	if at.IsZero() {
 		at = tsAt(b, false)
 	}
-	s.saw(at, main)
 	h := b[:min(len(b), 1024)]
 	top := typeAfterBytes(h, cxType)
 	var payload []byte
@@ -144,6 +143,15 @@ func codexHead(s *state, b []byte, main bool) bool {
 		}
 		return payload
 	}
+	// Resuming into another folder appends settings, not a turn. Do not
+	// count the move as work or wake a conversation for distillation.
+	if string(top) == "event_msg" {
+		p := getPayload()
+		if string(p) == "thread_settings_applied" || len(p) == 0 && gjson.GetBytes(b, "payload.type").Str == "thread_settings_applied" {
+			return true
+		}
+	}
+	s.saw(at, main)
 	if s.Codex != nil && string(top) == "response_item" {
 		if string(getPayload()) == "message" && bytes.Contains(h, cxUserRole) {
 			s.Codex.Pending = 0
@@ -169,7 +177,7 @@ func codexHead(s *state, b []byte, main bool) bool {
 		return true
 	case string(top) == "event_msg":
 		switch string(p) {
-		case "token_count", "task_started", "thread_settings_applied":
+		case "token_count", "task_started":
 			return true
 		case "user_message":
 			return s.Title == ""
@@ -790,11 +798,18 @@ func codexBody(s *state, b []byte, main bool) {
 		}
 		if s.Cwd == "" {
 			s.Cwd = p.Cwd
+		} else if !s.more().CodexCwdAt.IsZero() && codexFolderChange(s.ID, p.ThreadID, p.Cwd) {
+			s.Cwd = p.Cwd
+			s.own().CodexCwdAt = at
 		}
 	case l.Type == "event_msg" && p.Type == "task_started":
 		codexState(s).context("", p.TurnID, "")
 		codexState(s).Pending = 0
 	case l.Type == "event_msg" && p.Type == "thread_settings_applied":
+		if codexFolderChange(s.ID, p.ThreadID, p.Settings.Cwd) {
+			s.Cwd = p.Settings.Cwd
+			s.own().CodexCwdAt = at
+		}
 		if p.Settings.Model != "" {
 			s.Model = p.Settings.Model
 			codexState(s).context("", "", p.Settings.Model)

@@ -315,10 +315,10 @@ func statsKept(ranges []int, now time.Time, wantNative bool, alias func(string) 
 	copies, branches := ccFamily(files)
 	copied := ccCopyStates(files, ccJoin(copies, branches))
 	// a subagent's file counts in the folder of its session's own file
-	folder := map[string]string{}
+	folder := map[string]sessionFolder{}
 	for _, f := range files {
-		if st := cache[f.path]; f.main && st != nil && st.Cwd != "" && folder[f.key] == "" {
-			folder[f.key] = st.Cwd
+		if st := cache[f.path]; f.main && st != nil && st.Cwd != "" {
+			folder[f.key] = folder[f.key].with(st)
 		}
 	}
 	for _, i := range todo {
@@ -358,7 +358,7 @@ func appsOf(files []file) map[string]string {
 // locks it holds. listed is every session as listed, by key, or nil to
 // assemble the range's own.
 func statsOfRange(days int, today time.Time, files []file, copies map[string]string, copied map[string]*state,
-	folder map[string]string, listed map[string]Session, identities map[string]CodexIdentity, taskTitles map[codexTaskTitle]string,
+	folder map[string]sessionFolder, listed map[string]Session, identities map[string]CodexIdentity, taskTitles map[codexTaskTitle]string,
 	price func(string) *catalog.Price, titles func(string) string) Stats {
 	var since time.Time
 	from := ""
@@ -420,7 +420,7 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		if !since.IsZero() && !st.Last.IsZero() && st.Last.Before(since) {
 			continue
 		}
-		cwd := folder[f.key]
+		cwd := folder[f.key].cwd
 		if cwd == "" {
 			cwd = st.Cwd
 		}
@@ -605,7 +605,7 @@ func statsOfRange(days int, today time.Time, files []file, copies map[string]str
 		}
 		setSessionCodexIdentity(&s, identities)
 		setSessionCodexTaskTitle(&s, taskTitles)
-		sum := Summary{Key: key, Agent: cmp.Or(s.App, s.Agent), ID: s.ID, Cwd: cmp.Or(folder[key], s.Cwd), Title: clip(s.Title, titleKept),
+		sum := Summary{Key: key, Agent: cmp.Or(s.App, s.Agent), ID: s.ID, Cwd: cmp.Or(folder[key].cwd, s.Cwd), Title: clip(s.Title, titleKept),
 			Nickname: s.Nickname,
 			Last:     s.Last, Role: s.Role, ParentSession: s.ParentSession, RootSession: s.RootSession, Priced: true, Active: sh.active / 1000, Models: []string{}, Days: []int{},
 			Prompts: sh.prompts, Replies: sh.replies, tools: countsOf(sh.tools, nil), skills: countsOf(sh.skills, sh.skillLast)}

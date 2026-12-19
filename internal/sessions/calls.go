@@ -1333,6 +1333,7 @@ type cxCall struct {
 		Settings    struct {
 			Model    string `json:"model"`
 			Upstream string `json:"model_provider"`
+			Cwd      string `json:"cwd"`
 		} `json:"thread_settings"`
 		Info *struct {
 			Total *cxCallUsage `json:"total_token_usage"`
@@ -1436,7 +1437,14 @@ func codexCallLine(st *callFile, b []byte) {
 		if p.Settings.Model != "" {
 			r.Model = st.str(p.Settings.Model)
 		}
-		r.saveContext()
+		if codexFolderChange(r.ThreadID, p.ThreadID, p.Settings.Cwd) {
+			r.Cwd = st.str(p.Settings.Cwd)
+		}
+		// A late record for a completed turn still belongs to its
+		// original context. The next turn inherits the new settings.
+		if !r.Turns[r.Turn].Complete {
+			r.saveContext()
+		}
 	case l.Type == "event_msg" && p.Type == "task_complete":
 		if r.Turns == nil {
 			r.Turns = map[string]cxOpen{}
@@ -1501,6 +1509,9 @@ func (st *callFile) codexChanged(change *codexChange) {
 		// The response may arrive after the next call's content. Upgrading its
 		// identity/time must not expand its physical content range into that call.
 		c.From, c.To = st.Calls[i].From, min(st.Calls[i].To, st.End)
+		if st.Calls[i].Cwd != "" {
+			c.Cwd = st.Calls[i].Cwd
+		}
 		st.Calls[i] = c
 	} else {
 		prev := -1

@@ -272,6 +272,7 @@ type StateMore struct {
 	DBRevision            string            `json:"db_revision,omitempty"`
 	CrewHasPrompt         bool              `json:"crew_has_prompt,omitempty"`
 	CodexIdentityConflict bool              `json:"codex_identity_conflict,omitempty"`
+	CodexCwdAt            time.Time         `json:"codex_cwd_at,omitzero"`
 	CodexNickname         string            `json:"codex_nickname,omitempty"`
 	CodexSpawnNames       map[string]string `json:"codex_spawn_names,omitempty"`
 	CodexSpawnConflicts   map[string]bool   `json:"codex_spawn_conflicts,omitempty"`
@@ -441,7 +442,7 @@ func moreOf(m StateMore) *StateMore {
 
 // zero: m holds nothing a state would keep (TestStateMoreZeroKnowsEveryField).
 func (m *StateMore) zero() bool {
-	return m == nil || m.DBRevision == "" && !m.CrewHasPrompt && !m.CodexIdentityConflict && m.CodexNickname == "" &&
+	return m == nil || m.DBRevision == "" && !m.CrewHasPrompt && !m.CodexIdentityConflict && m.CodexCwdAt.IsZero() && m.CodexNickname == "" &&
 		len(m.CodexSpawnNames) == 0 && len(m.CodexSpawnConflicts) == 0 && len(m.CodexAgentIDs) == 0 &&
 		len(m.CodexAgentConflicts) == 0 && m.Named == "" && m.Custom == "" && m.First == "" && !m.ForkHead &&
 		len(m.Convs) == 0 && len(m.ResponseIDs) == 0 && len(m.SeedConvs) == 0 && len(m.TurnConvs) == 0 &&
@@ -1745,7 +1746,8 @@ func readsVersion(v int) bool { return v == cacheVersion || v == cacheBeforePeak
 // dim 1: the id the gateway keys its requests by, from its first prompt
 // (Convs, DimConv).
 // antigravity 4: the calls named by a response id, for listing-wide de-duplication.
-var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 3, "antigravity": 4, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1, "claude": 1, "dim": 1}
+// codex 4: thread settings change the folder, not the last activity.
+var parseVersions = map[string]int{"codex": 4, "zcode": 1, "dsh": 3, "antigravity": 4, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 1, "workbuddy-ai": 1, "codebuddy": 1, "claude": 1, "dim": 1}
 
 type cacheFile struct {
 	Version int    `json:"version"`
@@ -2290,6 +2292,7 @@ func Reset() {
 	directoryCache.entries = map[string]directoryEntry{}
 	directoryCache.Unlock()
 	resetCalls()
+	lastCodexRoot.Store(nil)
 	forgetKeptReads()
 	forgetGoneSeen()
 	droidCallers.reset()
@@ -2376,7 +2379,9 @@ func listing(limit, made int) ([]Session, int, bool) {
 	latest := make(map[string]time.Time, len(groups))
 	for _, f := range files {
 		t := f.changedTime()
-		if st := cache[f.path]; st != nil && st.Last.After(t) {
+		// Codex can touch every rollout on a project move. Use its
+		// activity even before applying the limit, not just on the page.
+		if st := cache[f.path]; st != nil && (f.agent == "codex" || st.Last.After(t)) {
 			t = st.Last
 		}
 		if t.After(latest[f.key]) {
@@ -2501,6 +2506,7 @@ func assembleListed(fs []file, price func(string) *catalog.Price, codexTitle fun
 	}
 	s.ID = sessionID(fs)
 	s.Subs = subIDs(fs, s.ID)
+	var folder sessionFolder
 	var custom, named, first string
 	var sharedUsage bool
 	models := map[string]*Model{}
@@ -2513,9 +2519,7 @@ func assembleListed(fs []file, price func(string) *catalog.Price, codexTitle fun
 			continue
 		}
 		if f.main {
-			if s.Cwd == "" {
-				s.Cwd = st.Cwd
-			}
+			folder = folder.with(st)
 			if s.Title == "" {
 				s.Title = st.Title
 			}
@@ -2565,6 +2569,7 @@ func assembleListed(fs []file, price func(string) *catalog.Price, codexTitle fun
 			}
 		}
 	}
+	s.Cwd = folder.cwd
 	// the name the session goes by in its agent: one the user gave it,
 	// else Codex's thread name (session_index.jsonl), else the title the
 	// agent made, else the first prompt, else the first message. For a

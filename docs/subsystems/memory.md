@@ -343,7 +343,9 @@ further (`State.Since`), unless a range is picked.
   (`memdistill.All`, -1); 0 is the 7-day default, so a state from before
   the picker keeps its own `Since` until a range is picked
   (`TestRangePicked`). Every range reads from the latest 400 conversations
-  (`Listed`).
+  (`Listed`). A Codex `thread_settings_applied` event can move the
+  conversation to another folder but does not advance its last activity
+  or make a conversation already read due again.
 - A backlog is read at once when the user asks (`ReadAll`, through
   `distillNow`): switched on, a model or a longer range picked, Read now.
   It reads every conversation due, one request at a time, and the row

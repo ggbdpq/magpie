@@ -56,7 +56,8 @@ func TestLedgerNamesAgyCallsBySwitch(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"at": at.Format(time.RFC3339Nano), "from": from, "to": to})
 		return string(b) + "\n"
 	}
-	if err := os.WriteFile(record, []byte(line(now.Add(-3*time.Hour), "", "a@x.com")+line(now.Add(-time.Hour), "a@x.com", "b@x.com")), 0o600); err != nil {
+	switches := line(now.Add(-3*time.Hour), "", "a@x.com") + line(now.Add(-time.Hour), "a@x.com", "b@x.com")
+	if err := os.WriteFile(record, []byte(switches), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	type call struct {
@@ -68,6 +69,7 @@ func TestLedgerNamesAgyCallsBySwitch(t *testing.T) {
 		{"agy", agy, 2 * time.Hour, "a@x.com"},
 		{"agy", agy, 30 * time.Minute, "b@x.com"},
 		{"antigravity", app, 20 * time.Minute, "b@x.com"},
+		{"agy", agy, 15 * time.Minute, "b@x.com"},
 		{"agy", agy, 4 * time.Hour, ""},                                       // before the record
 		{"antigravity", "insiders-" + app, 10 * time.Minute, ""},              // the Insiders app's own sign-in
 		{"agy", t3agy, 15 * time.Minute, ""},                                  // T3 Code's agy profile's
@@ -122,6 +124,15 @@ func TestLedgerNamesAgyCallsBySwitch(t *testing.T) {
 		}
 	}
 	t.Run("named", func(t *testing.T) { check(t, true) })
+	t.Run("signed in outside magpie", func(t *testing.T) {
+		// AgyOnHeld found c 25 minutes ago. Nothing says when b left.
+		if err := os.WriteFile(record, []byte(switches+line(now.Add(-25*time.Minute), "", "c@x.com")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		calls[1].want = ""
+		calls[2].want, calls[3].want = "c@x.com", "c@x.com"
+		check(t, true)
+	})
 	t.Run("record unreadable", func(t *testing.T) {
 		if err := os.Remove(record); err != nil {
 			t.Fatal(err)

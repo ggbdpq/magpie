@@ -115,3 +115,108 @@ func ownHome(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 }
+
+// A fresh reading for the Accounts page can find agy on another
+// account after the last switch (#9536). It doesn't say when agy left
+// the old one. Usage reads the record alone, even after a restart.
+func TestAgySignedInAfterOutsideSignIn(t *testing.T) {
+	w := agyWorld(t, true)
+	now := time.Now().UTC()
+	for _, s := range []AgySwitch{
+		{At: now.Add(-3 * time.Hour), To: "a@x.com"},
+		{At: now.Add(-time.Hour), From: "a@x.com", To: "old@x.com"},
+	} {
+		if err := noteAgySwitch(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(gap, after string, n int) {
+		t.Helper()
+		sw, err := AgySwitches()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at, want := range map[time.Time]string{
+			now.Add(-2 * time.Hour): "a@x.com",
+			now.Add(-time.Minute):   gap,
+			time.Now():              after,
+		} {
+			if got := AgySignedInAt(sw, at); got != want {
+				t.Errorf("agy at %v: %q, want %q", at, got, want)
+			}
+		}
+		if len(sw) != n {
+			t.Errorf("got %d records, want %d: %+v", len(sw), n, sw)
+		}
+	}
+	w.kr.value = agyValue("OLD@x.com", "ro", "acc-o", now.Add(time.Hour))
+	MarkAgyOn(nil)
+	check("old@x.com", "old@x.com", 2)
+
+	w.kr.readErr = os.ErrPermission
+	forgetAgyOn()
+	if s := MarkAgyOn(nil); s.Unread == "" {
+		t.Fatal("no error for an unreadable sign-in")
+	}
+	check("", "", 3)
+	forgetAgyOn()
+	check("old@x.com", "old@x.com", 2) // the failed read recorded no switch
+	w.kr.readErr = nil
+
+	w.kr.value = agyValue("new@x.com", "rn", "acc-n", now.Add(time.Hour))
+	if s := MarkAgyOn(nil); s.On != "new@x.com" {
+		t.Fatalf("agy on %+v", s)
+	}
+	check("", "new@x.com", 3)
+	forgetAgyOn()
+	MarkAgyOn(nil) // another fresh look must not move the boundary
+	forgetAgyOn()
+	check("", "new@x.com", 3)
+	if len(w.kr.writes) != 0 || w.google.Load() != 0 || !AgySwitchedAt().IsZero() {
+		t.Fatal("observing the sign-in changed it or counted as a switch")
+	}
+}
+
+// A switch recorded by another process while the keyring read is out
+// is newer evidence than that read.
+func TestAgySwitchDuringReading(t *testing.T) {
+	w := agyWorld(t, true)
+	old := agyKeyringHere
+	t.Cleanup(func() { agyKeyringHere = old })
+	agyKeyringHere = func() (agyKeyring, error) {
+		if err := noteAgySwitch(AgySwitch{At: time.Now().UTC(), From: "a@x.com", To: "b@x.com"}); err != nil {
+			t.Fatal(err)
+		}
+		return w.kr, nil // still answers a
+	}
+	MarkAgyOn(nil)
+	sw, err := AgySwitches()
+	if err != nil || AgySignedInAt(sw, time.Now()) != "b@x.com" {
+		t.Fatalf("a slow reading hid the switch to b: %+v, %v", sw, err)
+	}
+}
+
+// The newer poll confirmed the recorded account, so no line on disk
+// alone tells that the older poll's answer is stale.
+func TestAgyReadingOvertakenByAnother(t *testing.T) {
+	agyWorld(t, true)
+	if err := noteAgySwitch(AgySwitch{At: time.Now().Add(-time.Hour), To: "a@x.com"}); err != nil {
+		t.Fatal(err)
+	}
+	old := agyKeyringHere
+	agyKeyringHere = func() (agyKeyring, error) {
+		agyKeyringHere = old
+		if s := MarkAgyOn(nil); s.On != "a@x.com" {
+			t.Fatalf("second reading: %+v", s)
+		}
+		return &agyFakeKeyring{value: agyValue("b@x.com", "rb", "acc-b", time.Now().Add(time.Hour))}, nil
+	}
+	MarkAgyOn(nil)
+	if s := MarkAgyOn(nil); s.On != "a@x.com" {
+		t.Errorf("the next poll kept the older reading: %+v", s)
+	}
+	sw, err := AgySwitches()
+	if err != nil || len(sw) != 1 || AgySignedInAt(sw, time.Now()) != "a@x.com" {
+		t.Fatalf("the first reading arrived last: %+v, %v", sw, err)
+	}
+}

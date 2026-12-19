@@ -332,7 +332,7 @@ func AgyOn() (email, where string, err error) {
 // once; one made outside magpie shows within agyOnFor.
 var agyOnHeld struct {
 	sync.Mutex
-	at        time.Time
+	start, at time.Time // reading begun, reading held
 	on, where string
 	err       error
 	// gen counts forgetAgyOn: a read begun before a switch isn't kept
@@ -358,18 +358,29 @@ func AgyOnHeld() (email, where string, err error) {
 	}
 	gen := h.gen
 	h.Unlock()
+	start := time.Now()
 	email, where, err = AgyOn()
 	h.Lock()
-	if h.gen == gen {
-		h.at, h.on, h.where, h.err = time.Now(), email, where, err
+	// A later poll may already have returned in the same generation.
+	// Don't let this one replace it in the cache or the Usage record.
+	if h.gen != gen || start.Before(h.start) {
+		h.Unlock()
+		return email, where, err
 	}
+	at := time.Now()
+	h.start, h.at, h.on, h.where, h.err = start, at, email, where, err
 	h.Unlock()
+	if err == nil && email != "" {
+		if e := noteAgyObservation(start, at, email); e != nil {
+			log.Printf("agy: noting the sign-in for Usage: %v", e)
+		}
+	}
 	return email, where, err
 }
 
 func forgetAgyOn() {
 	agyOnHeld.Lock()
-	agyOnHeld.at = time.Time{}
+	agyOnHeld.at, agyOnHeld.start = time.Time{}, time.Time{}
 	agyOnHeld.gen++
 	agyOnHeld.Unlock()
 }

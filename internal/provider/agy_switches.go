@@ -28,14 +28,16 @@ import (
 // for none) and to the one it holds since. A switch is refused while agy
 // or the Antigravity app runs, or a turn is under way (switchAgyLogin), so
 // no call straddles one: a call before at was made on from, one after on
-// to, until the next switch. Only the record is read, never the keyring.
+// to, until the next switch. AgyOnHeld also notes a different sign-in
+// it finds, from unknown, at the time it saw it, not before (#9536).
+// Usage never reads the keyring.
 
 // AgySwitch is one switch of agy's sign-in in the record.
 type AgySwitch struct {
 	At   time.Time `json:"at"`
 	From string    `json:"from,omitempty"`
 	To   string    `json:"to"`
-	// afterGap: a line before it in the record couldn't be read
+	// afterGap: a line couldn't be read or the last sign-in is unknown
 	afterGap bool
 }
 
@@ -45,12 +47,49 @@ var agySwitchesMu sync.Mutex
 
 // noteAgySwitch adds a switch to the record.
 func noteAgySwitch(s AgySwitch) error {
+	agySwitchesMu.Lock()
+	defer agySwitchesMu.Unlock()
+	return appendAgySwitch(s)
+}
+
+// lastAgyObservation gives Usage the last reading's start and account
+// without asking the keyring or holding the poll lock over file I/O.
+func lastAgyObservation() (time.Time, string) {
+	h := &agyOnHeld
+	h.Lock()
+	defer h.Unlock()
+	return h.start, h.on
+}
+
+// noteAgyObservation extends an existing record only. An empty From
+// leaves the interval since the last switch unnamed: we don't know
+// when agy changed hands. Don't put a slow reading over a newer switch.
+func noteAgyObservation(start, at time.Time, on string) error {
+	agySwitchesMu.Lock()
+	defer agySwitchesMu.Unlock()
+	sw, err := filememo.ReadNow("agy switches", agySwitchesPath(), parseAgySwitches)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || len(sw) == 0 {
+		return err
+	}
+	if begun, who := lastAgyObservation(); begun != start || who != on {
+		return nil // a newer reading or a switch overtook this one
+	}
+	last := sw[len(sw)-1]
+	if !last.At.Before(start) || strings.EqualFold(last.To, on) {
+		return nil
+	}
+	return appendAgySwitch(AgySwitch{At: at.UTC(), To: on})
+}
+
+// appendAgySwitch runs with agySwitchesMu held.
+func appendAgySwitch(s AgySwitch) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	agySwitchesMu.Lock()
-	defer agySwitchesMu.Unlock()
 	path := agySwitchesPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -61,13 +100,16 @@ func noteAgySwitch(s AgySwitch) error {
 	}
 	// after a line a crash cut short, this one starts on a line of its
 	// own (the reader takes the cut one for a gap)
-	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+	fi, err := f.Stat()
+	if err == nil && fi.Size() > 0 {
 		last := make([]byte, 1)
-		if _, err := f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+		if _, err = f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
 			b = append([]byte{'\n'}, b...)
 		}
 	}
-	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		_, err = f.Write(append(b, '\n'))
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -105,11 +147,22 @@ func parseAgySwitches(b []byte) ([]AgySwitch, error) {
 // sign-in, oldest first: none when it never made one. A record that can't
 // be read is an error, not "none".
 func AgySwitches() ([]AgySwitch, error) {
-	s, err := filememo.Read("agy switches", agySwitchesPath(), parseAgySwitches)
+	sw, err := filememo.Read("agy switches", agySwitchesPath(), parseAgySwitches)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return s, err
+	if err != nil || len(sw) == 0 {
+		return sw, err
+	}
+	// While the latest look couldn't name the account or the note
+	// couldn't be written, don't keep naming the open end by the old
+	// account. Leave the file and its memo alone.
+	start, on := lastAgyObservation()
+	last := sw[len(sw)-1]
+	if start.After(last.At) && !strings.EqualFold(last.To, on) {
+		sw = append(slices.Clip(sw), AgySwitch{At: start, afterGap: true})
+	}
+	return sw, nil
 }
 
 // AgySignedInAt is the account agy's own sign-in held at t, by the

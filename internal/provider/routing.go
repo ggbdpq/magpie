@@ -677,7 +677,11 @@ func (a Allowance) CapUsed(model string, now time.Time) float64 {
 // then, so most of what is left is lost unless it is spent now. A week
 // at 98% renewing in 3 hours keeps for last still: its pace spends
 // 1.79% of the 2% by then, little lost (ysicing_01858's week all but
-// used up still last). A rate cap (the five hours) is never one: what
+// used up still last). One renewing within a rate cap of now keeps for
+// last too: the refresh is that near, spent last stands (the pin on all
+// but used up going last though its pace is highest, yetone's PR #517
+// review); the month's 6.2 hours are past one rate cap. A rate cap (the
+// five hours) is never one: what
 // it leaves at its reset is nothing lost. A window whose reset isn't
 // told, or has passed (it is empty again then, its next reset not
 // known), can't say what it would lose. Of windows alike used, the one
@@ -699,6 +703,9 @@ func (a Allowance) DrainsSoon(model string, now time.Time) bool {
 		}
 	}
 	if full == nil || at.IsZero() || full.Span < budgetSpan || used < SpentShare {
+		return false
+	}
+	if at.Sub(now) <= rateCapSpan {
 		return false
 	}
 	return full.atReset(min(100, max(0, used))) > 2*100*at.Sub(now).Hours()/full.Span.Hours()
@@ -1000,6 +1007,14 @@ func (a Allowance) Pooled(model string, share float64, now time.Time) bool {
 // cap: the week (Kiro's month too), not the five hours in it — what the
 // five hours leave at their reset is nothing lost.
 const budgetSpan = 24 * time.Hour
+
+// rateCapSpan is the five hours, the rate cap the vendors tell beside
+// their budget windows. A budget window renewing within one is refreshed
+// too soon to spend for: all but used up keeps for last still, though
+// its pace is highest (the pin, yetone's PR #517 review). One renewing
+// past it drains if most of what is left would be lost (#10582's month
+// at 98% renews in 6.2 hours).
+const rateCapSpan = 5 * time.Hour
 
 // weekSpan is the budget window an account is taken to have when its
 // vendor tells none a day or longer, or tells one without saying how long

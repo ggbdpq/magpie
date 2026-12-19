@@ -48,8 +48,8 @@ type Seat struct {
 	// keep it with those that have room: a month at 98% renewing in 6.2
 	// hours loses most of what is left unless it is spent now, and kept
 	// for last it went unused (hefengdea, #10582). A rate cap near full
-	// still holds it back, and a month all but used up with days to run
-	// keeps for last.
+	// still holds it back, and a month all but used up with days to run —
+	// or within a rate cap of its renewal — keeps for last.
 	DrainSoon bool
 	// Soon is when its windows renew, the biggest first (Allowance.Renewal)
 	Soon []time.Time

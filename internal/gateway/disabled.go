@@ -60,7 +60,7 @@ func untickedError(id string, p provider.Provider, model string) string {
 // with four models ticked served a fifth Claude Code asked for).
 //
 // Asked where a request is served as it names its model (serve,
-// count_tokens, refuseOff), never of a model the user set for the request
+// count_tokens), never of a model the user set for the request
 // (a Claude Code tier, a subagent's, a compaction's): that one is theirs,
 // ticked or not, so idOff, which those moves ask, leaves it alone.
 func untickedOff(id string) (string, bool) {
@@ -110,14 +110,11 @@ func idOff(id string) (string, bool) {
 	return "", false
 }
 
-// refuseOff answers a request for a disabled model, or one left unticked
-// in its provider's list (untickedOff), with its 403 in proto's shape;
-// false when the model is neither.
+// refuseOff answers a request for a disabled model or group. System
+// One takes its models from decision routes, not chat picks: a chat
+// provider may list the same bare id unticked (#9304).
 func refuseOff(w http.ResponseWriter, r *http.Request, proto provider.Protocol, id string) bool {
 	msg, off := idOff(id)
-	if !off {
-		msg, off = untickedOff(id)
-	}
 	if off {
 		writeError(w, proto, http.StatusForbidden, toldOff(r, id, msg))
 	}
@@ -135,10 +132,13 @@ func countOff(w http.ResponseWriter, r *http.Request, proto provider.Protocol, i
 	if sid, ok := provider.AutoStandIn(id); ok {
 		id = sid
 	}
-	if !mapped {
-		return refuseOff(w, r, proto, id)
+	if refuseOff(w, r, proto, id) {
+		return true
 	}
-	msg, off := idOff(id)
+	if mapped {
+		return false
+	}
+	msg, off := untickedOff(id)
 	if off {
 		writeError(w, proto, http.StatusForbidden, toldOff(r, id, msg))
 	}

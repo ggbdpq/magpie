@@ -5417,9 +5417,11 @@ a fifth that Claude Code asked for (JackyFill on X).
   [`disabled.go`](../../internal/gateway/disabled.go) refuses it 403,
   "not one of the models ticked for P in magpie", told as an unknown model
   to a gateway key that may not name it (`toldOff`). `serve` asks it after
-  every stand-in and records `model unticked`; `refuseOff` (decide, a
-  decision group), Anthropic's `count_tokens` and Gemini's `:countTokens`
-  (`countOff`) ask it too.
+  every stand-in and records `model unticked`; Anthropic's `count_tokens`
+  and Gemini's `:countTokens` (`countOff`) ask it too.
+- System One and decision groups check disabled models (`refuseOff`),
+  not chat picks. A bare decision id may also name an unticked chat
+  model, as with OpenAI's `gpt-6-luna` (#9304, `TestSystemOneChatPicks`).
 - A model the user set for the request is theirs, ticked or not: a Claude
   Code tier (`claudeTierStandIn`), a Codex side call's, DSH's compaction
   (`moved`), a subagent's pick, and `count_tokens` on a stand-in

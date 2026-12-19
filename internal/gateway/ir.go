@@ -45,12 +45,15 @@ const (
 	// translated turns and DeepSeek follow-ups replay it to the same
 	// Anthropic API without dropping encrypted_content or signature.
 	ServerBlock Kind = "server_block"
+	// A Responses image_generation_call's completed item, not an input
+	// image or a tool for the client to run.
+	ResponsesImage Kind = "image_generation_call"
 )
 
 // Part is one block of a message.
 type Part struct {
 	Kind Kind
-	Text string // text, thinking, or a tool result's output
+	Text string // text, thinking, a tool result, or a ResponsesImage item as JSON
 
 	// image or file
 	MediaType string
@@ -268,6 +271,9 @@ type Request struct {
 	// buildResponses folds it into the instructions, as the Chat and
 	// Anthropic builds do (#4632).
 	instructionsKept bool
+	// responsesClient: a translated Responses client can take an
+	// upstream's completed image_generation_call as it came.
+	responsesClient bool
 	// branch, for the Claude bridge, is the session of the run whose
 	// reply made the calls this request answers after another request
 	// did: its run branches off it there (subscriptionBridge.branch).
@@ -629,6 +635,7 @@ const (
 	// KServerBlock: raw upstream server-tool block JSON (Text) from API Name
 	// (sealAnthropic) for internal multi-round replay; never drawn to clients.
 	KServerBlock
+	KResponsesImage // ID and Text (item JSON) of an image the upstream made
 )
 
 // Event is one thing a streaming reply said.
@@ -1100,6 +1107,9 @@ func (c *collector) add(ev Event) {
 	case KSearch:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits})
+	case KResponsesImage:
+		c.closeTool()
+		c.res.Parts = append(c.res.Parts, Part{Kind: ResponsesImage, Text: ev.Text})
 	case KImage:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: Image, MediaType: ev.Name, Data: ev.Text})

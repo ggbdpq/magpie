@@ -2096,6 +2096,7 @@ func (u Usage) responses() map[string]any {
 // the deltas that would make the arguments whole JSON wait for the call's
 // done events (jsonWhole), and the call is given what they add to it.
 type responsesDecoder struct {
+	images  bool // the client speaks Responses too
 	started bool
 	called  bool            // a function call was streamed
 	calling bool            // a function call is open
@@ -2438,6 +2439,9 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 		}
 	case "response.output_item.done":
 		d.noteItem(ev.Item.Type)
+		if d.images && ev.Item.Type == "image_generation_call" {
+			d.giveImage(ev.Item, memberOrNil(trimJSON(eventBytes(data)), "item"), emit)
+		}
 		if ev.Item.Type == "function_call" {
 			if d.giving == nil {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
@@ -2526,6 +2530,23 @@ func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 		// the reply ends: every call still waiting goes before its stop
 		if err := d.giveWaiting(true, emit); err != nil {
 			return err
+		}
+		// A relay can give the image only in the final output. Read
+		// the items raw only if one didn't already arrive as done.
+		if d.images && ev.Type == "response.completed" {
+			var items []json.RawMessage
+			for i := range ev.Response.Output {
+				it := &ev.Response.Output[i]
+				if it.Type != "image_generation_call" || d.wasGiven(*it) {
+					continue
+				}
+				if items == nil {
+					items = elementsOf(memberOrNil(memberOrNil(trimJSON(eventBytes(data)), "response"), "output"))
+				}
+				if i < len(items) {
+					d.giveImage(*it, items[i], emit)
+				}
+			}
 		}
 		// a reply that left out a call its client had to run is not a
 		// reply with nothing more to do (responsesItemFate)
@@ -3001,6 +3022,17 @@ func (e *responsesEncoder) event(ev Event) {
 		e.send("response.output_item.added", map[string]any{"output_index": e.item, "item": raw})
 		e.send("response.output_item.done", map[string]any{"output_index": e.item, "item": raw})
 		e.output = append(e.output, raw)
+	case KResponsesImage:
+		e.closeItem()
+		e.release(phaseCommentary)
+		e.item++
+		// The done event and the final output share the same read-only item.
+		item := json.RawMessage(eventBytes(ev.Text))
+		e.send("response.output_item.added", map[string]any{"output_index": e.item,
+			"item": map[string]any{"id": ev.ID, "type": "image_generation_call", "status": "in_progress", "result": nil}})
+		e.send("response.image_generation_call.completed", map[string]any{"output_index": e.item, "item_id": ev.ID})
+		e.send("response.output_item.done", map[string]any{"output_index": e.item, "item": item})
+		e.output = append(e.output, item)
 	case KSearch:
 		// A search arrives whole, after it ran. Tell the client its query
 		// and sources, as Anthropic's encoder does, without inventing
@@ -3185,6 +3217,8 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 				"call_id": id, "arguments": argsString(p)}, p.Name, named)
 			item["id"] = itemPrefix(item) + newID()
 			output = append(output, item)
+		case ResponsesImage:
+			output = append(output, json.RawMessage(eventBytes(p.Text)))
 		case Search:
 			output = append(output, responsesSearchItem(p.Text, p.Hits))
 		}

@@ -12911,6 +12911,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	// a glm-5.3-flash* replica's CR stitched into a call's arguments
 	// (tool_args_cr.go, #4256)
 	request.CR = glmServed(wiresOf(r.Context()), p, model)
+	request.responsesClient = from == provider.Responses
 	// a Gemini model's objects of any fields, sent as JSON text, read
 	// back in its calls (gemini_free_objects.go, #7363)
 	if geminiServed(wiresOf(r.Context()), p, model) {
@@ -13011,7 +13012,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		}
 		return writeVendorErrorFrom(w, from, actual, p, res, msg, b), msg
 	}
-	dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
+	dec := carryReasoning(decoderFor(p, actual, request), from, actual, sealerIn(r.Context(), p))
 	rd, sse := eventStream(res)
 	if !sse {
 		// the provider ignored stream:true; read the whole reply as one
@@ -13287,7 +13288,7 @@ func saysSomething(ev Event) bool {
 	switch ev.Kind {
 	case KText:
 		return ev.Text != ""
-	case KToolStart, KSearch, KImage, KAdvice, KFetch:
+	case KToolStart, KSearch, KImage, KResponsesImage, KAdvice, KFetch:
 		return true
 	}
 	return false
@@ -13303,6 +13304,8 @@ func shownTo(from provider.Protocol, ev Event) bool {
 		return from != provider.Chat
 	case KFetch, KAdvice:
 		return from != provider.Chat && from != provider.Responses && from != provider.Gemini
+	case KResponsesImage:
+		return from == provider.Responses
 	case KImage:
 		return from == provider.Gemini
 	case KServerBlock:
@@ -13521,22 +13524,22 @@ func build(proto provider.Protocol, r *Request, model, host string, rejectTemp b
 //
 // A ChatGPT account is given a declared tool whose name its backend
 // refuses under another (provider.CodexToolName); the model's call to it
-// comes back by the name the agent declared, from tools, the request's.
+// comes back by the name the agent declared, from the request.
 //
 // Each Gemini thought signature the reply gives is noted as p's
 // (signersNoted), so it goes back to p alone (ownSignatures).
-func decoderFor(p provider.Provider, proto provider.Protocol, tools []Tool) func(data string, emit func(Event)) error {
-	return signersNoted(decoderOf(p, proto, tools), p.ID)
+func decoderFor(p provider.Provider, proto provider.Protocol, req *Request) func(data string, emit func(Event)) error {
+	return signersNoted(decoderOf(p, proto, req), p.ID)
 }
 
-func decoderOf(p provider.Provider, proto provider.Protocol, tools []Tool) func(data string, emit func(Event)) error {
+func decoderOf(p provider.Provider, proto provider.Protocol, req *Request) func(data string, emit func(Event)) error {
 	if proto == provider.Chat && p.IsPlugin() {
 		d := &chatDecoder{past: true}
 		return d.decode
 	}
-	dec := decoder(proto)
+	dec := replyDecoder(proto, req.responsesClient)
 	if proto == provider.Responses && accountAgent(p) == "codex" {
-		if back := codexNamesBack(tools); back != nil {
+		if back := codexNamesBack(req.Tools); back != nil {
 			return func(data string, emit func(Event)) error {
 				return dec(data, func(ev Event) {
 					if n, ok := back[ev.Name]; ok {
@@ -13551,12 +13554,16 @@ func decoderOf(p provider.Provider, proto provider.Protocol, tools []Tool) func(
 }
 
 func decoder(proto provider.Protocol) func(data string, emit func(Event)) error {
+	return replyDecoder(proto, false)
+}
+
+func replyDecoder(proto provider.Protocol, images bool) func(data string, emit func(Event)) error {
 	switch proto {
 	case provider.Chat:
 		d := &chatDecoder{}
 		return d.decode
 	case provider.Responses:
-		d := &responsesDecoder{}
+		d := &responsesDecoder{images: images}
 		return d.decode
 	case provider.CodeAssist, provider.Gemini:
 		// Factory's generateContent is the same Gemini chunks, without

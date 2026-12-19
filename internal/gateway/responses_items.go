@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ var responsesItemFate = map[string]itemFate{
 	"tool_search_output":    itemServer,
 	"file_search_call":      itemServer,
 	"code_interpreter_call": itemServer,
-	"image_generation_call": itemServer,
+	"image_generation_call": itemServer, // its result itself goes to a Responses client (#9793)
 	"mcp_call":              itemServer,
 	"mcp_list_tools":        itemServer,
 	"x_search_call":         itemServer, // xAI's
@@ -247,6 +248,21 @@ func rArgsOf(raw json.RawMessage) rArgs {
 		a.UnmarshalJSON(raw)
 	}
 	return a
+}
+
+// giveImage hands on a finished drawing, once, with the upstream's id
+// and format. A placeholder, partial image or failed call isn't a result.
+func (d *responsesDecoder) giveImage(it rItem, item []byte, emit func(Event)) {
+	if it.Status != "completed" || it.ID == "" || d.wasGiven(it) {
+		return
+	}
+	result, ok := stringBytes(memberOrNil(item, "result"))
+	if !ok || len(bytes.TrimSpace(result)) == 0 {
+		return
+	}
+	d.gave = true
+	d.noteGiven(it)
+	emit(Event{Kind: KResponsesImage, ID: it.ID, Text: string(item)})
 }
 
 // noteItem notes an output item the reply had, by its fate: one left out

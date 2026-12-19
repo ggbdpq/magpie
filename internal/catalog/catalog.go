@@ -369,6 +369,15 @@ type Price struct {
 	// a provider that bills by DeepSeek's hours. A price the user set has
 	// none.
 	Peak Peak `json:"peak,omitempty"`
+	// openAI is the OpenAI listing this price came from, if any. A
+	// user's or reseller's price can be the very same amount (#9787).
+	// It is not part of the amounts Same compares or JSON writes.
+	openAI *openAIPrice
+}
+
+type openAIPrice struct {
+	model string
+	rate  float64
 }
 
 // Tier is a price from a request's input size on: what the whole request
@@ -456,6 +465,16 @@ func (p Price) Times(r float64) Price {
 	out := Price{Input: p.Input * r, Output: p.Output * r, CacheRead: p.CacheRead * r, CacheWrite: p.CacheWrite * r, CacheWrite1h: p.CacheWrite1h * r, Peak: p.Peak}
 	for _, t := range p.Tiers {
 		out.Tiers = append(out.Tiers, Tier{Above: t.Above, Input: t.Input * r, Output: t.Output * r, CacheRead: t.CacheRead * r, CacheWrite: t.CacheWrite * r, CacheWrite1h: t.CacheWrite1h * r})
+	}
+	return out
+}
+
+// AtCatalogRate is Times for a provider billing at a multiple of its
+// named catalog: the same multiple holds for OpenAI's service tiers.
+func (p Price) AtCatalogRate(r float64) Price {
+	out := p.Times(r)
+	if p.openAI != nil && r > 0 {
+		out.openAI = &openAIPrice{p.openAI.model, p.openAI.rate * r}
 	}
 	return out
 }
@@ -899,6 +918,9 @@ func loadGen() (map[string]mdProvider, int) {
 							if _, _, ok := strings.Cut(x.Canonical, "/"); ok {
 								canonical[bareID(x.Canonical)] = true
 							}
+							if pid == "openai" && x.Cost != nil {
+								x.Cost.openAI = &openAIPrice{id, 1}
+							}
 							OneHourFor(id, x.Cost)
 							vote(bareID(id), id, pid, x)
 						}
@@ -1184,8 +1206,22 @@ func TierPrice(std Price, model, tier string, at time.Time) (Price, bool) {
 	}
 	all := load()
 	for _, maker := range []string{"openai", "anthropic"} {
-		m, ok := all[maker].Models[model]
-		if !ok || m.Cost == nil || !m.Cost.Same(std) {
+		id, rate := model, 1.0
+		if maker == "openai" {
+			if std.openAI == nil || model != std.openAI.model && bareID(model) != std.openAI.model {
+				continue
+			}
+			id, rate = std.openAI.model, std.openAI.rate
+		}
+		m, ok := all[maker].Models[id]
+		if !ok || m.Cost == nil {
+			continue
+		}
+		base := *m.Cost
+		if rate != 1 {
+			base = base.Times(rate)
+		}
+		if !base.Same(std) {
 			continue
 		}
 		if maker == "openai" {
@@ -1197,6 +1233,10 @@ func TierPrice(std Price, model, tier string, at time.Time) (Price, bool) {
 			c, body := mode.Cost, mode.Provider.Body
 			if c == nil || !(strings.EqualFold(body.ServiceTier, tier) || tier == "fast" && body.Speed == "fast") {
 				continue
+			}
+			if rate != 1 {
+				scaled := c.Times(rate)
+				c = &scaled
 			}
 			ratio := func(mode, base float64) float64 {
 				if base <= 0 {

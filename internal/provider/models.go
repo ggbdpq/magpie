@@ -3966,7 +3966,7 @@ func tariffOf(s settings.Settings, p Provider, known bool, model string) (catalo
 		}
 		return pr, ok
 	}
-	pr, ok := p.ListPrice(model)
+	pr, ok, from := p.listPrice(model)
 	if !ok {
 		pr, ok = MakerPrice(model)
 		if ok && p.servedByAntigravity() {
@@ -3982,7 +3982,13 @@ func tariffOf(s settings.Settings, p Provider, known bool, model string) (catalo
 	}
 	// what the provider bills against it (#819)
 	if ok && (p.PriceRate > 0 || p.zeroRate) {
-		pr = pr.Times(p.PriceRate)
+		// A multiple of the named catalog applies to its tiers too.
+		// A relay's own rate on a maker fallback still stands as is.
+		if from == pricedCatalog || p.PriceRate == 1 {
+			pr = pr.AtCatalogRate(p.PriceRate)
+		} else {
+			pr = pr.Times(p.PriceRate)
+		}
 	}
 	if ok && p.cacheWritesAlike() {
 		pr = withoutOneHour(pr)

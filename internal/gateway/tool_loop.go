@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -541,11 +542,18 @@ func exchangeOf(asked, said []Part) (exchange, bool) {
 	return exchange{sum: h.Sum64(), calls: calls}, true
 }
 
-// steadyArgs is a call's arguments with their keys in one order, as two
-// turns asking the same may write them differently.
+// steadyArgs is a call's arguments with their keys in one order. Read
+// numbers as written: different IDs can round to the same float64 (#9482).
 func steadyArgs(raw json.RawMessage) string {
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	if hasArgNumber(raw) {
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		if d.Decode(&v) != nil || len(trimJSON(raw[d.InputOffset():])) != 0 {
+			return string(raw)
+		}
+		v = steadyNumbers(v)
+	} else if json.Unmarshal(raw, &v) != nil {
 		return string(raw)
 	}
 	b, err := json.Marshal(v)
@@ -553,6 +561,63 @@ func steadyArgs(raw json.RawMessage) string {
 		return string(raw)
 	}
 	return string(b)
+}
+
+// Calls with just strings (a command or path) need no Decoder buffer.
+func hasArgNumber(raw []byte) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '"' {
+			i = skipJSONString(raw, i) - 1
+		} else if raw[i] >= '0' && raw[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// steadyNumbers keeps equal decimal values alike (0.1 and 1e-1)
+// without expanding large exponents into strings of zeros.
+func steadyNumbers(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, a := range x {
+			x[k] = steadyNumbers(a)
+		}
+	case []any:
+		for i, a := range x {
+			x[i] = steadyNumbers(a)
+		}
+	case json.Number:
+		s := x.String()
+		var power int64
+		if i := strings.IndexAny(s, "eE"); i >= 0 {
+			e, err := strconv.ParseInt(s[i+1:], 10, 32)
+			if err != nil {
+				return v // too large to shift safely: compare as written
+			}
+			s, power = s[:i], e
+		}
+		if whole, fraction, ok := strings.Cut(s, "."); ok {
+			s = whole + fraction
+			power -= int64(len(fraction))
+		}
+		digits, neg := strings.CutPrefix(s, "-")
+		digits = strings.TrimLeft(digits, "0")
+		if digits == "" {
+			return json.Number("0")
+		}
+		n := strings.TrimRight(digits, "0")
+		power += int64(len(digits) - len(n))
+		if neg {
+			n = "-" + n
+		}
+		// Keep ordinary integer IDs readable in the notice.
+		if power >= 0 && power <= 20 {
+			return json.Number(n + strings.Repeat("0", int(power)))
+		}
+		return json.Number(n + "e" + strconv.FormatInt(power, 10))
+	}
+	return v
 }
 
 // writeResultSum writes a result as told apart from another into h: its

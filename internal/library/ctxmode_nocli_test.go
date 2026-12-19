@@ -142,3 +142,56 @@ func TestCtxModeSaysWhyAnAgentCantTakeIt(t *testing.T) {
 		t.Errorf("ran %q", *ran)
 	}
 }
+
+// A Mac can have Codex with a working CLI but no codex on PATH (#9769).
+// ChatGPT.app ships the nested CodexCLI.app of TestProbeRunsANestedAppsCLI.
+func TestCtxModeCodexWithBundledCLI(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac app")
+	}
+	var do func(string, []string) (string, error)
+	h, ran := ctxHome(t, "24.16.0", func(name string, args []string) (string, error) { return do(name, args) })
+	do = ctxAgentsDo(t, h)
+	app := filepath.Join(h, "Applications", "ChatGPT.app", "Contents")
+	cli := filepath.Join(app, "Resources", "codex-cli", "CodexCLI.app", "Contents")
+	write(t, filepath.Join(app, "Info.plist"), "<key>CFBundleIdentifier</key><string>com.openai.codex</string><key>CFBundleShortVersionString</key><string>26.1027</string>")
+	write(t, filepath.Join(cli, "Info.plist"), "<key>CFBundleIdentifier</key><string>com.openai.codex.cli</string><key>CFBundleExecutable</key><string>codex</string>")
+	bin := filepath.Join(cli, "MacOS", "codex")
+	testenv.Program(t, bin, "#!/bin/sh\n")
+	path := filepath.Join(h, "bin", "codex")
+	a := &agent.Agent{ID: "codex", Bin: "codex", Dir: filepath.Join(h, ".codex")}
+	if got := ctxBin(a); got != path {
+		t.Fatalf("with both installed: got %q, want %q", got, path)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(h, "bin")+string(os.PathListSeparator))
+	if got := nativeBin(a); got != "" {
+		t.Errorf("an automatic plugin sync would run %s", got)
+	}
+	r := ctxRun
+	ctxRun = func(p string, env []string, args ...string) (string, error) {
+		if filepath.Base(p) == "codex" && p != bin {
+			t.Errorf("ran %q, want %q", p, bin)
+		}
+		return r(p, env, args...)
+	}
+	if a, ok := ctxAgentOf(ReadCtxMode(), "codex"); !ok || a.NoCLI || a.On {
+		t.Errorf("before on: listed %v, no CLI %v, on %v", ok, a.NoCLI, a.On)
+	}
+	if _, err := SetCtxMode("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateCtxMode("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetCtxMode("codex", false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"codex plugin marketplace add mksglu/context-mode", "codex plugin add context-mode@context-mode",
+		"codex plugin marketplace upgrade context-mode", "codex plugin remove context-mode@context-mode"}
+	if !slices.Equal(*ran, want) {
+		t.Errorf("ran %q, want %q", *ran, want)
+	}
+}

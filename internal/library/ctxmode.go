@@ -266,10 +266,20 @@ var ctxGetClaude = func() (string, error) {
 	return "", fmt.Errorf("context-mode is installed with Claude Code's own plugin command, and this computer has no claude command; downloading Claude Code for magpie failed: %w", err)
 }
 
-// ctxBin is the command of a's magpie runs to switch it: a Claude Code
+// ctxBin also takes the Codex app's own CLI when there is no standalone
+// one (#9769). Only for context-mode, not an automatic sync (nativeBin).
+func ctxBin(a *agent.Agent) string {
+	bin := pluginBin(a)
+	if bin == "" && a.ID == "codex" && a.WSL == "" && a.Plugin == "" {
+		return agent.CodexAppCLI()
+	}
+	return bin
+}
+
+// pluginBin is the command of a's magpie runs to switch it: a Claude Code
 // folder's is Claude Code's own (the one magpie downloaded when the user
 // has none), an omp profile's omp.
-func ctxBin(a *agent.Agent) string {
+func pluginBin(a *agent.Agent) string {
 	switch ctxKind(a.ID) {
 	case "claude":
 		if a.ID == "claude" {

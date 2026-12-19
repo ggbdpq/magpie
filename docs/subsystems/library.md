@@ -73,6 +73,13 @@ Pi's extensions and packages.
 
 Named omp profiles (`omp#<name>`, including `PI_CONFIG_DIR` roots and WSL profiles found by the distro probe) each have a Library target rooted at that profile's `agent/` folder: `AGENTS.md`, `mcp.json` and `skills/`. Skills go into `~/.agents/skills` instead of receiving a profile-local link when that profile's omp version is at least 11.0.0; an unknown version keeps the older profile-local link. WSL profile targets use the version probed inside that distro and never the Windows omp binary. `TestOmpProfilesGetTheirOwnLibrary` and `TestWSLOmpProfilesGetTheirOwnLibraryTarget` cover profile isolation and version selection.
 
+On a Mac, context-mode prefers a standalone `codex`. Without one it can
+use the Codex desktop app's nested CLI for install, upgrade and removal
+([`ctxBin`](../../internal/library/ctxmode.go), #9769). [`CodexAppCLI`](../../internal/agent/desktopapp.go)
+checks both bundle ids and the executable inside the app; the ChatGPT
+chat app does not qualify. This does not make the CLI available for
+automatic plugin sync, or run it when the page is read.
+
 When a gateway model is picked for external summaries, `setBiliSettings`
 fills a missing `providers.magpie.models.<model>.contextWindow` from
 `provider.EntryOf`, the same effective window the gateway advertises

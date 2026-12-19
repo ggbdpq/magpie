@@ -455,6 +455,36 @@ type keptPlist struct {
 	info plistInfo
 }
 
+// CodexAppCLI is the CLI the Codex desktop app ships on a Mac (#9769).
+// Only its nested CodexCLI.app is a command (TestProbeRunsANestedAppsCLI),
+// never the outer app's own program or a link to it.
+func CodexAppCLI() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	app := desktopApps["codex"]
+	cli := filepath.Join("Contents", "Resources", "codex-cli", "CodexCLI.app")
+	rel := filepath.Join(cli, "Contents", "MacOS", "codex")
+	for _, bundle := range macBundles(app) {
+		if info, ok := bundleInfo(bundle); !ok || info.id != app.id {
+			continue
+		}
+		if info, ok := bundleInfo(filepath.Join(bundle, cli)); !ok || info.id != "com.openai.codex.cli" {
+			continue
+		}
+		bin := filepath.Join(bundle, rel)
+		root, rootErr := filepath.EvalSymlinks(bundle)
+		real, err := filepath.EvalSymlinks(bin)
+		if rootErr != nil || err != nil || !filepath.IsAbs(root) || real != filepath.Join(root, rel) {
+			continue
+		}
+		if st, err := os.Stat(bin); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
+			return bin
+		}
+	}
+	return ""
+}
+
 // macBundles are where app's bundle may be on a Mac, the likeliest first:
 // under one of its names in appFolders, or in a folder of theirs one level
 // down (sungoku keeps DeepSeek Harness.app in /Applications/AI, and magpie

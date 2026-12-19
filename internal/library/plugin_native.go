@@ -85,7 +85,7 @@ var nativeBin = func(a *agent.Agent) string {
 	if a.CLIMissing() {
 		return ""
 	}
-	return ctxBin(a)
+	return pluginBin(a)
 }
 
 // nativeMu keeps one native delivery at a time.

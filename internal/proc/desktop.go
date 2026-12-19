@@ -43,9 +43,20 @@ func isFile(p string) bool {
 }
 
 // notTool reports whether p, found for the command name, is another
-// program of that name than the command-line tool: Claude Desktop's
-// claude.exe for claude. The lookups here pass over it and keep looking.
+// program of that name than the command-line tool. The lookups here
+// pass over it and keep looking.
 func notTool(name, p string) bool {
+	if name == "zcode" {
+		// ZCode's Linux desktop package links /usr/bin/zcode to
+		// /opt/ZCode/zcode. Running it to list plugins opens the app
+		// and holds the context-mode page until the app quits (#9517).
+		exe, err := RealPath(p)
+		if err != nil || filepath.Base(exe) != "zcode" {
+			return false
+		}
+		dir := filepath.Dir(exe)
+		return filepath.Base(dir) == "ZCode" && isFile(filepath.Join(dir, "resources", "app.asar"))
+	}
 	n := strings.ToLower(filepath.Base(name))
 	n = strings.TrimSuffix(strings.TrimSuffix(n, ".exe"), ".cmd")
 	return n == "claude" && ClaudeDesktop(p)

@@ -129,3 +129,43 @@ func TestClaudeDesktop(t *testing.T) {
 		}
 	}
 }
+
+// The Linux package puts a link to ZCode's desktop app on PATH.
+// Reading context-mode must find the CLI after it, or no CLI (#9517).
+func TestZCodeDesktopPassedOver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux package links and executable names")
+	}
+	app := filepath.Join(t.TempDir(), "opt", "ZCode")
+	writeProgram(t, filepath.Join(app, "zcode"))
+	writeProgram(t, filepath.Join(app, "resources", "app.asar"))
+	bin := t.TempDir()
+	if err := os.Symlink(filepath.Join(app, "zcode"), filepath.Join(bin, "zcode")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", bin)
+	Forget()
+	t.Cleanup(Forget)
+	if got := FindTool("zcode"); got != "" {
+		t.Errorf("with only ZCode Desktop, FindTool(zcode) = %q", got)
+	}
+
+	// Neither the folder name nor another app's resources alone suffice.
+	cli := filepath.Join(t.TempDir(), "ZCode", "zcode")
+	other := filepath.Join(t.TempDir(), "zcode")
+	writeProgram(t, cli)
+	writeProgram(t, other)
+	writeProgram(t, filepath.Join(filepath.Dir(other), "resources", "app.asar"))
+	dirs := []string{bin, app, filepath.Dir(cli), filepath.Dir(other)}
+	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
+	if got := FindTool("zcode"); got != cli {
+		t.Errorf("FindTool(zcode) = %q, want %q", got, cli)
+	}
+	if got := FindTools("zcode"); !slices.Equal(got, []string{cli, other}) {
+		t.Errorf("FindTools(zcode) = %q, want only %q and %q", got, cli, other)
+	}
+	if got := ToolIn("zcode", dirs); got != cli {
+		t.Errorf("ToolIn(zcode) = %q, want %q", got, cli)
+	}
+}

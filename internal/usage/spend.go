@@ -26,12 +26,15 @@ var spendMemo struct {
 	// prices change, and the log can be cleared or rewritten
 	sums map[spendSlot]spendSum
 	// calls by key, from one start each (KeySpends)
-	calls map[string]spendCalls
-	// reading counts the reads of a key under way, dirty a call Append
-	// wrote for one meanwhile: such a read may have missed it or have it
-	// already, so it is not kept
-	reading map[string]int
-	dirty   map[string]bool
+	calls   map[string]spendCalls
+	reading map[string]*spendLoad
+}
+
+// One reader per key goes to the log (#9343). Append marks its read
+// dirty if it wrote another call of the key meanwhile.
+type spendLoad struct {
+	done  chan struct{}
+	dirty bool
 }
 
 type spendSlot struct {
@@ -86,41 +89,56 @@ func KeySpent(keyID string, start time.Time) float64 {
 // usage.jsonl, kept by keep when Append wrote no call of the key
 // meanwhile. hit and keep run under spendMemo's lock.
 func spendRead[T any](keyID string, hit func() (T, bool), read func() T, keep func(T, time.Time)) T {
-	path := Path()
-	for try := 0; ; try++ {
-		spendMemo.Lock()
-		if spendMemo.path != path {
-			spendMemo.path, spendMemo.sums, spendMemo.calls = path, nil, nil
+	m := &spendMemo
+	var load *spendLoad
+	for {
+		path := Path()
+		m.Lock()
+		if m.path != path {
+			m.path, m.sums, m.calls, m.reading = path, nil, nil, nil
 		}
 		if v, ok := hit(); ok {
-			spendMemo.Unlock()
+			m.Unlock()
 			return v
 		}
-		if spendMemo.reading == nil {
-			spendMemo.reading, spendMemo.dirty = map[string]int{}, map[string]bool{}
+		if pending := m.reading[keyID]; pending != nil {
+			m.Unlock()
+			<-pending.done
+			// Check our own hit: the other reader may have wanted a
+			// different start or the calls instead of their sum.
+			continue
 		}
-		spendMemo.reading[keyID]++
-		if spendMemo.reading[keyID] == 1 {
-			delete(spendMemo.dirty, keyID)
+		if m.reading == nil {
+			m.reading = map[string]*spendLoad{}
 		}
-		spendMemo.Unlock()
+		load = &spendLoad{done: make(chan struct{})}
+		m.reading[keyID] = load
+		m.Unlock()
+		break
+	}
+	defer func() {
+		m.Lock()
+		if m.reading[keyID] == load {
+			delete(m.reading, keyID)
+		}
+		m.Unlock()
+		close(load.done)
+	}()
+	for try := 0; ; try++ {
 		at := time.Now()
 		v := read()
-		spendMemo.Lock()
-		dirty := spendMemo.dirty[keyID]
-		if spendMemo.reading[keyID]--; spendMemo.reading[keyID] == 0 {
-			delete(spendMemo.reading, keyID)
-		}
+		m.Lock()
 		// a read Append wrote a call of the key into meanwhile may count it
 		// or not: read again, and past three such reads go by what was read
-		if !dirty || try >= 2 {
-			if !dirty && spendMemo.path == path {
+		if !load.dirty || try >= 2 {
+			defer m.Unlock()
+			if !load.dirty && m.reading[keyID] == load {
 				keep(v, at)
 			}
-			spendMemo.Unlock()
 			return v
 		}
-		spendMemo.Unlock()
+		load.dirty = false
+		m.Unlock()
 	}
 }
 
@@ -220,8 +238,8 @@ func spentNew(r Record) {
 	}
 	spendMemo.Lock()
 	defer spendMemo.Unlock()
-	if spendMemo.reading[r.ProviderKeyID] > 0 {
-		spendMemo.dirty[r.ProviderKeyID] = true
+	if load := spendMemo.reading[r.ProviderKeyID]; load != nil {
+		load.dirty = true
 	}
 	var cost func(Record) (float64, bool)
 	for s, v := range spendMemo.sums {

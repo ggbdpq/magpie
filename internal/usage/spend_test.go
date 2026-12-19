@@ -2,7 +2,9 @@ package usage
 
 import (
 	"math"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -76,4 +78,58 @@ func TestKeySpentCountsTheKeysCalls(t *testing.T) {
 	if got := KeySpent(provider.KeyID("sk-none"), start); got != 0 {
 		t.Fatalf("a key never used spent %v", got)
 	}
+}
+
+// Cold readers of one key should make one trip through the log (#9343).
+// Another key can read alongside it. An Append during the read must be
+// counted exactly once, even by the callers waiting for that read.
+func TestKeySpentColdReaders(t *testing.T) {
+	spendHome(t)
+	start := time.Now().Add(-time.Hour)
+	a, b := provider.KeyID("sk-a"), provider.KeyID("sk-b")
+	add := func(key string, in int) {
+		Append(Record{Time: start.Add(time.Minute), Agent: "codex", Provider: "relay", Model: "gpt-9", ProviderKeyID: key, Input: in, Status: 200})
+	}
+	add(a, 1e6)
+	add(b, 2e6)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var reads atomic.Int32
+		sums := map[string]float64{}
+		get := func(key string) float64 {
+			return spendRead(key, func() (float64, bool) {
+				v, ok := sums[key]
+				return v, ok
+			}, func() float64 {
+				reads.Add(1)
+				v := readSpent(key, start)
+				<-release
+				return v
+			}, func(v float64, _ time.Time) { sums[key] = v })
+		}
+		const n = 6
+		out := make(chan float64, n)
+		for range n {
+			go func() { out <- get(a) }()
+		}
+		other := make(chan float64, 1)
+		go func() { other <- get(b) }()
+		synctest.Wait()
+		if got := reads.Load(); got != 2 {
+			t.Errorf("concurrent cold reads = %d, want 2 (one per key)", got)
+		}
+		add(a, 3e6)
+		close(release)
+		for range n {
+			if got := <-out; got != 4 {
+				t.Errorf("key a spent %v, want 4 after Append", got)
+			}
+		}
+		if got := <-other; got != 2 {
+			t.Errorf("key b spent %v, want 2", got)
+		}
+		if got := reads.Load(); got != 3 {
+			t.Errorf("reads after Append = %d, want 3 (only a retries)", got)
+		}
+	})
 }

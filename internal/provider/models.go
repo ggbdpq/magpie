@@ -5037,14 +5037,23 @@ func resolveRef(id string) (p *Provider, model string, own, ok bool) {
 		if e, ok := entryIn(groupEntries(entries), id); ok {
 			return e.Provider, e.Model, false, true
 		}
-		if e, ok := entryIn(Catalog(), id); ok {
+		shown := Catalog()
+		if e, ok := entryIn(shown, id); ok {
 			return e.Provider, e.Model, false, true
 		}
 		// a group renamed from it (Former) answers for it, as routing does
 		if gid, ok := GroupIDOf(id); ok {
-			if g, ok := routedGroupOf(sharedGroupsIn(entries), gid); ok && g.ID != gid {
+			all := sharedGroupsIn(entries)
+			if g, ok := routedGroupOf(all, gid); ok && g.ID != gid {
 				if e, ok := entryIn(groupEntries(entries), "group/"+g.ID); ok {
 					return e.Provider, e.Model, false, true
+				}
+			}
+			// A Remote magpie's group is a model here. Take the same
+			// short name the catalog gives it, never an unlisted one.
+			if strings.HasPrefix(id, GroupPrefix) && BareModelIDs() {
+				if i := bareTarget(shown, all, entries, id); i >= 0 && shown[i].Provider.IsRemoteMagpie() && shown[i].Model == id {
+					return shown[i].Provider, id, false, true
 				}
 			}
 		}

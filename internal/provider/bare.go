@@ -142,6 +142,14 @@ func bareTarget(shown []Entry, all []Group, entries []Entry, id string) int {
 			return -1
 		}
 	}
+	// Even a switched-off local group holds its name and former
+	// names: don't offer them as a remote model's short name.
+	if strings.HasPrefix(id, GroupPrefix) {
+		gid, _ := GroupIDOf(id)
+		if _, local := routedGroupOf(all, gid); local {
+			return -1
+		}
+	}
 	p, model, ok := resolveIn(entries, id)
 	if !ok {
 		return -1

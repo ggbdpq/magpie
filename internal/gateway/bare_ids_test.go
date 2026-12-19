@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yetone/magpie/internal/access"
@@ -318,4 +319,87 @@ func TestBareModelIDsOnly(t *testing.T) {
 	if got := provided(get("", false)); !slices.Contains(got, "a/glm-5.3") || !slices.Contains(got, "vendor/m1") {
 		t.Fatalf("On after Only lists the provider's rows %v", got)
 	}
+}
+
+// A Remote magpie's group/low is a model here. Its listed short name
+// must reach that same model, not a local 404 (#9589).
+func TestBareRemoteGroup(t *testing.T) {
+	fresh(t)
+	var calls atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"remote","choices":[{"index":0,"message":{"role":"assistant","content":"asked `+modelOf(body)+`"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(remote.Close)
+	if err := provider.Save(provider.Provider{
+		ID: "r", Name: "Remote", Preset: provider.RemoteMagpiePreset,
+		Key: "k", Chat: remote.URL + "/v1", Models: []string{"group/low", "m"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []string { return listedIDs(t, httptest.NewRequest("GET", "/v1/models", nil)) }
+	var key string
+	chat := func(id string, status int, wire string) {
+		t.Helper()
+		before := calls.Load()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/chat/completions",
+			strings.NewReader(`{"model":"`+id+`","messages":[{"role":"user","content":"ping"}]}`))
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		New().Handler().ServeHTTP(rec, req)
+		n := calls.Load() - before
+		t.Logf("POST %s: HTTP %d, remote calls %d", id, rec.Code, n)
+		ok := n == 0
+		if wire != "" {
+			ok = n == 1 && strings.Contains(rec.Body.String(), `"asked `+wire+`"`)
+		}
+		if rec.Code != status || !ok {
+			t.Errorf("%s: HTTP %d, remote calls %d: %s; want HTTP %d, wire %q", id, rec.Code, n, rec.Body.String(), status, wire)
+		}
+	}
+	chat("group/low", 404, "")
+	if err := provider.SetBareModelIDs(true); err != nil {
+		t.Fatal(err)
+	}
+	ids := list()
+	t.Logf("GET /v1/models: %v", ids)
+	if !slices.Contains(ids, "r/group/low") || !slices.Contains(ids, "group/low") {
+		t.Fatalf("GET /v1/models: %v", ids)
+	}
+	chat("r/group/low", 200, "group/low")
+	chat("group/low", 200, "group/low")
+	chat("group/missing", 404, "")
+	keys, secrets := newCaller(t, "Held")
+	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"r/m"}}); err != nil {
+		t.Fatal(err)
+	}
+	key = secrets[0]
+	chat("group/low", 403, "")
+	key = ""
+	if err := provider.SetBareIDs(true, true); err != nil {
+		t.Fatal(err)
+	}
+	if ids := list(); slices.Contains(ids, "r/group/low") || !slices.Contains(ids, "group/low") {
+		t.Fatalf("Only: %v", ids)
+	}
+	chat("group/low", 200, "group/low")
+	if err := provider.SaveGroup(provider.Group{ID: "low", Name: "Low", Members: []string{"r/m"}}); err != nil {
+		t.Fatal(err)
+	}
+	chat("group/low", 200, "m")
+	if err := provider.RenameGroup("low", "local"); err != nil {
+		t.Fatal(err)
+	}
+	chat("group/low", 200, "m")
+	if err := provider.SwitchGroup("local", false); err != nil {
+		t.Fatal(err)
+	}
+	if ids := list(); slices.Contains(ids, "group/low") || !slices.Contains(ids, "r/group/low") {
+		t.Errorf("local group off: %v", ids)
+	}
+	chat("group/low", 404, "")
 }

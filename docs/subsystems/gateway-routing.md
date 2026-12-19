@@ -5430,6 +5430,10 @@ the row of the entry that id reaches, with its label, under the bare id.
   there (`ownFirst`, see Model resolution), and with found groups off an
   agent with a subscription of its own is refused an id several other
   providers serve (`provider.OffSpread`).
+- A Remote magpie's `r/group/low` listed as `group/low` is asked for
+  as `group/low` at that remote (`resolveRef` uses `bareTarget`, #9589,
+  `TestBareRemoteGroup`). A local group keeps its id and former ids,
+  even switched off: the remote then keeps its prefix.
 - An id already in the catalog as is (a group's or a provider's own id) is
   not listed twice.
 - A routing group the user made is listed by its own id too, `fast` beside

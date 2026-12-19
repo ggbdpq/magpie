@@ -653,12 +653,18 @@ func Providers(ctx context.Context) ([]Provider, error) { return ProvidersAsking
 // list it told last, an account signed out since included, and said "0
 // models · same as last time" (plugins#2199).
 func ProvidersAsking(ctx context.Context, ids ...string) ([]Provider, error) {
+	refresh := userRefresh(ctx) && len(ids) > 0
 	provMu.Lock()
-	epoch, scope := provEpoch, listScope{}
-	scope.widen(nil, nil, append(slices.Collect(maps.Keys(provScope.ask)), ids...))
+	epoch, scope := provEpoch, listScope{some: refresh}
+	// A user's fetch asks just these providers (#2803). A sign-in
+	// waiting for a listing of its own still gets that listing.
+	if !refresh {
+		scope.ask = maps.Clone(provScope.ask)
+	}
 	provMu.Unlock()
+	scope.ask = addTo(scope.ask, ids)
 	args := listingArgs(scope)
-	if userRefresh(ctx) && len(ids) > 0 {
+	if refresh {
 		args["refresh"] = slices.Compact(slices.Sorted(slices.Values(ids)))
 		if typed := typedOptionsOf(ctx, ids); len(typed) > 0 {
 			args["typed"] = typed
@@ -675,6 +681,10 @@ func ProvidersAsking(ctx context.Context, ids ...string) ([]Provider, error) {
 	var ps []Provider
 	if err := Call(ctx, "providers", args, &ps); err != nil {
 		return nil, err
+	}
+	if refresh {
+		ps, _ = publishProviders(ps, &epoch, true)
+		return ps, nil
 	}
 	ps = commitProviders(ps, nil)
 	provMu.Lock()
@@ -757,6 +767,12 @@ func commitProviders(ps []Provider, epoch *uint64) []Provider {
 // when the one kept now is another: nil when it is the same, nothing was
 // kept before, or a newer invalidation stood.
 func keepProviders(ps []Provider, epoch *uint64) (kept, before []Provider) {
+	return publishProviders(ps, epoch, false)
+}
+
+// A partial fetch keeps the other providers' lists (keepQuiet), but
+// doesn't answer a pending listing of them or stop Cached starting it.
+func publishProviders(ps []Provider, epoch *uint64, partial bool) (kept, before []Provider) {
 	// Serialize publishers without blocking Cached on Windows rename retries.
 	provWriteMu.Lock()
 	defer provWriteMu.Unlock()
@@ -768,10 +784,13 @@ func keepProviders(ps []Provider, epoch *uint64) (kept, before []Provider) {
 	ps = keepListed(ps, provCache)
 	ps = keepUnloaded(ps, provCache)
 	was := provCache
-	provCache, provGood, provTried = ps, true, true
+	provCache = ps
 	provKeptAt = time.Now()
-	if epoch != nil {
-		provScope.listed()
+	if !partial {
+		provGood, provTried = true, true
+		if epoch != nil {
+			provScope.listed()
+		}
 	}
 	provMu.Unlock()
 	b, err := json.Marshal(ps)

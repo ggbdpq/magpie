@@ -44,3 +44,42 @@ func TestPluginWindowsKeepPoolAndFamily(t *testing.T) {
 		t.Fatalf("span %v", p.Span)
 	}
 }
+
+// Antigravity names a window after the vendor's id, but explicitly counts
+// calls to the collapsed model too (#6188, Moody-Sin).
+func TestPluginWindowCountsItsCollapsedModel(t *testing.T) {
+	now := time.Date(2026, 11, 11, 20, 6, 17, 0, time.UTC)
+	reset := now.Add(4 * 24 * time.Hour)
+	u := usageOfJSON(t, `{"windows":[
+		{"name":"Gemini 3.8 Flash (High)","used":100,"model":"gemini-3.8-flash-high","family":"Gemini",
+		 "models":["gemini-3.8-flash-high","gemini-3.8-flash"],"resetsAt":"2026-11-15T20:06:17Z"},
+		{"name":"7 days","used":100,"pool":"Gemini","aside":true}
+	]}`)
+	q := quotaOfPlugin(SubscriptionQuota{}, u)
+	w := q.Windows[0]
+	a := allowanceOf(q.Windows, now)
+	for _, model := range []string{"gemini-3.8-flash", "gemini-3.8-flash-high"} {
+		used, renews := a.For(model, now)
+		if used != 100 || len(renews) != 1 || !renews[0].Equal(reset) || !a.Full(model, 98, now).Equal(reset) {
+			t.Errorf("%s: used %v, renews %v, full until %v, want 100 until %v", model, used, renews, a.Full(model, 98, now), reset)
+		}
+		if !w.CountsIn(q.Windows, model) || len(a.capLimits(model)) != 2 {
+			t.Errorf("%s: not counted by its own window and the pool", model)
+		}
+	}
+	for _, model := range []string{"gemini-3.8-flash-low", "gemini-3.8-flash-lite"} {
+		if w.Counts(model) || a.Scoped(model) {
+			t.Errorf("counted unlisted model %s", model)
+		}
+	}
+	// A list of exclusions alone does not say the family id counts.
+	u.Windows[0].Models = nil
+	u.Windows[0].NotModels = []string{"gemini-3.8-flash-high"}
+	q = quotaOfPlugin(SubscriptionQuota{}, u)
+	a = allowanceOf(q.Windows, now)
+	for _, model := range []string{"gemini-3.8-flash", "gemini-3.8-flash-high"} {
+		if q.Windows[0].Counts(model) || a.Scoped(model) {
+			t.Errorf("notModels: counted %s", model)
+		}
+	}
+}

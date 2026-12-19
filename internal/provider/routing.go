@@ -491,6 +491,7 @@ type Limit struct {
 	Amount, Of float64
 	Unit       string
 	matches    func(string) bool
+	folded     bool   // a plugin lists the ids a model family window counts
 	partial    bool   // of a reading that may leave windows out (QuotaWindow.partial)
 	Name       string // QuotaWindow.Name: which window it is, one reading to the next (WindowCapID)
 	// pool is the windows of the pool a model's own window draws on
@@ -605,8 +606,16 @@ func restarted(renews, restart time.Time) time.Time {
 	return renews
 }
 
+// A plugin can name a window by the vendor's effort level but list both
+// that id and the collapsed model (#6188). Only a positive list can add
+// that exact family id; a list of exclusions still narrows the word.
+func (w *QuotaWindow) modelLimit() Limit {
+	return Limit{Model: w.Model, matches: w.matches, folded: w.Family != "" && len(w.models) != 0}
+}
+
 func (l Limit) applies(model string) bool {
-	return (l.Model == "" || strings.Contains(model, l.Model)) && (l.matches == nil || l.matches(model))
+	named := l.Model == "" || strings.Contains(model, l.Model) || l.folded && model == EffortFamily(l.Model)
+	return named && (l.matches == nil || l.matches(model))
 }
 
 // For is what an allowance leaves a request for model at now: the share
@@ -1716,7 +1725,10 @@ func allowanceOf(ws []QuotaWindow, now time.Time) Allowance {
 		if w.Aside || w.Text {
 			continue
 		}
-		l := Limit{Used: w.Used, Span: w.Span, Model: w.Model, Amount: w.Amount, Of: w.Limit, Unit: w.Unit, matches: w.matches, partial: w.partial, Name: w.Name, Credits: w.Credits, Resets: resets(w), whole: w.Holds}
+		l := w.modelLimit()
+		l.Used, l.Span, l.Resets = w.Used, w.Span, resets(w)
+		l.Amount, l.Of, l.Unit = w.Amount, w.Limit, w.Unit
+		l.partial, l.Name, l.Credits, l.whole = w.partial, w.Name, w.Credits, w.Holds
 		if ids := families[w.Model]; ids != nil && w.Family != "" && w.matches == nil {
 			l.Model = ""
 			l.matches = func(model string) bool { return ids[model] }

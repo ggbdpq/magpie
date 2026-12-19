@@ -140,7 +140,7 @@ func cycleStart(end time.Time, span time.Duration) time.Time {
 // Counts is whether a call to model counts against w: every model, or
 // only the ones its scope names ("opus", a plugin's list).
 func (w QuotaWindow) Counts(model string) bool {
-	return Limit{Model: w.Model, matches: w.matches}.applies(strings.ToLower(model))
+	return w.modelLimit().applies(strings.ToLower(model))
 }
 
 // PoolWindow is whether w is one of an Antigravity pool's own windows

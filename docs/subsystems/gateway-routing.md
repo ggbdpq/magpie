@@ -47,7 +47,11 @@ model in every turn and in the compaction before a model switch) still asks
 for it. `provider.AutoStandIn` sends such a request to the model from a
 provider that still serves it, the same model and never another, as it does
 while found groups are off or a provider is kept out of them; a group the
-user changed or removed gets none. With no provider serving the model the
+user changed or removed gets none. A renamed group still answers to its
+former id, including both `auto/<model>` and `group/auto-<slug>` while found
+groups are off. The group's order and switch apply, not the first provider
+that serves the model (#8976, `TestRenamedFoundGroupOff`).
+With no provider serving the model the
 request is still 404, and `unknownModel` says the model is gone and to pick
 another for the conversation instead of listing every id
 (`provider.GoneAutoGroup`; canlee886 on X, `TestFoundGroupGoneGoesToItsModel`).

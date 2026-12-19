@@ -1384,10 +1384,12 @@ func AutoStandInFor(agent, id string) (string, bool) {
 	}
 	f := storedFile()
 	entries := providerEntries()
-	if _, ok := groupOf(groupsIn(entries), gid); ok {
+	// A rename keeps the old id, even with found groups off (#8976).
+	// The group's own order and switch still apply to a request for it.
+	if _, ok := routedGroupOf(sharedGroupsIn(entries), gid); ok {
 		return "", false
 	}
-	if !f.NoAutoGroups && slices.ContainsFunc(f.Groups, func(g Group) bool { return g.ID == gid }) {
+	if slices.ContainsFunc(f.Groups, func(g Group) bool { return g.ID == gid }) {
 		return "", false // removed, or the user's
 	}
 	var first, kept string
@@ -1429,7 +1431,7 @@ func GoneAutoGroup(ref string) bool {
 	if !ok || !strings.HasPrefix(gid, "auto-") || gid == "auto-" {
 		return false
 	}
-	if _, ok := groupOf(groupsIn(providerEntries()), gid); ok {
+	if _, ok := routedGroupOf(sharedGroups(), gid); ok {
 		return false
 	}
 	if slices.ContainsFunc(storedFile().Groups, func(g Group) bool { return g.ID == gid }) {

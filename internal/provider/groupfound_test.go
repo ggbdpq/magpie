@@ -81,6 +81,9 @@ func TestAutoGroupsOff(t *testing.T) {
 	if !slices.Contains(RemovedGroups(), "auto-y") {
 		t.Fatalf("a removed group's record went: %v", RemovedGroups())
 	}
+	if got, ok := AutoStandIn("auto/y"); ok {
+		t.Fatalf("the removed group stood in for by %s while found groups are off", got)
+	}
 
 	if err := SetAutoGroups(true); err != nil {
 		t.Fatal(err)
@@ -134,6 +137,17 @@ func TestAutoStandIn(t *testing.T) {
 	}
 	if got, ok := AutoStandIn("group/auto-x"); ok {
 		t.Fatalf("the user's auto-x stood in for by %s", got)
+	}
+	// A group's former ids are its own too, even without a record
+	// for the old group (a rename after the model left a provider).
+	if err := SaveGroup(Group{ID: "mine", Name: "Mine", Members: []string{"a/x"}, Former: []string{"auto-claude-opus-5-5", "auto-nothing"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := AutoStandIn("auto/claude-opus-5.5"); ok {
+		t.Errorf("mine's former id stood in for by %s", got)
+	}
+	if GoneAutoGroup("auto/nothing") {
+		t.Error("mine's former id reported gone")
 	}
 }
 

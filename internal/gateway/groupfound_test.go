@@ -74,3 +74,36 @@ func TestFoundGroupWithAProviderOff(t *testing.T) {
 		t.Fatalf("a on again: %d %s", code, body)
 	}
 }
+
+// #8976: an old request for a renamed found group is still the user's
+// group's, even while found groups are off. The first provider for the
+// model is not the first member of that group.
+func TestRenamedFoundGroupOff(t *testing.T) {
+	fresh(t)
+	a, b := &keyed{}, &keyed{}
+	serveOn(t, "b", "kb", []string{"m"}, b)
+	serveOn(t, "a", "ka", []string{"m"}, a)
+	if err := provider.RenameGroup("auto-m", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{ID: "mine", Name: "Mine", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetAutoGroups(false); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	for _, id := range []string{"auto/m", "group/auto-m"} {
+		code, body := postAs(t, s, "", `{"model":"`+id+`","messages":[{"role":"user","content":"hi"}]}`)
+		if code != 200 || !strings.Contains(body, "from ka") || len(b.tried) != 0 {
+			t.Errorf("%s went to the first provider instead of mine: %d %s", id, code, body)
+		}
+	}
+	if err := provider.SwitchGroup("mine", false); err != nil {
+		t.Fatal(err)
+	}
+	a.tried, b.tried = nil, nil
+	if code, body := postAs(t, s, "", `{"model":"auto/m","messages":[{"role":"user","content":"hi"}]}`); code != 404 || len(a.tried)+len(b.tried) != 0 {
+		t.Errorf("switched off, the old id: %d %s, tried %v %v", code, body, a.tried, b.tried)
+	}
+}

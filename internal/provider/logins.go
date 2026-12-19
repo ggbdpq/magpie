@@ -144,6 +144,10 @@ type savedLogin struct {
 	// keepalive.go).
 	Renewed time.Time `json:"renewed,omitzero"`
 	Lapsed  string    `json:"lapsed,omitempty"`
+	// RefreshGone names the refresh token refused for good, by hash.
+	// Lapsed alone can be a temporary refusal; Refused can name a
+	// revoked access token independently (signin_revoked.go).
+	RefreshGone string `json:"refreshGone,omitempty"`
 	// AccessOnly keeps a ChatGPT account access token only: its sign-in
 	// is never refreshed, which would sign out the place it came from
 	// (codex_access_only.go).

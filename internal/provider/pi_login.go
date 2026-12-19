@@ -358,7 +358,7 @@ func piRenew(ctx context.Context, l savedLogin, force bool, stale string) (tok, 
 		reason = forcedReason(ctx)
 	}
 	if tok, err = codexRefresh(ctx, raw, reason); err != nil {
-		return "", "", true, savedRefreshFailed("codex", l.User, err)
+		return "", "", true, savedRefreshFailed(l, err)
 	}
 	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {

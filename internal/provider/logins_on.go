@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/filelock"
+	"github.com/yetone/magpie/internal/filememo"
 )
 
 // savedTokenMu keeps two requests from refreshing one saved account at
@@ -369,8 +370,13 @@ func renewSaved(ctx context.Context, agent, user string, force bool, stale strin
 		} else if force {
 			reason = forcedReason(ctx)
 		}
+		// Check again under savedTokenMu: another read may just have
+		// had this token refused. An explicit renewal can still try.
+		if savedRefreshGone(*l) && reason != codexRefreshForced && !wasAsked(ctx) {
+			return "", "", refreshRefused(l.Lapsed)
+		}
 		if tok, err = codexRefresh(ctx, raw, reason); err != nil {
-			return "", "", savedRefreshFailed(agent, user, err)
+			return "", "", savedRefreshFailed(*l, err)
 		}
 		if auth, err = json.MarshalIndent(raw, "", "  "); err != nil {
 			return "", "", err
@@ -385,7 +391,7 @@ func renewSaved(ctx context.Context, agent, user string, force bool, stale strin
 		if ls[i].Agent == agent && strings.EqualFold(ls[i].User, user) {
 			ls[i].Auth = auth
 			ls[i].Renewed = time.Now().UTC().Truncate(time.Second)
-			ls[i].Lapsed = ""
+			ls[i].Lapsed, ls[i].RefreshGone = "", ""
 		}
 	}
 	return tok, accountID, writeLogins(ls)
@@ -505,24 +511,50 @@ type codexHeldRefusal struct{ error }
 
 func (e codexHeldRefusal) Unwrap() error { return e.error }
 
+// savedRefreshGone says OpenAI refused this saved sign-in's refresh
+// token for good (#10489). An old lapse alone says no such thing.
+func savedRefreshGone(l savedLogin) bool {
+	if l.RefreshGone == "" || l.Lapsed == "" || l.Agent != "codex" || l.Pi || l.Home != "" {
+		return false
+	}
+	refresh := loginRefreshToken(l)
+	return refresh != "" && codexGoneHash(refresh) == l.RefreshGone
+}
+
 // savedRefreshFailed words a saved account's failed refresh. One the vendor
 // refused is marked lapsed on the account: that sign-in is gone and has to be
 // made again, in magpie; the agent's own login command would sign the agent
 // in, not this account. A refresh that never got an answer marks nothing.
-func savedRefreshFailed(agent, user string, err error) error {
-	var refused refreshRefused
-	if !errors.As(err, &refused) {
-		return fmt.Errorf("%s: %w", user, err)
+func savedRefreshFailed(l savedLogin, err error) error {
+	gone := !l.Pi && l.Home == "" && errors.As(err, new(codexRefreshGoneError))
+	if !gone && !errors.As(err, new(refreshRefused)) {
+		return fmt.Errorf("%s: %w", l.User, err)
 	}
-	msg := user + "'s sign-in has expired — add the account again to use it"
+	msg := refreshRefused(l.User + "'s sign-in has expired — add the account again to use it")
 	loginsMu.Lock()
 	defer loginsMu.Unlock()
-	ls := readLogins()
-	for i := range ls {
-		if ls[i].Agent == agent && strings.EqualFold(ls[i].User, user) {
-			ls[i].Lapsed = msg
-		}
+	// Only mark what was sent, never a sign-in made while the refresh
+	// was out, nor a last good copy when the current file doesn't read.
+	if discoveryOff() {
+		return msg
 	}
-	_ = writeLogins(ls)
-	return refreshRefused(msg)
+	kept, readErr := filememo.ReadNow("logins", loginsPath(), parseLogins)
+	if readErr != nil {
+		return fmt.Errorf("%w: %v", msg, readErr)
+	}
+	for i, now := range kept {
+		if !sameSaved(now, l) || now.Pi != l.Pi || !sameAuth(now.Auth, l.Auth) {
+			continue
+		}
+		ls := slices.Clone(kept)
+		ls[i].Lapsed = msg.Error()
+		if refresh := loginRefreshToken(l); gone && refresh != "" {
+			ls[i].RefreshGone = codexGoneHash(refresh)
+		}
+		if err := writeLogins(ls); err != nil {
+			return fmt.Errorf("%w: %v", msg, err)
+		}
+		break
+	}
+	return msg
 }

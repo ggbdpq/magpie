@@ -421,6 +421,7 @@ func CollectSignIns() (*SignIns, error) {
 			continue
 		}
 		l.Held, l.was = false, ""
+		l.RefreshGone = "" // a refresh refusal's fingerprint stays on this computer
 		if l.Agent == "codex" && lerr == nil && liveCodex(l, live) {
 			l.Auth = append(json.RawMessage(nil), bytes.TrimSpace(live)...)
 			s.Codex = loginRecID(l)
@@ -812,6 +813,7 @@ func applyLogins(put []signInRec, gone map[string]bool, seen map[string]string, 
 			}
 			l.Auth, l.Profile, l.Plan, l.AccessSKU = in.Auth, in.Profile, in.Plan, in.AccessSKU
 			l.Renewed, l.Lapsed, l.Refused, l.Seen = in.Renewed, in.Lapsed, in.Refused, in.Seen
+			l.RefreshGone = in.RefreshGone
 			res.Updated++
 			changed = true
 		}

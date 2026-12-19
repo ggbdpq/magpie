@@ -284,6 +284,9 @@ func renewClaude(ctx context.Context, r Renewal) Renewal {
 // renewed — since magpie last renewed it, or since it was last seen in the
 // agent's hands, which kept it fresh — or its refresh token is near its end.
 func renewalDue(l savedLogin, every time.Duration, now time.Time) bool {
+	if savedRefreshGone(l) {
+		return false // leave this look's one turn to another account
+	}
 	last := l.Renewed
 	if l.Seen.After(last) {
 		last = l.Seen

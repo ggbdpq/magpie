@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -223,4 +226,157 @@ func TestCodexUsageOtherFailuresMarkNobody(t *testing.T) {
 			}
 		}
 	})
+}
+
+// #10489: quota reads and the hourly keep-alive kept posting a saved
+// sign-in's refresh token after OpenAI had refused it for good.
+func TestSavedCodexRefreshStopsAfterRefusal(t *testing.T) {
+	const user = "me@example.com"
+	_, refreshes, _ := codexExpiredFakes(t, func(string) (int, string) { return 0, "" }, true)
+	keepAliveClean(t)
+	setSavedAccess(t, user, fakeJWT(map[string]any{"exp": 1}))
+	if err := editSideLogin("codex", user, func(ls []savedLogin, i int) ([]savedLogin, error) {
+		ls[i].Seen = time.Now().Add(-2 * keepAliveEvery)
+		return ls, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	u := LoginUsage(ctx, "codex")
+	why := u[user].Error
+	if !strings.Contains(why, "add the account again") || savedOf(t, "codex", user).Lapsed != why ||
+		strings.Join(refreshes(), ",") != "r" || len(u["work@example.com"].Windows) != 1 {
+		t.Fatalf("first look: %v, refreshed %v", u, refreshes())
+	}
+
+	// The token fingerprint belongs to this machine, not a backup.
+	carried, err := CollectSignIns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := json.Marshal(carried); err != nil || strings.Contains(string(b), `"refreshGone"`) {
+		t.Fatalf("backup carried the local refusal mark or did not encode: %v", err)
+	}
+
+	// Neither the cache nor a recent keep-alive failure holds these back.
+	freshUsage()
+	if q := LoginUsage(ctx, "codex")[user]; q.Error != why || len(refreshes()) != 1 {
+		t.Errorf("quota after refusal: %q, refreshed %v, want r only once", q.Error, refreshes())
+	}
+	// A caller already waiting with a stale snapshot must check the
+	// sign-in under the same lock as the one that got the refusal.
+	before := len(refreshes())
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if q := loginQuota(ctx, Login{Agent: "codex", User: user}); q.Error != why {
+				t.Errorf("concurrent read: %q", q.Error)
+			}
+		})
+	}
+	wg.Wait()
+	if got := refreshes()[before:]; len(got) != 0 {
+		t.Errorf("concurrent reads retried a refused refresh token: %v", got)
+	}
+	before = len(refreshes())
+	rs := renewLogins(ctx, keepAliveEvery, keepAliveAtOnce)
+	if got := refreshes()[before:]; len(got) != 0 || len(rs) != 1 || rs[0].Err != "" || rs[0].Renewed {
+		t.Errorf("keep-alive took a turn for a refused refresh token: %v, %+v", got, rs)
+	}
+
+	// An explicit accounts refresh can still try it. Signing in again
+	// replaces the refused credential, leaving the other account active.
+	before = len(refreshes())
+	RenewLogins(ctx, 0)
+	if got := refreshes()[before:]; strings.Join(got, ",") != "r" {
+		t.Fatalf("explicit renewal: %v", got)
+	}
+	if using, err := addLogin(savedCodex(t, user, "acct-1", "r-new", true)); err != nil || using {
+		t.Fatalf("signed in again: using %v, %v", using, err)
+	}
+	freshUsage()
+	if q := LoginUsage(ctx, "codex")[user]; len(q.Windows) != 1 || q.Error != "" || codexLapsed(t)[user] != "" {
+		t.Fatalf("signed in again: %+v", q)
+	}
+	setSavedAccess(t, user, fakeJWT(map[string]any{"exp": 1}))
+	before = len(refreshes())
+	loginQuota(ctx, Login{Agent: "codex", User: user})
+	if got := refreshes()[before:]; strings.Join(got, ",") != "r-new" {
+		t.Errorf("new sign-in not renewed: %v", got)
+	}
+}
+
+// A previous lapse with no record of a permanent refusal, an endpoint
+// outage and an unclassified 401 don't stop the next renewal.
+func TestSavedCodexRefreshRetriesAfterHiccup(t *testing.T) {
+	const user = "me@example.com"
+	_, refreshes, _ := codexExpiredFakes(t, staleExpired, false)
+	if err := editSideLogin("codex", user, func(ls []savedLogin, i int) ([]savedLogin, error) {
+		ls[i].Lapsed = "old lapse"
+		return ls, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := Login{Agent: "codex", User: user}
+	good := codexTokenURL
+	for _, status := range []int{502, 401} {
+		fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		codexTokenURL = fake.URL
+		q := loginQuota(t.Context(), l)
+		fake.Close()
+		if q.Error == "" {
+			t.Fatalf("refresh got %d: no error", status)
+		}
+	}
+	codexTokenURL = good
+	if q := loginQuota(t.Context(), l); q.Error != "" || len(q.Windows) != 1 || strings.Join(refreshes(), ",") != "r" {
+		t.Fatalf("after the hiccup: %+v, refreshed %v", q, refreshes())
+	}
+}
+
+// A refusal that arrives after the user signs in again belongs to the
+// sign-in that was sent, not to the one now saved by that name.
+func TestSavedCodexRefreshKeepsNewSignIn(t *testing.T) {
+	const user = "me@example.com"
+	codexExpiredFakes(t, staleExpired, true)
+	next := savedCodex(t, user, "acct-1", "r-next", true)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if using, err := addLogin(next); err != nil || using {
+			t.Errorf("signed in again: using %v, %v", using, err)
+		}
+		w.WriteHeader(401)
+		w.Write([]byte(`{"error":{"code":"refresh_token_reused"}}`))
+	}))
+	defer fake.Close()
+	codexTokenURL = fake.URL
+	if q := loginQuota(t.Context(), Login{Agent: "codex", User: user}); q.Error == "" {
+		t.Fatal("no refusal")
+	}
+	if l := savedOf(t, "codex", user); l.Lapsed != "" || loginRefreshToken(l) != "r-next" {
+		t.Fatalf("the old refusal lapsed the new sign-in: %q", l.Lapsed)
+	}
+}
+
+// If the file is unreadable by the time the refusal arrives, the last
+// good copy must not be written back over a different sign-in.
+func TestSavedCodexRefreshKeepsUnreadLogins(t *testing.T) {
+	codexExpiredFakes(t, staleExpired, true)
+	const broken = `[{"agent":"codex",`
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := os.WriteFile(loginsPath(), []byte(broken), 0o600); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":"invalid_grant"}`))
+	}))
+	defer fake.Close()
+	codexTokenURL = fake.URL
+	if q := loginQuota(t.Context(), Login{Agent: "codex", User: "me@example.com"}); q.Error == "" {
+		t.Fatal("no refusal")
+	}
+	if b, err := os.ReadFile(loginsPath()); err != nil || string(b) != broken {
+		t.Fatalf("logins.json overwritten after a failed read: %v", err)
+	}
 }

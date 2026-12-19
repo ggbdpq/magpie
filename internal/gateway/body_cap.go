@@ -366,9 +366,17 @@ func (s *Server) capSent(p provider.Provider, to provider.Protocol, path string,
 // peekError is the first MiB of res's error body, res.Body left to read
 // it all again.
 func peekError(res *http.Response) []byte {
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	res.Body = readCloser{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+	b, _ := peekErrorBody(res)
 	return b
+}
+
+// peekErrorBody also says whether the body ended before the peek limit.
+// A prefix alone is not a vendor's whole refusal, even if it parses.
+func peekErrorBody(res *http.Response) ([]byte, bool) {
+	const limit = 1 << 20
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	res.Body = readCloser{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+	return b, err == nil && len(b) < limit
 }
 
 // overCap is a byte-cap refusal said as a 413 with what it is about: the

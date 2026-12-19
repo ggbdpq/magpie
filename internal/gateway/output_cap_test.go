@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,13 +23,14 @@ const ebaoCap = `{"detail":[{"type":"less_than_equal","loc":["body","max_tokens"
 const ebaoMost = 128000
 
 // replyCapped is an OpenAI-compatible upstream that answers a max_tokens
-// over most with ebaoCap, for the model named only (for every one, when it
-// names none), and answers otherwise.
+// over most with its refusal (ebaoCap by default) for the named model,
+// or for every model if none is named.
 type replyCapped struct {
-	most int
-	name string
-	mu   sync.Mutex
-	got  [][]byte
+	most    int
+	name    string
+	refusal func(http.ResponseWriter)
+	mu      sync.Mutex
+	got     [][]byte
 }
 
 func (c *replyCapped) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +45,10 @@ func (c *replyCapped) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(b, &q)
 	w.Header().Set("Content-Type", "application/json")
 	if q.MaxTokens > c.most && (c.name == "" || strings.HasSuffix(q.Model, c.name)) {
+		if c.refusal != nil {
+			c.refusal(w)
+			return
+		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		io.WriteString(w, ebaoCap)
 		return
@@ -112,6 +118,76 @@ func TestReplyLimitOverVendorsAskedAgainWithinIt(t *testing.T) {
 	}
 	if got := askedMax(t, calls[3]); got != 384000 {
 		t.Fatalf("the sibling asked %d, not 384000", got)
+	}
+}
+
+// MiniMax Code's 2013 is an error code, not the reply limit (#9525).
+// Ask twice through a direct Chat route: only the first turn needs a retry.
+func TestMiniMaxReplyLimit(t *testing.T) {
+	const refusal = "invalid params, model[MiniMax-M3.1-Flash] does not support max tokens > 524288 (2013)"
+	const ask = `{"model":"probe/MiniMax-M3.1-Flash","messages":[{"role":"user","content":"Say OK"}],"max_tokens":1048576}`
+	for _, tc := range []struct {
+		name, message string
+		want          int
+	}{
+		{"model limit", refusal, 524288},
+		{"escaped at the floor", strings.Replace(refusal, "> 524288", `\u003e 512`, 1), 512},
+		{"another model", strings.Replace(refusal, "MiniMax-M3.1-Flash", "MiniMax-M4", 1), 0},
+		{"already within it", strings.Replace(refusal, "524288", "1048576", 1), 0},
+		{"below the floor", strings.Replace(refusal, "524288", "511", 1), 0},
+		{"context", "context window has room for max tokens > 4096 only with a shorter prompt", 0},
+		{"balance", "your balance does not support max tokens > 8192 (2013)", 0},
+		{"request", refusal + " for this request", 0},
+		{"echo", "user said: " + refusal, 0},
+		{"422", refusal, 0},
+		{"malformed", refusal, 0},
+		{"read failed", refusal, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			up := &replyCapped{most: 524288, refusal: func(w http.ResponseWriter) {
+				out := `{"error":{"type":"invalid_request_error","message":"` + tc.message + `"}}`
+				status := http.StatusBadRequest
+				switch tc.name {
+				case "422":
+					status = http.StatusUnprocessableEntity
+				case "malformed":
+					out = out[:len(out)-1]
+				case "read failed":
+					w.Header().Set("Content-Length", "4096")
+				}
+				w.WriteHeader(status)
+				io.WriteString(w, out)
+			}}
+			srv := httptest.NewServer(up)
+			t.Cleanup(srv.Close)
+			if err := provider.Save(provider.Provider{ID: "probe", Name: "MiniMax Code", Key: "k", Models: []string{"MiniMax-M3.1-Flash"}, Chat: srv.URL + "/v1"}); err != nil {
+				t.Fatal(err)
+			}
+			gw := httptest.NewServer(New().Handler())
+			t.Cleanup(gw.Close)
+			status, want := 400, []int{1048576, 1048576}
+			if tc.name == "422" {
+				status = 422
+			}
+			if tc.want > 0 {
+				status, want = 200, []int{1048576, tc.want, tc.want}
+			}
+			for range 2 {
+				code, raw, err := postWhole(gw, strings.NewReader(ask))
+				if err != nil || code != status || code == 200 && !strings.Contains(raw, `"ok"`) {
+					t.Errorf("got %d %.400s (%v), want %d", code, raw, err, status)
+				}
+			}
+			var got []int
+			for _, call := range up.calls() {
+				got = append(got, askedMax(t, call))
+			}
+			t.Logf("upstream max_tokens: %v", got)
+			if !slices.Equal(got, want) {
+				t.Errorf("upstream max_tokens %v, want %v", got, want)
+			}
+		})
 	}
 }
 

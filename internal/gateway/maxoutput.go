@@ -486,22 +486,33 @@ func (s *Server) withinOutputCap(p provider.Provider, to provider.Protocol, mode
 	return withMaxOutput(to, body, n)
 }
 
+// miniMaxOutputCap names the model and its limit. Read the whole message:
+// a quote isn't a refusal, and the trailing 2013 is an error code (#9525).
+var miniMaxOutputCap = lazyre.New(`^invalid params, model\[([^\]\r\n]+)\] does not support max tokens > (\d{3,9}) \(2013\)$`)
+
 // refitOverOutput is forward's answer to res, a refusal of the reply limit
-// body asks for (outputFieldRefused): the limit the vendor says it takes
+// body asks for: the limit the vendor says it takes
 // is learned for p's model, and the request asked again within it, so a
 // turn asking for more than a custom provider's gateway takes is answered
 // instead of failed every time it comes.
 func (s *Server) refitOverOutput(ctx context.Context, p provider.Provider, to provider.Protocol, model, path string, body []byte, in http.Header, res *http.Response) (*http.Response, error) {
 	for range 2 {
-		if res.StatusCode < 400 || countsTokens(path) {
+		if !badRequest(res.StatusCode) || countsTokens(path) {
 			return res, nil
 		}
-		b := peekError(res)
+		b, whole := peekErrorBody(res)
 		asked := bodyOutput(to, body)
-		if asked <= 0 || !outputFieldRefused(res.StatusCode, b) {
+		if asked <= 0 {
 			return res, nil
 		}
-		n := statedOutputCap(b, asked)
+		var n int
+		if m := miniMaxOutputCap.FindStringSubmatch(provider.VendorWords(b)); m != nil {
+			if whole && res.StatusCode == http.StatusBadRequest && m[1] == topGet(body, "model").String() {
+				n = leastFigure([]byte(m[2]), asked)
+			}
+		} else if outputFieldRefused(res.StatusCode, b) {
+			n = statedOutputCap(b, asked)
+		}
 		if n <= 0 {
 			return res, nil
 		}

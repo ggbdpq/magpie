@@ -26,8 +26,10 @@ package gateway
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/yetone/magpie/internal/lazyre"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // noReplyErr is net/http's error for a request that got no reply, as
@@ -60,7 +62,19 @@ func noReply(status int, body []byte) bool {
 // unreached says c, a subscription account, failed with no reply from its
 // vendor's host (noReply): the way there failed, not the account.
 func unreached(c candidate, status int, body []byte) bool {
-	return c.p.Account != nil && noReply(status, body)
+	if c.p.Account == nil || status != http.StatusBadGateway {
+		return false
+	}
+	// A plugin's fetch can give Bun's refusal without net/http's method
+	// and URL (#9652). Only the whole message, not a relay quoting it.
+	const refused = "Unable to connect. Is the computer able to access the url?"
+	if c.p.IsPlugin() && bodyHas(body, refused) {
+		msg := strings.TrimPrefix(provider.VendorWords(body), c.p.Name+": ")
+		if msg == refused || msg == "ECONNREFUSED: "+refused {
+			return true
+		}
+	}
+	return noReply(status, body)
 }
 
 // wayOf is the way c's request goes: its provider (one host for all its

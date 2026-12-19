@@ -212,6 +212,55 @@ func TestNoReply(t *testing.T) {
 	}
 }
 
+// #9652: Qoder CN's plugin gave Bun's refusal without the method and URL.
+// A moment's retries of the same account, not a busy vendor's whole patience.
+func TestPluginRefusedConnectionIsUnreached(t *testing.T) {
+	const msg = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+	var asks atomic.Int32
+	movedFake(t, "qoder-cn", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		asks.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		io.WriteString(w, `{"error":{"message":"`+msg+`"}}`)
+	}))
+	s := New()
+	code, out := postAs(t, s, "", `{"model":"qoder-cn/fake-1","messages":[{"role":"user","content":"hi"}]}`)
+	tries := lastRoute(s).Tries
+	if code != 502 || !strings.Contains(out, msg) || asks.Load() != 1+lastRetries || len(tries) != 1+lastRetries {
+		t.Fatalf("%d after %d asks and %d tries, want an unreached host's %d asks: %s",
+			code, asks.Load(), len(tries), 1+lastRetries, out)
+	}
+	for _, x := range tries {
+		if x.Fail != failUnreached || x.Rest != nil && x.Rest.Until.After(time.Now()) {
+			t.Fatalf("the account didn't reach its host: %+v", x)
+		}
+	}
+}
+
+func TestPluginRefusedConnectionOnly(t *testing.T) {
+	fresh(t)
+	const msg = "Unable to connect. Is the computer able to access the url?"
+	p := provider.PluginForTest("fakeco", "fakeco")
+	p.Name = "FakeCo"
+	c := candidate{p: p}
+	// The host can also return the bare message, without the code.
+	for _, body := range [][]byte{[]byte(msg), magpieError("FakeCo: " + msg)} {
+		if got := failureOf(c, 502, body); got != failUnreached {
+			t.Errorf("plugin's own connect failure read as %q: %s", got, body)
+		}
+	}
+	for _, said := range []string{"Bad gateway", "ECONNREFUSED", "proxyconnect tcp: " + msg, "relay: " + msg} {
+		if unreached(c, 502, magpieError("FakeCo: "+said)) {
+			t.Errorf("not the plugin's own connect failure: %s", said)
+		}
+	}
+	body := magpieError("FakeCo: ECONNREFUSED: " + msg)
+	if unreached(c, 503, body) || unreached(candidate{p: provider.Provider{Name: "FakeCo", Key: "k"}}, 502, body) {
+		t.Error("another status or a key's relay read as an unreached plugin host")
+	}
+}
+
 // Only a subscription account's no reply is the way's, not the account's:
 // a key's provider (a relay whose host took no connection) rests as it
 // did, and a proxy that took no connection is still read as the proxy's.

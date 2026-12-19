@@ -219,7 +219,7 @@ func namesThing(v string) bool {
 	if u, n, ok := strings.Cut(v, ":"); ok && n != "" && strings.Trim(n, digits) == "" {
 		v = u
 	}
-	if uuidRe.MatchString(v) || digestRe.MatchString(v) || sriRe.MatchString(v) || slugRe.MatchString(v) || fileNameRe.MatchString(v) || modelName(v) {
+	if uuidRe.MatchString(v) || digestRe.MatchString(v) || sriRe.MatchString(v) || slugRe.MatchString(v) || fileNameRe.MatchString(v) || flywayRe.MatchString(v) || modelName(v) {
 		return true
 	}
 	return !strings.ContainsAny(v, " \t\n") && (strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~/") ||
@@ -258,7 +258,17 @@ var (
 	slugRe = lazyre.New(`^[a-z0-9][a-z0-9._@-]*(?:/[a-z0-9._@-]+)+$`)
 	// a file's name in lower case (make-icons.sh, run_all.py)
 	fileNameRe = lazyre.New(`^[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.[a-z][a-z0-9]{0,4}$`)
-	digestRe   = lazyre.New(`^(?i)(?:md5|sha-?(?:1|224|256|384|512)|blake2b?|blake3)[ :=-]+[0-9a-f]{32,128}$`)
+	// a database migration's name as Flyway writes one: a version (V42,
+	// V1.2.3) or none (a repeatable's R) before a double underscore, then
+	// the description and a file's extension (V42__261217_llm_gateway.sql,
+	// R__refresh_views.sql). The model took one for a secret, and it went
+	// as a made-up key of its shape (D12__614119_aws_afgnviu.bpq), so the
+	// agent read a broken file where the migration was, renamed it and
+	// opened an empty PR (#10616). A key has none of a file's name about
+	// it: the version's shape alone, with no extension
+	// (V42__261217_llm_gateway), is no file's name.
+	flywayRe = lazyre.New(`^[VUR](?:\d+(?:\.\d+)*)?__[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.[a-z][a-z0-9]{0,4}$`)
+	digestRe = lazyre.New(`^(?i)(?:md5|sha-?(?:1|224|256|384|512)|blake2b?|blake3)[ :=-]+[0-9a-f]{32,128}$`)
 	// a package's digest as a lock file pins it (Subresource Integrity:
 	// package-lock.json's and pnpm-lock.yaml's "integrity"), sha512- and
 	// the hash in base64, with the } or quote the model took in after it.

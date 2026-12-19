@@ -67,6 +67,60 @@ func TestMoreFileNamesAreNoEmail(t *testing.T) {
 	}
 }
 
+// A Flyway migration's name the local model took for a secret went as a
+// made-up key of its shape (V42__261217_llm_gateway.sql as
+// D12__614119_aws_afgnviu.bpq), and the agent read a broken file where the
+// migration was: it renamed the file, opened an empty PR, and the fake
+// name's pieces stand in its issue for good (#10616). A migration's name
+// names a file, as run_all.py does. A key the model takes is masked still,
+// and the version's shape alone, with no file's extension, is no file's
+// name either.
+func TestFlywayMigrationNameIsNoSecret(t *testing.T) {
+	Forget()
+	t.Cleanup(Forget)
+	const file = "V42__261217_llm_gateway.sql"
+	f := &fakeModel{values: map[string]string{file: "secret"}}
+	in := "wrote " + file + " and ran the migration"
+	if out, n := Mask(in, Options{Secrets: true, Shape: true, Model: f.find}); n != 0 || out != in {
+		t.Fatalf("the migration's name %q masked as the model's secret: %d: %q", file, n, out)
+	}
+
+	// masked once, the model's value is known and masked wherever it stands
+	// after: a path's part too, which modelFits lets go while it is unknown
+	p := "read apps/api/src/main/resources/db/migration/" + file
+	if out, n := Mask(p, Options{Secrets: true, Shape: true, Model: f.find}); n != 0 || out != p {
+		t.Fatalf("the migration's name in a path masked after: %d: %q", n, out)
+	}
+
+	f2 := &fakeModel{values: map[string]string{"R__refresh_views.sql": "secret"}}
+	in2 := "apply R__refresh_views.sql first"
+	if out, n := Mask(in2, Options{Secrets: true, Shape: true, Model: f2.find}); n != 0 || out != in2 {
+		t.Fatalf("the repeatable's name masked: %d: %q", n, out)
+	}
+
+	f3 := &fakeModel{values: map[string]string{"V1.2.3__add_index.sql": "secret"}}
+	in3 := "wrote V1.2.3__add_index.sql and ran it"
+	if out, n := Mask(in3, Options{Secrets: true, Shape: true, Model: f3.find}); n != 0 || out != in3 {
+		t.Fatalf("the dotted version's name masked: %d: %q", n, out)
+	}
+
+	// a key the model takes is masked still: a file's name is the only
+	// shape let go
+	f4 := &fakeModel{values: map[string]string{"Zx8kQ2mV9pLr4Tn7WdGj5": "secret"}}
+	in4 := "creds Zx8kQ2mV9pLr4Tn7WdGj5 in the vault"
+	if out, n := Mask(in4, Options{Secrets: true, Shape: true, Model: f4.find}); n != 1 || strings.Contains(unmarked(out), "Zx8kQ2mV9pLr4Tn7WdGj5") {
+		t.Fatalf("a key masked no more: %d: %q", n, out)
+	}
+
+	// no file's extension, no file's name: the version's shape alone is no
+	// let-go
+	f5 := &fakeModel{values: map[string]string{"V42__261217_llm_gateway": "secret"}}
+	in5 := "wrote V42__261217_llm_gateway and ran it"
+	if out, n := Mask(in5, Options{Secrets: true, Shape: true, Model: f5.find}); n != 1 || strings.Contains(unmarked(out), "V42__261217_llm_gateway") {
+		t.Fatalf("the version's shape alone let go: %d: %q", n, out)
+	}
+}
+
 // A file named after an address is the address's all the same: the
 // extension that made #3029's @2x.jpg a file's name doesn't make
 // alice.smith@acme.com.pdf no one's. Only a host with no domain before

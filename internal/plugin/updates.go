@@ -206,9 +206,12 @@ func writeUpdates(b []byte) error {
 func waitsNoMore(have map[string]Entry) func(Waiting) bool {
 	return func(w Waiting) bool {
 		e, ok := have[w.Package]
-		if ok && w.Git {
+		if !ok || e.Off || e.Spec != w.Spec {
+			return true
+		}
+		if w.Git {
 			have := GitCommit(e.Spec)
-			if e.Off || e.Spec != w.Spec || !SameCommit(have, w.Version) {
+			if !SameCommit(have, w.Version) {
 				return true
 			}
 			if head := GitHeadCached(e.Spec); head != "" && SameCommit(have, head) {
@@ -216,7 +219,13 @@ func waitsNoMore(have map[string]Entry) func(Waiting) bool {
 			}
 			return !GitBehind(e.Spec, w.Latest)
 		}
-		return !ok || e.Off || !update.Newer(w.Latest, Installed(e.Spec))
+		version := Installed(e.Spec)
+		if version == "" {
+			// A missing or unreadable package.json doesn't mean the
+			// update arrived. Keep the last look for this install.
+			version = w.Version
+		}
+		return !update.Newer(w.Latest, version)
 	}
 }
 
@@ -227,6 +236,25 @@ func installedNow() map[string]Entry {
 		have[Name(e.Spec)] = e
 	}
 	return have
+}
+
+// keepWaiting remembers a row's update when npm no longer answers.
+// The next successful check replaces it, as does settling an install.
+func keepWaiting(w Waiting) {
+	updatesMu.Lock()
+	defer updatesMu.Unlock()
+	u := readUpdates()
+	i := slices.IndexFunc(u.Waiting, func(x Waiting) bool { return !x.Git && x.Spec == w.Spec && x.Package == w.Package })
+	if i < 0 {
+		u.Waiting = append(u.Waiting, w)
+	} else if update.Newer(w.Latest, u.Waiting[i].Latest) {
+		u.Waiting[i] = w
+	} else {
+		return
+	}
+	if b, err := json.MarshalIndent(u, "", "  "); err == nil {
+		_ = writeUpdates(b)
+	}
 }
 
 // settleWaiting writes plugin-updates.json again without the updates that

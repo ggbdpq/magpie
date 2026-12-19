@@ -1502,9 +1502,8 @@ func Upgrade(ctx context.Context, name string) error {
 			return err
 		}
 		if Name(e.Spec) == name && !IsPath(e.Spec) {
-			// the version npm has now, not bun's "latest" (installAt);
-			// npm not answering, bun's as before
-			_, err := add(ctx, name, newestOf(ctx, name))
+			v, waiting := updateTarget(ctx, e)
+			_, err := addChecked(ctx, name, v, waiting)
 			return err
 		}
 	}

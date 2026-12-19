@@ -806,6 +806,11 @@ func (h *CheckHeld) Error() string { return h.Spec + " was not installed: " + h.
 func (h *CheckHeld) Unwrap() error { return h.Err }
 
 func add(ctx context.Context, spec, version string) (Entry, error) {
+	return addChecked(ctx, spec, version, "")
+}
+
+// addChecked checks a fallback install before replacing a pin in plugins.json.
+func addChecked(ctx context.Context, spec, version, waiting string) (Entry, error) {
 	spec = WithoutUser(strings.TrimSpace(spec))
 	if spec == "" {
 		return Entry{}, errors.New("no plugin given")
@@ -847,7 +852,7 @@ func add(ctx context.Context, spec, version string) (Entry, error) {
 			}
 		} else if err := refuseLatestTooNew(spec); err != nil {
 			return Entry{}, err
-		} else if err := install(ctx, spec); err != nil {
+		} else if err := installChecked(ctx, spec, waiting); err != nil {
 			return Entry{}, err
 		}
 	}
@@ -1009,9 +1014,9 @@ func Update(ctx context.Context) error {
 	for i, e := range es {
 		setUpdating(i, len(es))
 		if !IsPath(e.Spec) {
-			v := ""
+			var v, waiting string
 			if !IsGit(e.Spec) {
-				v = newestOf(ctx, Name(e.Spec))
+				v, waiting = updateTarget(ctx, e)
 			}
 			var err error
 			switch {
@@ -1027,6 +1032,8 @@ func Update(ctx context.Context) error {
 				}
 			case v != "":
 				err = installAt(ctx, Name(e.Spec), v)
+			case waiting != "":
+				err = installChecked(ctx, e.Spec, waiting)
 			default:
 				// a git one, or npm not answering: as its spec says
 				err = reinstall(ctx, e.Spec)
@@ -1309,7 +1316,11 @@ func Called(pkg, name string) bool {
 // downloading package manifest", five times in ten days). Between tries
 // installMu is free, and a ctx that ends gives the failure back.
 func install(ctx context.Context, spec string) error {
-	err := installOnce(ctx, spec)
+	return installChecked(ctx, spec, "")
+}
+
+func installChecked(ctx context.Context, spec, waiting string) error {
+	err := installOnce(ctx, spec, waiting)
 	for _, wait := range installAgainAfter {
 		if err == nil || !downloadCut(err) {
 			return err
@@ -1322,7 +1333,7 @@ func install(ctx context.Context, spec string) error {
 			return err
 		case <-t.C:
 		}
-		err = installOnce(ctx, spec)
+		err = installOnce(ctx, spec, waiting)
 	}
 	return err
 }
@@ -1355,7 +1366,7 @@ func downloadCut(err error) bool {
 var bunDownloadCut = lazyre.New(`(?m)^\s*error: [A-Za-z][A-Za-z0-9_]* downloading (?:package manifest|tarball) `)
 
 // installOnce is one try of install.
-func installOnce(ctx context.Context, spec string) error {
+func installOnce(ctx context.Context, spec, waiting string) error {
 	bun, err := Bun(ctx)
 	if err != nil {
 		return err
@@ -1427,6 +1438,11 @@ func installOnce(ctx context.Context, spec string) error {
 	if err != nil && !errors.Is(err, errDistPartial) && othersFailed(err, spec, want) {
 		log.Printf("plugins: %s installed; Bun couldn't install %s: %v", spec, strings.Join(failedOf(err), ", "), err)
 		err = nil
+	}
+	// An @latest that left the old version can still have changed a
+	// pin in package.json to a range, and rewritten bun.lock.
+	if err == nil && waiting != "" {
+		err = checkFallback(Name(spec), waiting)
 	}
 	if err != nil {
 		// nothing of a failed add stays: a dependency left in package.json
@@ -1545,6 +1561,44 @@ func plural(n int, unit string) string {
 		return "1 " + unit
 	}
 	return strconv.Itoa(n) + " " + unit + "s"
+}
+
+// updateTarget gives npm's answer now or, if there is none, what the
+// row or the last check offered. An old answer is only a check on what
+// Bun installed, never a version to ask Bun for (#6762).
+func updateTarget(ctx context.Context, e Entry) (version, waiting string) {
+	pkg := Name(e.Spec)
+	// A 404 replaces the row's last answer, so take it before the ask.
+	offered := InfoCached([]string{pkg})[pkg].Version
+	if v := newestOf(ctx, pkg); v != "" {
+		return v, ""
+	}
+	have := Installed(pkg)
+	if have == "" || update.Newer(offered, have) {
+		waiting = offered
+	}
+	for _, w := range PendingUpdates().Waiting {
+		if !w.Git && w.Package == pkg && w.Spec == e.Spec && (waiting == "" || update.Newer(w.Latest, waiting)) {
+			waiting = w.Latest
+		}
+	}
+	if !e.Off && have != "" && offered != "" && waiting == offered && InfoCached([]string{pkg})[pkg].Version == "" {
+		// Leave the 404 in the npm cache. The update the row offered
+		// still waits, even on a second click, until it is installed.
+		keepWaiting(Waiting{Spec: e.Spec, Package: pkg, Version: have, Latest: waiting})
+	}
+	return "", waiting
+}
+
+func checkFallback(pkg, waiting string) error {
+	got := Installed(pkg)
+	if got == "" {
+		return fmt.Errorf("couldn't check whether %s %s was installed", pkg, waiting)
+	}
+	if got != waiting && !update.Newer(got, waiting) {
+		return fmt.Errorf("%s is at %s, not %s: npm didn't confirm the latest version; check for updates again", pkg, got, waiting)
+	}
+	return nil
 }
 
 // newestOf is npm's newest version of the package, asked now, "" when npm

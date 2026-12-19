@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,11 +43,13 @@ func npmTarball(t *testing.T, name, version string) []byte {
 }
 
 // A registry of the package's versions, published at the times given,
-// npm's newest last: what bun and magpie both ask.
-func heldRegistry(t *testing.T, pkg string, published map[string]time.Time, newest string) {
+// npm's newest last: what bun and magpie both ask. The returned switch
+// makes just the /latest look fail, leaving the manifests Bun uses up.
+func heldRegistry(t *testing.T, pkg string, published map[string]time.Time, newest string) func(int32) {
 	t.Helper()
 	tarballs := map[string][]byte{}
 	var base string
+	var latestError atomic.Int32
 	fakeNPM(t, func(w http.ResponseWriter, r *http.Request) {
 		p, _ := url.PathUnescape(r.URL.Path)
 		if strings.HasPrefix(p, "/downloads/") {
@@ -58,6 +61,10 @@ func heldRegistry(t *testing.T, pkg string, published map[string]time.Time, newe
 			return
 		}
 		if p == "/"+pkg+"/latest" {
+			if code := latestError.Load(); code != 0 {
+				w.WriteHeader(int(code))
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]string{"name": pkg, "version": newest})
 			return
 		}
@@ -85,6 +92,7 @@ func heldRegistry(t *testing.T, pkg string, published map[string]time.Time, newe
 		tarballs[v] = npmTarball(t, pkg, v)
 	}
 	t.Setenv("BUN_CONFIG_REGISTRY", base+"/")
+	return latestError.Store
 }
 
 // An update bun won't install says why, and nothing says it was made
@@ -230,5 +238,143 @@ func TestUpdateAllUpdatesAPinnedPlugin(t *testing.T) {
 	}
 	if l := Load().Plugins; len(l) != 1 || l[0].Spec != pkg+"@2.0.0" || Installed(pkg) != "2.0.0" {
 		t.Fatalf("plugins = %+v at %s, want %s@2.0.0 kept", l, Installed(pkg), pkg)
+	}
+}
+
+// The last check found 0.2.32. When the next ask fails but Bun can
+// still install 0.2.30, neither button should call that an update (#6762).
+func TestUpdateWithTheNextVersionWaiting(t *testing.T) {
+	const pkg = "opencode-someones-auth"
+	for _, tc := range []struct {
+		name                  string
+		all, rowOnly, missing bool
+	}{
+		{"Update all", true, false, false},
+		{"Update all unable to read the installed version", true, false, true},
+		{"Update", false, false, false},
+		{"Update from the row before a check", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sandbox(t)
+			serveRegistry(t, nil)
+			failLatest := heldRegistry(t, pkg, map[string]time.Time{"0.2.30": time.Now().Add(-72 * time.Hour), "0.2.32": time.Now().Add(-time.Hour)}, "0.2.32")
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if _, err := Add(ctx, pkg+"@0.2.30"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.rowOnly {
+				if v := Info(ctx, []string{pkg})[pkg].Version; v != "0.2.32" {
+					t.Fatalf("the row offers %q, want 0.2.32", v)
+				}
+			} else {
+				if _, err := CheckUpdates(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if w := PendingUpdates().Waiting; len(w) != 1 || w[0].Latest != "0.2.32" {
+					t.Fatalf("waiting before the update = %+v, want 0.2.32", w)
+				}
+			}
+			before := depsNow()
+			if !before.ok || before.deps[pkg] != "0.2.30" {
+				t.Fatalf("before the update: %+v", before.deps)
+			}
+
+			// @latest would give 0.2.30 with this bunfig.
+			configs := []string{filepath.Join(os.Getenv("HOME"), ".bunfig.toml"), filepath.Join(os.Getenv("XDG_CONFIG_HOME"), ".bunfig.toml")}
+			for _, p := range configs {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("[install]\nminimumReleaseAge = 172800\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func() error { return Upgrade(ctx, pkg) }
+			failLatest(http.StatusServiceUnavailable)
+			if tc.rowOnly {
+				// A 404 takes the version out of the row's npm cache.
+				failLatest(http.StatusNotFound)
+			}
+			if tc.all {
+				// Only the check remains, as after the cache was cleared.
+				if err := os.Remove(npmCacheFile()); err != nil {
+					t.Fatal(err)
+				}
+				ReloadInfo()
+				if tc.missing {
+					// The last check still knows which update is waiting,
+					// even when Bun has to repair the installed package.
+					if err := os.Remove(filepath.Join(Target(pkg), "package.json")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				run = func() error { return Update(ctx) }
+			}
+			err := run()
+			t.Logf("latest unavailable: err=%v, installed=%s, plugins=%+v, waiting=%+v", err, Installed(pkg), Load().Plugins, PendingUpdates().Waiting)
+			if err == nil || !strings.Contains(err.Error(), "0.2.32") {
+				t.Errorf("got %v at %s, want an error naming 0.2.32", err, Installed(pkg))
+			}
+			if tc.rowOnly {
+				if InfoCached([]string{pkg})[pkg].Version != "" {
+					t.Fatal("a 404 still claims npm has the package")
+				}
+				if err := run(); err == nil || !strings.Contains(err.Error(), "0.2.32") {
+					t.Errorf("second 404: got %v at %s, want the same failed update", err, Installed(pkg))
+				}
+			}
+			if l := Load().Plugins; len(l) != 1 || l[0].Spec != pkg+"@0.2.30" || Installed(pkg) != "0.2.30" {
+				t.Errorf("after a failed update: %+v at %s, want 0.2.30 still pinned", l, Installed(pkg))
+			}
+			if after := depsNow(); !after.ok || after.deps[pkg] != before.deps[pkg] || !bytes.Equal(before.lock, after.lock) {
+				t.Errorf("after a failed update: dependencies %+v, lock changed: %v", after.deps, !bytes.Equal(before.lock, after.lock))
+			}
+			if w := PendingUpdates().Waiting; !tc.rowOnly && (len(w) != 1 || w[0].Latest != "0.2.32") {
+				t.Fatalf("waiting after the failed update = %+v, want 0.2.32", w)
+			}
+
+			// The row can still use Bun's @latest without a /latest answer.
+			// Update all needs an answer to move a pin.
+			if tc.all {
+				failLatest(0)
+			}
+			for _, p := range configs {
+				if err := os.Remove(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("hold removed: installed=%s, plugins=%+v, waiting=%+v", Installed(pkg), Load().Plugins, PendingUpdates().Waiting)
+			if l := Load().Plugins; len(l) != 1 || l[0].Spec != pkg+"@latest" || Installed(pkg) != "0.2.32" || len(PendingUpdates().Waiting) != 0 {
+				t.Fatalf("retried: %s, waiting %+v", Installed(pkg), PendingUpdates().Waiting)
+			}
+		})
+	}
+}
+
+// An unreadable installed version is not proof of an update, but a
+// different pin or an update for another package is not ours either.
+func TestUpdateWaitingFollowsTheInstalledSpec(t *testing.T) {
+	updatesSandbox(t)
+	const pkg = "opencode-someones-auth"
+	spec := pkg + "@0.2.30"
+	if err := save(List{Plugins: []Entry{{Spec: spec}}}); err != nil {
+		t.Fatal(err)
+	}
+	writeWaiting(t,
+		Waiting{Spec: pkg + "@0.2.29", Package: pkg, Version: "0.2.29", Latest: "0.2.33"},
+		Waiting{Spec: "other@latest", Package: "other", Version: "0.2.30", Latest: "0.2.34"},
+		Waiting{Spec: spec, Package: pkg, Version: "0.2.30", Latest: "0.2.32"},
+	)
+	for _, version := range []string{"", "0.2.30"} {
+		if version != "" {
+			installedAt(t, pkg, version)
+		}
+		if w := PendingUpdates().Waiting; len(w) != 1 || w[0].Latest != "0.2.32" {
+			t.Errorf("version %q: waiting %+v, want only this pin's 0.2.32", version, w)
+		}
 	}
 }

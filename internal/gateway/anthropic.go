@@ -109,7 +109,8 @@ type aRequest struct {
 		DeferLoading bool            `json:"defer_loading,omitempty"`
 		// an advisor's (advisor_20260301): the model it runs on
 		Model string `json:"model,omitempty"`
-		// a web_search tool's domain restrictions
+		// a web_search tool's call limit and domain restrictions
+		MaxUses        *int     `json:"max_uses,omitempty"`
 		AllowedDomains []string `json:"allowed_domains,omitempty"`
 		BlockedDomains []string `json:"blocked_domains,omitempty"`
 	} `json:"tools,omitempty"`
@@ -137,6 +138,33 @@ type aRequest struct {
 	Metadata   json.RawMessage `json:"metadata,omitempty"`
 	Speed      string          `json:"speed,omitempty"` // "fast": Claude's fast mode
 	Safeguards json.RawMessage `json:"safeguards,omitempty"`
+}
+
+// A pause or a user message of tool results alone continues the turn.
+// Direct searches in it count against max_uses, even failed searches;
+// those run from code execution do not carry over (#5186).
+func searchesThisTurn(a *aRequest) int {
+	n := 0
+	for i := len(a.Messages) - 1; i >= 0; i-- {
+		m := a.Messages[i]
+		content := trimJSON(m.Content)
+		if m.Role == "user" && !toolResultsOnly(content) {
+			break
+		}
+		if m.Role != "assistant" || len(content) == 0 || content[0] != '[' {
+			continue
+		}
+		eachElement(content, func(b []byte) bool {
+			if topGet(b, "type").Str == "server_tool_use" && topGet(b, "name").Str == "web_search" {
+				switch topGet(b, "caller").Get("type").Str {
+				case "", "direct":
+					n++
+				}
+			}
+			return true
+		})
+	}
+	return n
 }
 
 func parseAnthropic(body []byte) (*Request, error) {
@@ -623,6 +651,10 @@ func readAnthropicOpts(body []byte, clientMarks, facts, advised, keepServer, asS
 			// noted for those that can search by themselves
 			if strings.HasPrefix(t.Type, "web_search") {
 				r.WebSearch = true
+				if t.MaxUses != nil {
+					left := max(0, *t.MaxUses) - searchesThisTurn(&a)
+					r.searchesLeft = &left
+				}
 				if len(t.AllowedDomains) > 0 || len(t.BlockedDomains) > 0 {
 					r.WebSearchScoped = true
 				}
@@ -2901,7 +2933,7 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
 		e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index,
-			"content_block": searchResultBlock(id, ev.Hits)})
+			"content_block": searchResultBlock(id, ev.Hits, ev.Code)})
 		e.cite.hits = append(e.cite.hits, ev.Hits...)
 		e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 		e.index++
@@ -3018,7 +3050,7 @@ func renderAnthropic(res Result, model string) []byte {
 			id := "srvtoolu_" + newID()
 			content = append(content,
 				map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]any{"query": p.Text}},
-				searchResultBlock(id, p.Hits))
+				searchResultBlock(id, p.Hits, p.Name))
 			cite.hits = append(cite.hits, p.Hits...)
 		case Fetch:
 			id := fetchCardID()
@@ -3074,7 +3106,11 @@ func citedBlocks(c *citer, text string) []any {
 
 // searchResultBlock is a web_search_tool_result block of the pages a
 // search found.
-func searchResultBlock(id string, hits []Hit) map[string]any {
+func searchResultBlock(id string, hits []Hit, code string) map[string]any {
+	if code != "" {
+		return map[string]any{"type": "web_search_tool_result", "tool_use_id": id,
+			"content": map[string]string{"type": "web_search_tool_result_error", "error_code": code}}
+	}
 	results := []map[string]any{}
 	for _, h := range hits {
 		// never the searcher's encrypted_content: it is sealed for the

@@ -28,7 +28,7 @@ const (
 	ToolCall   Kind = "tool_call"
 	ToolResult Kind = "tool_result"
 	Thinking   Kind = "thinking"
-	Search     Kind = "web_search" // a web search run for the model: its query and hits
+	Search     Kind = "web_search" // a web search: its query and hits, or Name an error code
 	// Advice is Claude Code's advisor run by magpie for the model
 	// (advisor_serve.go): ID the call's, Text the advice, or Name an
 	// error_code and nothing in Text
@@ -435,6 +435,9 @@ type Request struct {
 	// WebSearchScoped is set when the client's web_search tool named
 	// allowed_domains or blocked_domains (search_deepseek.go).
 	WebSearchScoped bool
+	// searchesLeft caps searches magpie runs for a Messages client
+	// this turn. Nil when the client set no max_uses.
+	searchesLeft *int
 	// GoogleTools are Gemini's own tools other than googleSearch (which
 	// is WebSearch) that the client offered, each one tool object as
 	// Google spells it — {"urlContext":{}}, {"codeExecution":{}},
@@ -601,7 +604,7 @@ const (
 	KStop                       // Stop
 	KUsage                      // Usage
 	KError                      // Text
-	KSearch                     // Text (the query), Hits: a web search run for the model
+	KSearch                     // Text (query), Hits or Code: a web search for the model
 	KImage                      // Name (media type), Text (base64): an image the model made
 	// KThinkStart: a new block of reasoning begins (Anthropic's thinking
 	// block, a Responses reasoning item, ID its id): what follows is not
@@ -1099,7 +1102,7 @@ func (c *collector) add(ev Event) {
 		c.errVendor = ev.VendorCode
 	case KSearch:
 		c.closeTool()
-		c.res.Parts = append(c.res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits})
+		c.res.Parts = append(c.res.Parts, Part{Kind: Search, Text: ev.Text, Hits: ev.Hits, Name: ev.Code})
 	case KImage:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: Image, MediaType: ev.Name, Data: ev.Text})

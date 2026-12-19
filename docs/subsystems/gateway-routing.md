@@ -3709,6 +3709,13 @@ search is said as before. Covered by `TestSearchCitedAsAnthropics`
 `TestCitesOnlyTheWholeURL`. Responses and Chat replies carry no
 `url_citation` annotations yet.
 
+When magpie searches for a Messages client, the [web search tool's
+`max_uses`](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#max-uses)
+counts searches, not rounds. Each call spends a use, even in a parallel
+batch or on failure. Direct searches in the same turn count on resuming
+it. Excess calls get `max_uses_exceeded` without a search
+(`TestWebSearchMaxUses`, #5186).
+
 magpie searches for a model (`searchReply`) in at most `searchRounds` (6)
 rounds of calls. A search asked for after them is answered "No more
 searches: answer with what was found." (`searchLimitNote`), and a reply that

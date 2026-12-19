@@ -1537,7 +1537,7 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool, fetchName s
 	ours := func(name string) bool {
 		return name != "" && (name == tool || name == fetchName) || q.Advisor != "" && name == advisorTool
 	}
-	advised := 0 // the advisor's calls so far
+	advised, searched := 0, 0
 	for n := 1; ; n++ {
 		var col collector
 		mine, theirs, gap := false, false, said
@@ -1670,6 +1670,14 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool, fetchName s
 				}()
 				continue
 			}
+			// Count calls before starting them: several can be asked in
+			// one round, and a failed search spends a use too.
+			if q.searchesLeft != nil && searched >= *q.searchesLeft {
+				results[i] = Part{Kind: ToolResult, CallID: c.ID, Text: searchLimitNote, IsError: true}
+				searches[i] = Event{Kind: KSearch, Text: gjson.GetBytes(c.Args, "query").String(), Code: "max_uses_exceeded"}
+				continue
+			}
+			searched++
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

@@ -53,9 +53,10 @@ type Part struct {
 	Text string // text, thinking, or a tool result's output
 
 	// image or file
-	MediaType string
-	Data      string // base64
-	URL       string
+	MediaType   string
+	Data        string // base64
+	URL         string
+	geminiMedia gMediaOptions // stays with this part on a Gemini translation
 	// Detail is an image's detail as the client asked for it (low, high,
 	// auto, or Responses' original), which a Chat or Responses upstream
 	// is given back (chatDetail, responsesDetail)
@@ -516,9 +517,8 @@ type Request struct {
 	// responseFormat — which go on as they were sent when the request is
 	// built again for an upstream that speaks Gemini's own API (the Gemini
 	// one and Vertex AI, geminiRequest): left out, everything else the
-	// client asked was dropped (#3937). Code Assist's and Antigravity's
-	// envelope has no documented spelling of them, so they are not passed
-	// there.
+	// client asked was dropped (#3937). Only mediaResolution also goes
+	// into Code Assist's envelope, as Gemini CLI sends it (#6083).
 	GenConfig map[string]json.RawMessage
 	// Safeguards are the caller's safety context, opaque to the gateway.
 	Safeguards    json.RawMessage

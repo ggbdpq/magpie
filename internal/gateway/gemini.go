@@ -23,7 +23,22 @@ import (
 // The model is in the path, so the route handler folds it (and whether the
 // call streams) into the body before the shared request path sees it.
 
+// gMediaOptions are the controls on a Gemini media part, not the
+// request-wide mediaResolution (a level, in generationConfig). Gemini
+// CLI's code_assist/converter.ts keeps both (#6083).
+type gMediaOptions struct {
+	MediaResolution *struct {
+		Level string `json:"level,omitempty"`
+	} `json:"mediaResolution,omitempty"`
+	VideoMetadata *struct {
+		FPS         *float64 `json:"fps,omitempty"`
+		StartOffset string   `json:"startOffset,omitempty"`
+		EndOffset   string   `json:"endOffset,omitempty"`
+	} `json:"videoMetadata,omitempty"`
+}
+
 type gPart struct {
+	gMediaOptions
 	Text       string `json:"text,omitempty"`
 	Thought    bool   `json:"thought,omitempty"`
 	Signature  string `json:"thoughtSignature,omitempty"`
@@ -436,19 +451,8 @@ func parseGemini(body []byte) (*Request, error) {
 				msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: id, Name: fr.Name, Text: text, Images: images, IsError: isErr})
 				// a file no tool result can hold follows it in the same turn
 				msg.Parts = append(msg.Parts, files...)
-			case p.InlineData != nil:
-				if strings.HasPrefix(p.InlineData.MimeType, "image/") {
-					msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: p.InlineData.MimeType, Data: p.InlineData.Data})
-				} else {
-					msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: p.InlineData.MimeType, Data: p.InlineData.Data})
-				}
-			case p.FileData != nil:
-				if strings.HasPrefix(p.FileData.MimeType, "image/") {
-					msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: p.FileData.MimeType, URL: p.FileData.FileURI})
-				} else {
-					// Other protocols cannot carry Gemini file references as image URLs.
-					msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: p.FileData.MimeType, URL: p.FileData.FileURI})
-				}
+			case p.InlineData != nil || p.FileData != nil:
+				msg.Parts = append(msg.Parts, p.mediaPart())
 			case p.ExecutableCode != nil || p.CodeExecutionResult != nil:
 				// code Google's codeExecution ran, an earlier turn's,
 				// as the text a translated reply gave it (ranCode)
@@ -592,6 +596,20 @@ func geminiText(raw json.RawMessage) string {
 	return b.String()
 }
 
+// mediaPart is the inline or referenced media on a Gemini part.
+func (p gPart) mediaPart() Part {
+	part := Part{Kind: File, geminiMedia: p.gMediaOptions}
+	if d := p.InlineData; d != nil {
+		part.MediaType, part.Data = d.MimeType, d.Data
+	} else {
+		part.MediaType, part.URL = p.FileData.MimeType, p.FileData.FileURI
+	}
+	if strings.HasPrefix(part.MediaType, "image/") {
+		part.Kind = Image
+	}
+	return part
+}
+
 // functionResponseParts reads a functionResponse's own parts (Gemini 3's
 // multimodal function responses): its images go with the result, as the
 // other APIs' tool results carry them, and any other file (a PDF, audio)
@@ -602,10 +620,8 @@ func functionResponseParts(parts []gPart, text *string) (images, files []Part) {
 	for _, p := range parts {
 		var part Part
 		switch {
-		case p.InlineData != nil:
-			part = Part{MediaType: p.InlineData.MimeType, Data: p.InlineData.Data}
-		case p.FileData != nil:
-			part = Part{MediaType: p.FileData.MimeType, URL: p.FileData.FileURI}
+		case p.InlineData != nil || p.FileData != nil:
+			part = p.mediaPart()
 		case p.Text != "" && !p.Thought:
 			if strings.TrimSpace(*text) != "" {
 				*text += "\n\n"
@@ -615,11 +631,9 @@ func functionResponseParts(parts []gPart, text *string) (images, files []Part) {
 		default:
 			continue
 		}
-		if strings.HasPrefix(part.MediaType, "image/") {
-			part.Kind = Image
+		if part.Kind == Image {
 			images = append(images, part)
 		} else {
-			part.Kind = File
 			files = append(files, part)
 		}
 	}

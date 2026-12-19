@@ -143,3 +143,92 @@ func TestGeminiGenConfigDrawModelKeepsMagpiesModalities(t *testing.T) {
 		t.Errorf("a draw model was sent topK %s, want 40: %s", sent, got.body)
 	}
 }
+
+// Code Assist gets the media controls Gemini CLI carries, not the rest
+// of a Gemini client's generationConfig (#6083, handong66; #3937).
+func TestGeminiMediaConfig(t *testing.T) {
+	const model = "gemini-3.8-flash"
+	const ask = `{"contents":[{"role":"user","parts":[` +
+		`{"inlineData":{"mimeType":"video/mp4","data":"AAAA"},` +
+		`"videoMetadata":{"fps":8,"startOffset":"1s","endOffset":"3.5s"},` +
+		`"mediaResolution":{"level":"MEDIA_RESOLUTION_HIGH"}},` +
+		`{"text":"Describe the camera movement."}]}],` +
+		`"generationConfig":{"mediaResolution":"MEDIA_RESOLUTION_LOW","candidateCount":2,"topK":40}}`
+	check := func(t *testing.T, body []byte) {
+		t.Helper()
+		for key, want := range map[string]string{
+			"generationConfig.mediaResolution":   `"MEDIA_RESOLUTION_LOW"`,
+			"contents.0.parts.0.inlineData.data": `"AAAA"`,
+			"contents.0.parts.0.videoMetadata":   `{"fps":8,"startOffset":"1s","endOffset":"3.5s"}`,
+			"contents.0.parts.0.mediaResolution": `{"level":"MEDIA_RESOLUTION_HIGH"}`,
+		} {
+			if got := gjson.GetBytes(body, key).Raw; !sameConfig(got, want) {
+				t.Errorf("sent %s = %q, want %s: %s", key, got, want, body)
+			}
+		}
+		for _, key := range []string{"generationConfig.topK", "generationConfig.candidateCount",
+			"contents.0.parts.1.mediaResolution", "contents.0.parts.1.videoMetadata"} {
+			if gjson.GetBytes(body, key).Exists() {
+				t.Errorf("unexpected %s: %s", key, body)
+			}
+		}
+	}
+	t.Run("Gemini CLI", func(t *testing.T) {
+		r, err := parseGemini([]byte(ask))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := provider.Provider{ID: "gemini", Account: &provider.Account{Agent: "gemini"}}
+		check(t, []byte(gjson.GetBytes(codeAssistBody(p, r, model, nil), "request").Raw))
+		other := codeAssistBody(provider.PluginForTest("other", "other"), r, "claude-sonnet-4-5", nil)
+		if strings.Contains(string(other), "mediaResolution") || strings.Contains(string(other), "videoMetadata") {
+			t.Errorf("Gemini settings sent to a plugin's non-Gemini model: %s", other)
+		}
+	})
+	t.Run("Gemini plugin", func(t *testing.T) {
+		t.Setenv("FAKE_GEMINI_BASE", "https://relay.example/v1beta")
+		rec := &asksKept{}
+		pid := besideFake(t, "fakeco", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec.keep(r)
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, sse(saysGemini))
+		}))
+		for i, method := range []string{"generateContent", "streamGenerateContent?alt=sse"} {
+			code, body := post(t, "/v1beta/models/"+pid+"/"+model+":"+method, ask)
+			if code != http.StatusOK || !strings.Contains(body, "hello") {
+				t.Fatalf("%s: %d %s", method, code, body)
+			}
+			got, n := rec.last()
+			if n != i+1 {
+				t.Fatalf("%s: got %d vendor requests, want %d", method, n, i+1)
+			}
+			check(t, got.body)
+		}
+	})
+}
+
+func TestGeminiMediaConfigStaysWithItsPart(t *testing.T) {
+	const ask = `{"contents":[{"parts":[` +
+		`{"file_data":{"mime_type":"video/mp4","file_uri":"gs://example/clip"},` +
+		`"video_metadata":{"fps":0.5,"start_offset":"0s"},"media_resolution":{"level":"MEDIA_RESOLUTION_LOW"}},` +
+		`{"inline_data":{"mime_type":"image/png","data":"AAAA"},` +
+		`"media_resolution":{"level":"MEDIA_RESOLUTION_HIGH"},"video_metadata":{"fps":8}},` +
+		`{"inlineData":{"mimeType":"image/svg+xml","data":"AAAA"},"mediaResolution":{"level":"MEDIA_RESOLUTION_LOW"}}]}]}`
+	r, err := parseGemini([]byte(ask))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := buildVertex(r, "gemini-3.8-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := gjson.GetBytes(body, "contents.0.parts")
+	if parts.Get("0.fileData.fileUri").Str != "gs://example/clip" ||
+		!sameConfig(parts.Get("0.videoMetadata").Raw, `{"fps":0.5,"startOffset":"0s"}`) ||
+		parts.Get("0.mediaResolution.level").Str != "MEDIA_RESOLUTION_LOW" ||
+		parts.Get("1.mediaResolution.level").Str != "MEDIA_RESOLUTION_HIGH" ||
+		parts.Get("1.videoMetadata").Exists() || !parts.Get("2.text").Exists() ||
+		parts.Get("2.mediaResolution").Exists() || gjson.GetBytes(body, "generationConfig.mediaResolution").Exists() {
+		t.Errorf("media options did not stay with their own media: %s", body)
+	}
+}

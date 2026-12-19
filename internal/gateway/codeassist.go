@@ -548,6 +548,9 @@ func buildCodeAssistSent(r *Request, sent, agent string) []byte {
 	r = responseInstructions(r)
 	ag := agent == "antigravity"
 	vx := agent == "vertex"
+	// A plugin receives the unwrapped Gemini request. Its non-Gemini
+	// models need not accept Google's media settings.
+	media := agent == "gemini" || vx || agent == "plugin" && geminiNamed(sent)
 	at := "" // the level the id says it thinks at
 	if ag {
 		if _, l, ok := antigravityBaseOf(sent); ok {
@@ -596,10 +599,8 @@ func buildCodeAssistSent(r *Request, sent, agent string) []byte {
 					parts = append(parts, part)
 				}
 			case Image, File:
-				if p.Data != "" {
-					parts = append(parts, geminiInline(p.MediaType, p.Data))
-				} else if p.URL != "" {
-					parts = append(parts, map[string]any{"fileData": map[string]any{"mimeType": p.MediaType, "fileUri": p.URL}})
+				if part := geminiMediaPart(p, media); part != nil {
+					parts = append(parts, part)
 				}
 			case ToolCall:
 				names[p.ID] = p.Name
@@ -643,10 +644,8 @@ func buildCodeAssistSent(r *Request, sent, agent string) []byte {
 				// after a line saying whose it is.
 				var ims []map[string]any
 				for _, im := range p.Images {
-					if im.Data != "" {
-						ims = append(ims, geminiInline(im.MediaType, im.Data))
-					} else if im.URL != "" {
-						ims = append(ims, map[string]any{"fileData": map[string]any{"mimeType": im.MediaType, "fileUri": im.URL}})
+					if part := geminiMediaPart(im, media); part != nil {
+						ims = append(ims, part)
 					}
 				}
 				if ag && claude && len(ims) > 0 {
@@ -841,11 +840,38 @@ func buildCodeAssistSent(r *Request, sent, agent string) []byte {
 		// (#3820)
 		gen["imageConfig"] = r.ImageConfig
 	}
+	if level := r.GenConfig["mediaResolution"]; media && len(level) > 0 && level[0] == '"' {
+		// Gemini CLI sets this in toVertexGenerationConfig (#6083).
+		gen["mediaResolution"] = level
+	}
 	if len(gen) > 0 {
 		req["generationConfig"] = gen
 	}
 	b, _ := json.Marshal(map[string]any{"model": sent, "request": req})
 	return b
+}
+
+// geminiMediaPart keeps the client's settings beside the data they
+// describe, never on a note replacing an unreadable image.
+func geminiMediaPart(p Part, media bool) map[string]any {
+	var part map[string]any
+	switch {
+	case p.Data != "":
+		part = geminiInline(p.MediaType, p.Data)
+	case p.URL != "":
+		part = map[string]any{"fileData": map[string]any{"mimeType": p.MediaType, "fileUri": p.URL}}
+	default:
+		return nil
+	}
+	if media && part["text"] == nil {
+		if m := p.geminiMedia.MediaResolution; m != nil && m.Level != "" {
+			part["mediaResolution"] = m
+		}
+		if v := p.geminiMedia.VideoMetadata; v != nil && isVideo(p) {
+			part["videoMetadata"] = v
+		}
+	}
+	return part
 }
 
 // googleToolsFor are the client's Google tools (GoogleTools) the model

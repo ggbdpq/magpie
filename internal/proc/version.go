@@ -7,10 +7,82 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 )
+
+// VersionStamp identifies the program answering --version for both the
+// caller's cache and Version's failed probes. An empty stamp means unknown.
+func VersionStamp(bin string) (real, stamp string) {
+	real, err := RealPath(bin)
+	if err != nil {
+		real = bin
+	}
+	st, err := os.Stat(real)
+	if err != nil {
+		return "", ""
+	}
+	stamp = fmt.Sprint(real, st.Size(), st.ModTime().UnixNano())
+	// Pi's managed bin/pi stays put across upgrades (#9479). The launchers
+	// in pi.dev/install.sh and install.ps1 follow install/current-version.
+	switch filepath.Base(real) {
+	case "pi", "pi.cmd", "pi.ps1":
+	default:
+		return real, stamp
+	}
+	dir := filepath.Dir(real)
+	if filepath.Base(dir) != "bin" {
+		return real, stamp
+	}
+	install := filepath.Join(filepath.Dir(dir), "install")
+	read := func(name string) ([]byte, error) {
+		path := filepath.Join(install, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 64<<10 {
+			return nil, os.ErrInvalid
+		}
+		return os.ReadFile(path)
+	}
+	b, err := read("managed-install.json")
+	if os.IsNotExist(err) {
+		return real, stamp
+	}
+	var marker struct {
+		Kind, Layout  string
+		SchemaVersion int
+	}
+	if err != nil || json.Unmarshal(b, &marker) != nil {
+		return "", ""
+	}
+	if marker.Kind != "pi-managed-install" || marker.SchemaVersion != 1 || marker.Layout != "releases-v1" {
+		return real, stamp
+	}
+	current, err := read("current-version")
+	release := strings.TrimSpace(string(current))
+	if err != nil || release == "" {
+		return "", ""
+	}
+	if filepath.Base(real) == "pi" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		// install.sh reads one complete line and needs an executable.
+		// Otherwise its error names the missing path, version and all:
+		// not a version to keep, nor a failed probe to keep past a repair.
+		v, _, line := strings.Cut(string(current), "\n")
+		const allowed = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._+-"
+		if !line || v == "" || v == "." || v == ".." || strings.Trim(v, allowed) != "" {
+			return "", ""
+		}
+		if _, err := execLookPath(filepath.Join(install, "releases", v, "node_modules", ".bin", "pi")); err != nil {
+			return "", ""
+		}
+		release = v
+	}
+	return real, stamp + "\x00" + release
+}
 
 // Version is what the CLI at bin says its version is: the version in the
 // package.json of the npm package it is a file of, read rather than run,
@@ -21,12 +93,8 @@ import (
 // every few minutes put one up every time magpie's window opened. An npm
 // CLI isn't run at all: its package says the version its --version would.
 func Version(bin string) string {
-	real, err := RealPath(bin)
-	if err != nil {
-		real = bin
-	}
-	st, err := os.Stat(real)
-	if err != nil {
+	real, stamp := VersionStamp(bin)
+	if stamp == "" {
 		return ""
 	}
 	if v := npmVersion(real); v != "" {
@@ -35,7 +103,6 @@ func Version(bin string) string {
 	if v := shimVersion(real); v != "" {
 		return v
 	}
-	stamp := fmt.Sprint(real, st.Size(), st.ModTime().UnixNano())
 	versionsFailed.Lock()
 	failed := versionsFailed.m[bin] == stamp
 	versionsFailed.Unlock()

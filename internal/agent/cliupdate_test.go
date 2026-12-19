@@ -43,6 +43,75 @@ func TestNewerVersions(t *testing.T) {
 	}
 }
 
+// Pi's managed launcher stays put when an upgrade switches releases (#9479).
+func TestPiManagedVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script for pi")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin")
+	t.Setenv("PATH", bin)
+	root := filepath.Join(home, ".pi", "agent")
+	launcher := filepath.Join(root, "bin", "pi")
+	testenv.Program(t, launcher, `#!/bin/sh
+[ "$1" = --version ] || exit 1
+install="$HOME/.pi/agent/install"
+IFS= read -r v < "$install/current-version" || exit 1
+target="$install/releases/$v/node_modules/.bin/pi"
+if [ ! -x "$target" ]; then
+	echo "Managed Pi executable is missing: $target" >&2
+	exit 1
+fi
+exec "$target" "$@"
+`)
+	link(t, launcher, filepath.Join(bin, "pi"))
+	install := filepath.Join(root, "install")
+	writeFile(t, filepath.Join(install, "managed-install.json"), `{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}`)
+	current := filepath.Join(install, "current-version")
+	a := &Agent{ID: "pi", Bin: "pi"}
+	for _, v := range []string{"1.5.2", "1.8.0"} {
+		testenv.Program(t, filepath.Join(install, "releases", v, "node_modules", ".bin", "pi"), "#!/bin/sh\necho 'pi "+v+"'\n")
+		writeFile(t, current, v+"\n")
+		// Even the pointer's size and mtime can stay the same.
+		fixed := time.Unix(1700000000, 0)
+		if err := os.Chtimes(current, fixed, fixed); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.InstalledVersion(); got != v {
+			t.Errorf("managed Pi at %s: InstalledVersion = %q", v, got)
+		}
+	}
+	// The launcher's error gives the missing program's path, including
+	// its version. That's not an answer and mustn't hide a later repair.
+	writeFile(t, current, "1.9.0\n")
+	if got := a.InstalledVersion(); got != "" {
+		t.Errorf("missing Pi release: got %q", got)
+	}
+	target := filepath.Join(install, "releases", "1.9.0", "node_modules", ".bin", "pi")
+	testenv.Program(t, target, "#!/bin/sh\necho 'pi 1.9.0'\nexit 7\n")
+	if err := os.Chmod(target, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.InstalledVersion(); got != "" {
+		t.Errorf("non-executable Pi release: got %q", got)
+	}
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.InstalledVersion(); got != "1.9.0" {
+		t.Errorf("Pi executable again, nonzero with version: got %q", got)
+	}
+	writeFile(t, current, " 1.9.0\n")
+	if got := a.InstalledVersion(); got != "" {
+		t.Errorf("invalid release pointer: got %q", got)
+	}
+	writeFile(t, current, "\n")
+	if got := a.InstalledVersion(); got != "" {
+		t.Errorf("empty release pointer: still got %q", got)
+	}
+}
+
 // InstalledVersion asks the CLI on PATH itself (the library tells Pi 0.99's
 // own MCP by it), again once the binary changes, and "" when there is none.
 func TestInstalledVersion(t *testing.T) {

@@ -78,6 +78,56 @@ func TestVersionRunsOnce(t *testing.T) {
 	}
 }
 
+// A failed probe is retried only for a different managed release, not
+// for an unrelated current-version beside an ordinary CLI.
+func TestVersionPiManagedFailure(t *testing.T) {
+	old := runVersion
+	t.Cleanup(func() { runVersion = old })
+	for _, name := range []string{"pi", "pi.cmd", "pi.ps1", "other"} {
+		root := t.TempDir()
+		write := func(path, text string) string {
+			t.Helper()
+			path = filepath.Join(root, path)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
+		bin := write("bin/"+name, "")
+		calls := 0
+		runVersion = func(string) (string, error) { calls++; return "", nil }
+		write("install/current-version", "1.5.2")
+		Version(bin)
+		write("install/current-version", "1.8.0\n")
+		Version(bin)
+		if calls != 1 {
+			t.Fatalf("%s without marker: %d probes, want 1", name, calls)
+		}
+		for _, v := range []string{"1.8.0", "1.9.0"} {
+			if err := os.Chmod(write("install/releases/"+v+"/node_modules/.bin/pi", ""), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("install/managed-install.json", `{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}`)
+		Version(bin)
+		write("install/current-version", "1.8.0\r\n")
+		Version(bin)
+		runVersion = func(string) (string, error) { calls++; return "pi from CLI", nil }
+		write("install/current-version", "1.9.0\n")
+		got := Version(bin)
+		if name == "other" {
+			if calls != 1 || got != "" {
+				t.Errorf("unrelated CLI: %d probes, got %q", calls, got)
+			}
+		} else if calls != 3 || got != "pi from CLI" {
+			t.Errorf("%s after upgrade: %d probes, got %q, want 3 and CLI output", name, calls, got)
+		}
+	}
+}
+
 // npm on Windows installs cline as a cline.cmd shim beside node_modules,
 // not a link into it. Its version is read from the package the shim names,
 // so Cline isn't started, and so never gets to schedule its own npm install

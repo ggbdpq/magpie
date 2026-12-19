@@ -770,20 +770,13 @@ func (m *memo) expireAll() {
 
 var versions, latests memo
 
-// installedVersion is what the CLI at bin says its version is, asked again
-// only once the binary changes: the file its links and junctions lead to,
-// its size or its time (an update's release folder is a new path even where
-// the archive gave every version's binary the same time).
+// installedVersion asks again when the CLI changes, including when a
+// managed launcher starts a different release without changing itself.
 func installedVersion(bin string) string {
-	real, err := proc.RealPath(bin)
-	if err != nil {
-		real = bin
-	}
-	st, err := os.Stat(real)
-	if err != nil {
+	_, stamp := proc.VersionStamp(bin)
+	if stamp == "" {
 		return ""
 	}
-	stamp := fmt.Sprint(real, st.Size(), st.ModTime().UnixNano())
 	return versions.get(bin, stamp, 24*time.Hour, 10*time.Minute, func() (string, error) {
 		v := parseVersion(runVersion(bin))
 		if v == "" {

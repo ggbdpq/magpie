@@ -241,6 +241,15 @@ func ocCall(st *callFile, m ocMessage, dir string) (Call, bool) {
 		}
 		c.Reasoning = t.Reasoning
 	}
+	// OpenCode 2's provider stopped writing at streamed. The step can
+	// finish later (tool settlement); keep that time for the ledger,
+	// but not in the decode window (#10618).
+	if t := m.Time; st.Agent == "opencode" && c.Output > 0 && t.Created > 0 {
+		first, end := int64(t.FirstToken), int64(t.Streamed)
+		if t.Created < first && first < end && (t.Completed == 0 || end <= t.Completed) {
+			c.TTFT, c.Millis = first-t.Created, end-t.Created
+		}
+	}
 	if !c.Tokens.zero() {
 		return c, c.Model != ""
 	}

@@ -2036,6 +2036,14 @@ reporter's real wire files), `TestCodeBuddyCalls`, `TestWorkBuddyCalls*`,
 `TestPiCalls*` (Pi 1.1.0's and omp 18.9.1's own files) and
 `TestWSLSessionsListed`.
 
+OpenCode 2 records when the first output token arrived (`time.firstToken`)
+and when the provider finished writing (`time.streamed`). For a reply with
+output and both times in order, the wait and duration are measured from
+`time.created` to those two times. The step's `time.completed` still dates
+the call; waiting for tools after the stream ended is not decode time.
+An older reply without these measurements keeps its step duration and no
+first-token time (`TestOpenCodeCallsV2Timing`, #10618).
+
 WorkBuddy, WorkBuddy AI and CodeBuddy Code append JSONL replies, so their
 calls use `lineCallReaders`: only complete new lines are parsed, and an
 unfinished last line waits for its newline. `buddyCallCarry` keeps the last

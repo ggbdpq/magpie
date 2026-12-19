@@ -163,3 +163,42 @@ func TestOpenCodeIDStoredAsTextAndBlobIsListedOnce(t *testing.T) {
 	}
 	checkOCCalls(t, ocCalls(t))
 }
+
+func TestOpenCodeCallsV2Timing(t *testing.T) {
+	data, _ := setupMore(t)
+	db := ocMakeV2(t, filepath.Join(data, "opencode", "opencode.db"))
+	// The provider finished streaming 600 ms before the step settled.
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('msg_0005', ?, 'assistant', 9, 1790417000000, 1790417007000, ?)`,
+		ocMain, `{"model":{"id":"deepseek-v4.1-flash-free","providerID":"opencode"},"content":[],"tokens":{"input":100,"output":400},"time":{"created":1790417000000,"firstToken":1790417002400,"streamed":1790417006400,"completed":1790417007000}}`); err != nil {
+		t.Fatal(err)
+	}
+	// Incomplete or bad optional timing must not lose the old call or
+	// turn a tool wait into a measured decode window.
+	invalid := []struct {
+		id, field string
+		value     any
+	}{
+		{"missing", "$.time.streamed", nil},
+		{"zero", "$.time.firstToken", 0},
+		{"backwards", "$.time.streamed", int64(1790417001500)},
+		{"late", "$.time.streamed", int64(1790417007001)},
+		{"bad", "$.time.firstToken", "unknown"},
+		{"empty", "$.tokens.output", 0},
+	}
+	for i, tc := range invalid {
+		if _, err := db.Exec(`INSERT INTO session_message SELECT ?, session_id, type, ?, time_created, time_updated,
+			json_set(data, ?, ?) FROM session_message WHERE id = 'msg_0005'`, tc.id, 10+i, tc.field, tc.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs := ocCalls(t)
+	for _, tc := range invalid {
+		if c := cs[tc.id]; c.TTFT != 0 || c.Millis != 7000 || c.Input != 100 {
+			t.Errorf("%s: want the original call without a first token, got %+v", tc.id, c)
+		}
+	}
+	c := cs["msg_0005"]
+	if c.TTFT != 2400 || c.Millis != 6400 || c.Time.UnixMilli() != 1790417007000 || c.Output != 400 {
+		t.Fatalf("OpenCode v2: got TTFT %d ms, duration %d ms, completed %d, output %d; want 2400, 6400, 1790417007000, 400", c.TTFT, c.Millis, c.Time.UnixMilli(), c.Output)
+	}
+}

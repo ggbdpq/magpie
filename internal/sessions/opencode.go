@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,8 @@ import (
 // files, …}, with no parts of its own; an assistant's has model {id,
 // providerID, variant}, content (its text, reasoning and tools), cost,
 // tokens {input, output, reasoning, cache {read, write}} counted as before,
-// and time {created, completed} (packages/schema/src/session-message.ts,
+// and time {created, firstToken, streamed, completed}
+// (packages/schema/src/session-message.ts,
 // token-usage.ts). A compaction's data has its own tokens. On its first
 // start OpenCode 2 copies every old session into these tables
 // (packages/core/src/database/v1-migration.bun.ts, which records kv
@@ -78,6 +80,19 @@ type ocInfo struct {
 	} `json:"time"`
 }
 
+// ocOptionalTime is a millisecond timestamp. A bad optional measurement
+// leaves its time unknown, not the whole reply (and its tokens) unreadable.
+type ocOptionalTime int64
+
+func (v *ocOptionalTime) UnmarshalJSON(b []byte) error {
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		n = 0
+	}
+	*v = ocOptionalTime(n)
+	return nil
+}
+
 // ocMessage is a message, a JSON document in either store.
 type ocMessage struct {
 	ID   string `json:"id"`
@@ -95,8 +110,10 @@ type ocMessage struct {
 	// in OpenCode 2 {type, message}
 	Error json.RawMessage `json:"error,omitempty"`
 	Time  struct {
-		Created   int64 `json:"created"`
-		Completed int64 `json:"completed"`
+		Created    int64          `json:"created"`
+		FirstToken ocOptionalTime `json:"firstToken,omitempty"`
+		Streamed   ocOptionalTime `json:"streamed,omitempty"`
+		Completed  int64          `json:"completed"`
 	} `json:"time"`
 	Path *struct {
 		Cwd string `json:"cwd"`

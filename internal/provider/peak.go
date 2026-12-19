@@ -48,6 +48,19 @@ var peakBills = []peakBill{
 	// one price at every hour
 	{at: func(b string) bool { return HostOf(b) == "ollama.com" }, ids: []string{"ollama-cloud"}, peak: catalog.PeakOllama,
 		models: []string{"deepseek-v4.1-flash", "deepseek-v4-pro"}, tagged: true},
+	// Bailian's and the Qwen AI platform's China Token Plans (2026-12-14,
+	// https://help.aliyun.com/zh/model-studio/token-plan-personal-overview,
+	// https://platform.qianwenai.com/docs/token-plan/token-plan-usage-quota):
+	// the five DeepSeek models halved outside UTC+8 Monday to Friday
+	// 09:00–12:00 and 14:00–18:00, with weekends (makeup workdays included)
+	// and China's statutory holidays off-peak all day. Un-suffixed
+	// deepseek-v4-pro (April's flat release) and the international Token
+	// Plans (22:00–08:00 UTC+8 night offer) are not among them
+	{at: func(b string) bool {
+		h := HostOf(b)
+		return h == "token-plan.cn-beijing.maas.aliyuncs.com" || h == "token-plan.maas.qianwenaiapi.com"
+	}, ids: []string{"bailian-token-plan", "qwen-token-plan"}, peak: catalog.PeakDeepSeek,
+		models: []string{"deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731"}},
 }
 
 // PeakOf is the hours a call to model at p is billed double in, by the

@@ -2962,15 +2962,18 @@ func (r Pricer) Prices(s settings.Settings, model string) (list catalog.Price, l
 
 // priceCats are the catalogs listPrice prices p's models from
 // (priceCatalogsOf), and the same without the membership catalogs.
-// kimi is p.kimiCodeMember().
+// kimi is p.kimiCodeMember(). alibabaPlanCN is whether p is on one of the
+// China Token Plans whose catalogs ask Alibaba's Model Studio catalog,
+// whose list prices are the peak ones.
 type priceCats struct {
-	raw, priced []string
-	kimi        bool
+	raw, priced   []string
+	kimi          bool
+	alibabaPlanCN bool
 }
 
 func (p Provider) priceCatsOf() priceCats {
 	raw := p.priceCatalogsOf()
-	return priceCats{raw, priceCatalogs(raw), p.kimiCodeMember()}
+	return priceCats{raw, priceCatalogs(raw), p.kimiCodeMember(), slices.Contains(raw, "alibaba-token-plan-cn")}
 }
 
 // listPrice is ListPrice, and where it found the price.
@@ -3029,6 +3032,14 @@ func (p Provider) listPriceBase(c priceCats, model string) (catalog.Price, bool,
 	var buf [4]string
 	for _, m := range c.priceNames(buf[:0], model) {
 		if pr, ok := catalog.PricedBy(c.priced, m); ok {
+			if c.alibabaPlanCN && p.PeakOf(model) == catalog.PeakDeepSeek {
+				// models.dev's alibaba catalog is Model Studio international,
+				// which lists standard (peak) rates ($0.30/$1.20 for
+				// deepseek-v4.1-flash-1214, $0.44/$1.32 for
+				// deepseek-v4-flash-0731); on the China Token Plans the list
+				// price is the 50% off-peak half, doubled back in PeakDeepSeek
+				pr = pr.Times(1.0 / catalog.PeakFactor)
+			}
 			return pr, true, pricedCatalog
 		}
 		if pr, ok := makerListPrice(m); ok {

@@ -1410,9 +1410,21 @@ func canonicallyPriced(all map[string]mdProvider, at int, providers []string, b 
 		func(x *priceIndex) (*Price, bool) { p, ok := x.canon[b]; return p, ok },
 		func(x *priceIndex) (*Price, bool) { p, ok := x.canonDashed[dashed(b)]; return p, ok },
 		// and as the snapshot it is: models.dev says DeepSeek's deepseek-flash
-		// is deepseek/deepseek-v4.1-flash-1017, and the relays serve it as
-		// deepseek-v4.1-flash (Open Design's, Winnie7572 on X)
+		// is deepseek/deepseek-v4.1-flash-1017 (then -1214), and the relays
+		// serve it as deepseek-v4.1-flash (Open Design's, Winnie7572 on X) and
+		// under each dated snapshot at the same price
 		func(x *priceIndex) (*Price, bool) { p, ok := x.canonSnap[dashed(b)]; return p, ok },
+		func(x *priceIndex) (*Price, bool) {
+			sn, ok := rollingSnapshot(b)
+			if !ok {
+				return nil, false
+			}
+			if p, ok := x.canonSnap[sn]; ok {
+				return p, true
+			}
+			p, ok := x.canonDashed[sn]
+			return p, ok
+		},
 	} {
 		for _, pid := range providers {
 			if p, ok := by(priceIndexOf(all, at, pid)); ok && p != nil {
@@ -1479,8 +1491,18 @@ func madeByOf(all map[string]mdProvider, at int, b string) *madeBy {
 					continue
 				}
 				maker = strings.ToLower(maker)
+				c := bareID(m.Canonical)
 				add(bareID(key), maker, pid)
-				add(bareID(m.Canonical), maker, pid)
+				add(c, maker, pid)
+				// and as the snapshot its rolling stem is: DeepSeek's
+				// deepseek-flash is deepseek/deepseek-v4.1-flash-1017 (then
+				// -1214), one price the family rolls to, so a request under
+				// the stem or an older snapshot is still the maker's own
+				// (rollingSnapshot: no other family rolls, V4 Pro's -0423
+				// keeps its April price)
+				if sn, ok := rollingSnapshot(c); ok {
+					add(sn, maker, pid)
+				}
 			}
 		}
 		for _, x := range by {
@@ -1492,7 +1514,27 @@ func madeByOf(all map[string]mdProvider, at int, b string) *madeBy {
 	if x := makerOwners.by[b]; x != nil {
 		return x
 	}
-	return makerOwners.by[dashed(b)]
+	if x := makerOwners.by[dashed(b)]; x != nil {
+		return x
+	}
+	if sn, ok := rollingSnapshot(b); ok {
+		return makerOwners.by[sn]
+	}
+	return nil
+}
+
+// rollingSnapshot is the undated dashed stem of b when its maker sells every
+// dated snapshot under one rolling entry while models.dev moves that entry's
+// canonical_model_id to the newest date: DeepSeek's deepseek-flash moved from
+// deepseek/deepseek-v4.1-flash-1017 to -1214 while Token Plans serve both at
+// DeepSeek's one price and Mistral resells -1017 at twice it. DeepSeek V4 Pro
+// is not one: -0813 cut the price of April's -0423.
+func rollingSnapshot(b string) (string, bool) {
+	d := dashed(b)
+	if sn := snapshotOf(d); sn != d && sn == "deepseek-v4-1-flash" {
+		return sn, true
+	}
+	return "", false
 }
 
 // MakerPriced is the list price the model's own maker gives it: priced by

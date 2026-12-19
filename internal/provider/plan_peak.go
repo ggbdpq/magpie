@@ -32,11 +32,17 @@ import (
 //     to 04:00 and 06:00 to 10:00 UTC, Monday to Friday) the same credits
 //     buy about half as many requests.
 //     https://commandcode.ai/docs/resources/pricing-limits
+//   - Bailian's and the Qwen AI platform's China Token Plans (2026-12-14),
+//     their five discounted DeepSeek models (peakBills): outside DeepSeek's
+//     peak hours (09:00 to 12:00 and 14:00 to 18:00 UTC+8 on non-holiday
+//     weekdays) each call spends half as many Credits.
+//     https://help.aliyun.com/zh/model-studio/token-plan-personal-overview,
+//     https://platform.qianwenai.com/docs/token-plan/token-plan-usage-quota
 //
 // Not rules: MiniMax's off-peak offer (23:00 to 09:00 UTC+8, a call
 // counted at 0.5x) holds only in its own MiniMax Code app
-// (https://platform.minimax.io/docs/m-plan/off-peak-offer); Kimi Code's,
-// Volcengine Ark's and Alibaba Cloud's plans name no hours.
+// (https://platform.minimax.io/docs/m-plan/off-peak-offer); Kimi Code's
+// and Volcengine Ark's plans name no hours.
 
 // planPeakTime is the clock the GLM Coding Plan's hours are told in:
 // Singapore and China's time, UTC+8 all year.
@@ -88,7 +94,7 @@ func (p Provider) PlanPeakUntil(model string, t time.Time) time.Time {
 	switch {
 	case glmCodingPlan(p):
 		in = glmPeakAt
-	case cmp.Or(p.Preset, p.ID) == CommandCodePlanID:
+	case cmp.Or(p.Preset, p.ID) == CommandCodePlanID, chinaAlibabaTokenPlan(p):
 		k := p.PeakOf(model)
 		if k == "" {
 			return time.Time{}
@@ -107,4 +113,32 @@ func (p Provider) PlanPeakUntil(model string, t time.Time) time.Time {
 		end = end.Add(time.Hour)
 	}
 	return end
+}
+
+// chinaAlibabaTokenPlan is whether p is on Bailian's or the Qwen AI
+// platform's China Token Plan, told by its own host first and by its preset
+// or id only when no URL is set.
+func chinaAlibabaTokenPlan(p Provider) bool {
+	var hasURL bool
+	for _, u := range [...]string{p.Chat, p.Responses, p.Anthropic} {
+		if strings.TrimSpace(u) == "" || strings.HasPrefix(u, pluginBase) {
+			continue
+		}
+		hasURL = true
+		if !strings.Contains(u, "token-plan.") {
+			continue
+		}
+		switch HostOf(u) {
+		case "token-plan.cn-beijing.maas.aliyuncs.com", "token-plan.maas.qianwenaiapi.com":
+			return true
+		}
+	}
+	if hasURL {
+		return false
+	}
+	switch cmp.Or(p.Preset, p.ID) {
+	case "bailian-token-plan", "qwen-token-plan":
+		return true
+	}
+	return false
 }

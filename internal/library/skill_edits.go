@@ -14,6 +14,7 @@ package library
 // with the backups, as an agent's own skill is.
 
 import (
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -23,12 +24,22 @@ import (
 	"time"
 )
 
-// blocked is whether the copy at p is one takeEdits couldn't scan. With
+// blocked is whether this sync couldn't read the entry at p. With
 // none, which is nearly always, p isn't followed: a sync asked for each
 // skill in each agent, and following every one was seconds of a click on
 // Windows (zysicyj on X).
 func (l *Library) blocked(p string) bool {
-	return len(l.blockedSkills) > 0 && l.blockedSkills[realDir(p)]
+	return len(l.blockedSkills) > 0 && (l.blockedSkills[p] || l.blockedSkills[realDir(p)])
+}
+
+// Keep the entry too. A link that couldn't be read may resolve to a
+// different path by the next step of this sync.
+func (l *Library) blockSkill(p string) {
+	if l.blockedSkills == nil {
+		l.blockedSkills = map[string]bool{}
+	}
+	l.blockedSkills[p] = true
+	l.blockedSkills[realDir(p)] = true
 }
 
 // takeEdits takes into the library the newest edit made in an agent's copy
@@ -36,10 +47,34 @@ func (l *Library) blocked(p string) bool {
 func (l *Library) takeEdits(targets []*Target, res *Result) {
 	failed := func(agent, name, p string, err error) {
 		res.fail(agent, "skill:"+name, err)
-		if l.blockedSkills == nil {
-			l.blockedSkills = map[string]bool{}
+		l.blockSkill(p)
+	}
+	// Hold an unreadable shared copy before its holder replaces it
+	// or the router replaces Codex's link with a stub.
+	if a := l.Applied["codex"]; a != nil {
+		for _, name := range a.SharedLinks {
+			p := filepath.Join(codexDir(), "skills", name)
+			q := filepath.Join(sharedSkillsDir(), name)
+			// If Readlink failed, neither forget this link nor replace its copy.
+			own, sure := lookAt(p)
+			if !sure {
+				failed("codex", name, p, fmt.Errorf("cannot inspect %s", p))
+				l.blockSkill(q)
+				continue
+			}
+			if !own.link || !samePlace(own.to, q) {
+				continue
+			}
+			e, sure := lookAt(q)
+			if !sure {
+				failed("codex", name, q, fmt.Errorf("cannot inspect %s", q))
+				l.blockSkill(p)
+			} else if e.there && !e.link {
+				if _, err := copyMark(q, name); err != nil && !os.IsNotExist(err) {
+					failed("codex", name, q, err)
+				}
+			}
 		}
-		l.blockedSkills[realDir(p)] = true
 	}
 	for _, s := range l.Skills {
 		lib := realDir(skillDir(s.Name))

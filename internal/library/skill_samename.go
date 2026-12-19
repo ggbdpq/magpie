@@ -53,7 +53,7 @@ func sameNameSkills(l *Library) []SameNameSkill {
 			if _, err := os.Lstat(p); err != nil {
 				continue
 			}
-			if ours(p, s.Name) || routerOurs(p) || l.blocked(p) {
+			if l.ownsSkill(p, s.Name) || routerOurs(p) || l.blocked(p) {
 				continue
 			}
 			r := realDir(p)

@@ -318,19 +318,25 @@ func ours(p, name string) bool {
 	if err != nil || linkEntry(fi) {
 		return false
 	}
-	if fi.IsDir() {
-		b, err := os.ReadFile(filepath.Join(p, marker))
-		if err != nil {
-			return false
-		}
-		line, _, _ := strings.Cut(string(b), "\n")
-		from, ok := strings.CutPrefix(strings.TrimSpace(line), "copied from ")
-		from = strings.TrimSuffix(from, " by magpie, and copied again when it changes")
-		// A renamed folder can also be another library skill's name.
-		from = filepath.FromSlash(strings.ReplaceAll(from, "\\", "/"))
-		return ok && samePlace(filepath.Base(from), name)
+	if !fi.IsDir() {
+		return false
 	}
-	return false
+	ok, _ := copyMark(p, name)
+	return ok
+}
+
+// copyMark distinguishes a missing mark from one that can't be read.
+func copyMark(p, name string) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(p, marker))
+	if err != nil {
+		return false, err
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	from, ok := strings.CutPrefix(strings.TrimSpace(line), "copied from ")
+	from = strings.TrimSuffix(from, " by magpie, and copied again when it changes")
+	// A renamed folder can also be another library skill's name.
+	from = filepath.FromSlash(strings.ReplaceAll(from, "\\", "/"))
+	return ok && samePlace(filepath.Base(from), name), nil
 }
 
 // marked is whether p is a folder holding magpie's mark, whichever
@@ -925,6 +931,37 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 		defer l.placeRouter(t, sharers, routed, slash, a, res)
 	}
 	var mine []string
+	// A link that takeEdits could read can fail here, after the lock
+	// was let go. Leave an unreadable entry as it was, including whose
+	// it is: forgetting a shared link strands it when its copy goes.
+	owner := func(p, name string) (oursHere, leave bool) {
+		if ownToo && !isShared && t.Store == "" {
+			e, sure := lookAt(p)
+			if !sure {
+				res.fail(id, "skill:"+name, fmt.Errorf("cannot inspect %s", p))
+				l.blockSkill(p)
+				if slices.Contains(a.Skills, name) && !slices.Contains(mine, name) {
+					mine = append(mine, name)
+				}
+				delete(routed, name)
+				delete(slash, name)
+				return false, true
+			}
+			// A link the user put there to the same shared copy
+			// isn't an identical copy to set aside for the library's.
+			if e.link {
+				to := e.to
+				if !filepath.IsAbs(to) {
+					to = filepath.Join(filepath.Dir(p), to)
+				}
+				if samePlace(to, filepath.Join(sharedSkillsDir(), name)) {
+					via := filepath.IsAbs(e.to) && slices.Contains(a.SharedLinks, name)
+					return via, !via
+				}
+			}
+		}
+		return ours(p, name), false
+	}
 	for _, name := range a.Skills {
 		s := l.skill(name)
 		p := skillPath(t, name)
@@ -947,7 +984,10 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 			mine = append(mine, name)
 			continue
 		}
-		if wanted(s) && !inShared(s) && !routed[name] || !ours(p, name) {
+		if wanted(s) && !inShared(s) && !routed[name] {
+			continue
+		}
+		if owned, _ := owner(p, name); !owned {
 			continue
 		}
 		if err := unlink(p); err != nil {
@@ -1039,9 +1079,13 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 			}
 			continue
 		}
+		owned, leave := owner(p, s.Name)
+		if leave {
+			continue
+		}
 		// the folder the library's skill links to is there already: one
 		// brought in from ~/.agents/skills, which stays where it is
-		if ours(p, s.Name) || realDir(p) == realDir(skillDir(s.Name)) {
+		if owned || realDir(p) == realDir(skillDir(s.Name)) {
 			mine = append(mine, s.Name)
 			// an old copy a previous swap couldn't remove is tried again
 			if ours(p, s.Name) {
@@ -1074,7 +1118,7 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 				}
 				again = !current
 			}
-			if ours(p, s.Name) && again {
+			if l.ownsSkill(p, s.Name) && again {
 				if err := copyInAs(p, s.Name, as); err != nil {
 					res.fail(id, "skill:"+s.Name, err)
 				} else {
@@ -1135,6 +1179,98 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 		res.changed(id)
 	}
 	a.Skills = mine
+	if !ownToo || isShared || t.Gone || t.Store != "" {
+		return
+	}
+	var viaShared []string
+	for _, name := range mine {
+		via, want := slices.Contains(a.SharedLinks, name), !cp && alsoOwn(l.skill(name))
+		if !via && !want {
+			continue
+		}
+		now, err := l.syncOwnLink(skillPath(t, name), name, via, want)
+		if err != nil {
+			res.fail(id, "skill:"+name, err)
+		} else if now != via {
+			res.changed(id)
+		}
+		if now {
+			viaShared = append(viaShared, name)
+		}
+	}
+	a.SharedLinks = viaShared
+}
+
+// ownsSkill includes Codex's link to the shared copy (#10559), even
+// after sweepShared has taken the copy out. A user's link to that same
+// folder isn't magpie's: remember only the links magpie put there.
+func (l *Library) ownsSkill(p, name string) bool {
+	if ours(p, name) {
+		return true
+	}
+	a := l.Applied["codex"]
+	if a == nil || !slices.Contains(a.SharedLinks, name) || !samePlace(p, filepath.Join(codexDir(), "skills", name)) {
+		return false
+	}
+	to, ok := linkTarget(p)
+	return ok && samePlace(to, filepath.Join(sharedSkillsDir(), name))
+}
+
+// syncOwnLink points Codex's link at the same folder Codex reads in
+// ~/.agents/skills. The copy is made first (syncSteps); use it only
+// when it holds the library's files. Work needs the link either way.
+func (l *Library) syncOwnLink(p, name string, via, want bool) (bool, error) {
+	q := filepath.Join(sharedSkillsDir(), name)
+	e, sure := lookAt(p)
+	target, known := lookAt(q)
+	if l.blocked(p) || l.blocked(q) {
+		return via, nil
+	}
+	if !sure {
+		return via, fmt.Errorf("cannot inspect %s", p)
+	}
+	if !known {
+		return via, fmt.Errorf("cannot inspect %s", q)
+	}
+	via = via && e.link && samePlace(e.to, q)
+	if !e.link || !via && !samePlace(e.to, skillDir(name)) {
+		return false, nil
+	}
+	want = want && target.there && !target.link
+	if want {
+		marked, err := copyMark(q, name)
+		if err != nil && !os.IsNotExist(err) {
+			return via, err
+		}
+		want = marked
+	}
+	if want {
+		h := l.libHash(name)
+		if h == "" {
+			return via, nil
+		}
+		var err error
+		want, err = copyHolds(q, h, "", l.untouched[q])
+		if err != nil {
+			return via, err
+		}
+	}
+	if via == want {
+		return via, nil
+	}
+	if err := os.Remove(p); err != nil {
+		return via, err
+	}
+	if want {
+		if err := dirLink(q, p); err == nil {
+			return true, nil
+		} else if runtime.GOOS != "windows" {
+			return false, errors.Join(err, link(p, name))
+		}
+	}
+	// The shared copy is gone or can't be linked: the usual link to the
+	// library or, on Windows without the right to link, a marked copy.
+	return false, link(p, name)
 }
 
 // sweepShared takes magpie's own entries out of ~/.agents/skills once no
@@ -2796,7 +2932,7 @@ func removeSkillHow(l *Library, name, stamp string, giveBack bool) (*Problem, er
 	puttingBack := giveBack && canPutBack(s)
 	if puttingBack {
 		var err error
-		if back, err = putBack(s); err != nil {
+		if back, err = putBack(l, s); err != nil {
 			return nil, err
 		}
 	}
@@ -2931,7 +3067,7 @@ func takeLibrary(l *Library, ss []*Skill, t *Target) error {
 	for _, s := range ss {
 		name := s.Name
 		p := skillPath(t, name)
-		if _, err := os.Lstat(p); err == nil && !ours(p, name) && realDir(p) != realDir(skillDir(name)) {
+		if _, err := os.Lstat(p); err == nil && !l.ownsSkill(p, name) && realDir(p) != realDir(skillDir(name)) {
 			if _, err := setAside(t.Agent.ID, p); err != nil {
 				return err
 			}
@@ -3440,7 +3576,7 @@ func canPutBack(s *Skill) bool {
 // place go first. Something of the user's in the folder's old place now
 // leaves it all as it is (false): the skill is removed as any other is.
 // One in an agent's entry is left as it is.
-func putBack(s *Skill) (bool, error) {
+func putBack(l *Library, s *Skill) (bool, error) {
 	h, name := s.Home, s.Name
 	lib := skillDir(name)
 	clear := func(p string) (bool, error) {
@@ -3449,7 +3585,7 @@ func putBack(s *Skill) (bool, error) {
 		} else if err != nil {
 			return false, err
 		}
-		if !ours(p, name) {
+		if !l.ownsSkill(p, name) {
 			return false, nil
 		}
 		return true, unlink(p)

@@ -160,8 +160,8 @@ type Library struct {
 	// untouched are the agents' copies takeEdits found unchanged since
 	// magpie made them, for the sync not to look through them again
 	untouched map[string]bool
-	// blockedSkills are copies takeEdits couldn't scan, kept in place for
-	// this sync rather than replaced or removed. Keys are physical paths.
+	// blockedSkills are copies or links the sync couldn't read, kept in place for
+	// this sync rather than replaced or removed. Keys are entry and physical paths.
 	blockedSkills map[string]bool
 	// stored are the skills this sync made sure of in a WSL distro's
 	// store, by path (storeSkill), with what went wrong
@@ -235,6 +235,9 @@ type Applied struct {
 	// there is the user's
 	Managed []string `json:"managed,omitempty"`
 	Skills  []string `json:"skills,omitempty"`
+	// SharedLinks are the skills linked to magpie's shared copies. A
+	// link into ~/.agents/skills by itself may be the user's.
+	SharedLinks []string `json:"sharedLinks,omitempty"`
 	// ToolsOff are, for each server, the tools magpie put in the list its
 	// entry has of those the agent leaves out; ToolRules the rules beside
 	// the servers magpie added to leave tools out (Claude Code's deny

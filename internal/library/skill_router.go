@@ -311,7 +311,7 @@ func (l *Library) routedFor(t *Target, sharers []string, cp bool, inShared func(
 		if l.blocked(q) {
 			continue
 		}
-		if _, err := os.Lstat(q); err == nil && !ours(q, s.Name) && !routerOurs(q) && realDir(q) != realDir(skillDir(s.Name)) {
+		if _, err := os.Lstat(q); err == nil && !l.ownsSkill(q, s.Name) && !routerOurs(q) && realDir(q) != realDir(skillDir(s.Name)) {
 			continue
 		}
 		out[s.Name] = true

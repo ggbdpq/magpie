@@ -325,6 +325,10 @@ func Sync() (*Result, error) {
 		if err != nil {
 			return err
 		}
+		// Keep copies takeEdits couldn't read throughout this sync.
+		if memo != nil {
+			l.blockedSkills = memo.blockedSkills
+		}
 		if memo != nil && mu.held == heldAt+1 {
 			l.hashes, l.untouched = memo.hashes, memo.untouched
 		}

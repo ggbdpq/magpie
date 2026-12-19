@@ -14,13 +14,13 @@ import (
 // and week fresh with no reset told; B is at 8% of its five hours
 // (renewing in 3.5h), 22% of its week (69h) and 63% of its month (18
 // days). A month's share all but used up counts as used up only when
-// what is left outlasts the hours to its reset at the month's own pace:
-// A has 2% left for 6.2 hours, 0.32% an hour, against B's 37% for 18
-// days, 0.09% an hour, so A is picked first by each of Quota first, Use
-// before expiry and Before expiry, one by one, and a new conversation
-// kept for the session may go to it. A month all but used up with days
-// to run, a five hours at 98%, and a window whose reset isn't told are
-// kept for last still.
+// more than half of what is left is lost by its reset at the month's own
+// pace: A has 2% left and the month's pace spends 0.86% of it by then,
+// against B's 37% for 18 days, spent long before, so A is picked first
+// by each of Quota first, Use before expiry and Before expiry, one by
+// one, and a new conversation kept for the session may go to it. A month
+// all but used up with days to run, a five hours at 98%, and a window
+// whose reset isn't told are kept for last still.
 func TestOpenCodeGoMonthAt98IsDrainedByPace(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
@@ -69,22 +69,65 @@ func TestOpenCodeGoMonthAt98IsDrainedByPace(t *testing.T) {
 	// by its month's renewal, Use before expiry by what it has left per
 	// hour, and Before expiry, one by one, picks A and stays on it
 	for _, routing := range []string{provider.PaceDrain, provider.Pace, ""} {
-		if got := order("go10582"+routing, routing, "a", "b"); got != "ab" {
-			t.Fatalf("%s: a month at 98%% renewing in 6.2h went %s, want a b", nameOf(routing), got)
+		id := "go10582" + routing
+		p := provider.Provider{ID: id, Routing: routing}
+		got, wg := weigh(p, []candidate{key(id, "a"), key(id, "b")}, "deepseek-v4.1-flash", provider.Chat)
+		var s []string
+		var ws []Weighed
+		for _, c := range got {
+			s = append(s, c.p.Key)
+			ws = append(ws, weighed(c, p, wg, false, provider.Chat))
+		}
+		if order := strings.Join(s, ""); order != "ab" {
+			t.Fatalf("%s: a month at 98%% renewing in 6.2h went %s, want a b", nameOf(routing), order)
+		}
+		// A's month is what is drained; B's is days from anything like it
+		if !ws[0].DrainSoon || ws[1].DrainSoon {
+			t.Fatalf("%s: drainSoon %v %v, want A only", nameOf(routing), ws[0].DrainSoon, ws[1].DrainSoon)
+		}
+		// a new conversation kept for the session may go to A, all but
+		// used up as its month is, for what it has left is lost in hours
+		if !readyForNew([]Weighed{ws[1], ws[0]}, 1) {
+			t.Fatalf("%s: A isn't ready for a new conversation", nameOf(routing))
 		}
 	}
 	// a month at 98% with 18 days to run isn't drained by its pace
-	if got := order("go10582-pin-month", provider.PaceDrain, "c", "b"); got != "ba" {
-		t.Fatalf("month at 98%% with 18 days to run went %s, want b a", got)
+	if got := order("go10582-pin-month", provider.PaceDrain, "c", "b"); got != "bc" {
+		t.Fatalf("month at 98%% with 18 days to run went %s, want b c", got)
 	}
 	// a five hours at 98% is a rate cap, not a window to spend down
-	if got := order("go10582-pin-5h", provider.PaceDrain, "d", "b"); got != "ba" {
-		t.Fatalf("five hours at 98%% went %s, want b a", got)
+	if got := order("go10582-pin-5h", provider.PaceDrain, "d", "b"); got != "bd" {
+		t.Fatalf("five hours at 98%% went %s, want b d", got)
 	}
 	// a month at 98% whose reset isn't told can't be spent by its pace
-	if got := order("go10582-pin-noreset", provider.PaceDrain, "e", "b"); got != "ba" {
-		t.Fatalf("month at 98%% with no reset told went %s, want b a", got)
+	if got := order("go10582-pin-noreset", provider.PaceDrain, "e", "b"); got != "be" {
+		t.Fatalf("month at 98%% with no reset told went %s, want b e", got)
 	}
+	// and a new conversation kept for the session doesn't go to a window
+	// all but used up that isn't drained by its pace, by its month's days
+	// to run or by its five hours near full
+	for _, k := range []string{"c", "d"} {
+		p := provider.Provider{ID: "go10582-pin-ready-" + k, Routing: provider.PaceDrain}
+		got, wg := weigh(p, []candidate{key(p.ID, "b"), key(p.ID, k)}, "deepseek-v4.1-flash", provider.Chat)
+		ws := []Weighed{weighed(got[0], p, wg, false, provider.Chat), weighed(got[1], p, wg, false, provider.Chat)}
+		if ws[1].DrainSoon {
+			t.Fatalf("%s is drained by its pace", nameOfKey(k))
+		}
+		if readyForNew(ws, 1) {
+			t.Fatalf("%s is ready for a new conversation", nameOfKey(k))
+		}
+	}
+}
+
+// nameOfKey names a key of the pins for a test's failure line.
+func nameOfKey(k string) string {
+	switch k {
+	case "c":
+		return "a month at 98% with 18 days to run"
+	case "d":
+		return "a five hours at 98%"
+	}
+	return "a month at 98% with no reset told"
 }
 
 // nameOf names a routing for a test's failure line.

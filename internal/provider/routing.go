@@ -669,6 +669,41 @@ func (a Allowance) CapUsed(model string, now time.Time) float64 {
 	return used
 }
 
+// DrainsSoon says a window a day or longer is spent by its own pace
+// (#10582): the fullest window that counts model holds all but
+// SpentShare of it, and more than half of what is left is lost by its
+// reset at the pace the window itself allows. A month at 98% renewing
+// in 6.2 hours has 2% left: the month's pace spends 0.86% of it by
+// then, so most of what is left is lost unless it is spent now. A week
+// at 98% renewing in 3 hours keeps for last still: its pace spends
+// 1.79% of the 2% by then, little lost (ysicing_01858's week all but
+// used up still last). A rate cap (the five hours) is never one: what
+// it leaves at its reset is nothing lost. A window whose reset isn't
+// told, or has passed (it is empty again then, its next reset not
+// known), can't say what it would lose. Of windows alike used, the one
+// whose reset is later counts (Allowance.fullest).
+func (a Allowance) DrainsSoon(model string, now time.Time) bool {
+	model = strings.ToLower(model)
+	var full *Limit
+	used, at := -1.0, time.Time{}
+	for i, l := range a {
+		if !l.applies(model) {
+			continue
+		}
+		u, r := l.Used, l.Resets
+		if !r.IsZero() && !r.After(now) {
+			u, r = 0, time.Time{}
+		}
+		if u > used || u == used && r.After(at) {
+			used, at, full = u, r, &a[i]
+		}
+	}
+	if full == nil || at.IsZero() || full.Span < budgetSpan || used < SpentShare {
+		return false
+	}
+	return full.atReset(min(100, max(0, used))) > 2*100*at.Sub(now).Hours()/full.Span.Hours()
+}
+
 // Fullest is when the window For's share is of renews: the fullest that
 // counts model, the later of those as full. A display pairs the two, so
 // it names one window: a Factory account 32% into its week and 16% into

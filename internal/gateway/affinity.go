@@ -1383,13 +1383,15 @@ func spendsOn(c candidate) string {
 // readyForNew says whether order[i], behind order[0], is one routing would
 // put a new conversation on: not resting, nor a key for another protocol,
 // nor a fallback while the provider's own model leads, nor used past
-// lowShare unless it spends its credits first (Weighed.CreditsFirst) or
+// lowShare unless it spends its credits first (Weighed.CreditsFirst), or
 // is that low on its week alone, which Smart and Use before expiry keep
-// with those that have room (Weighed.WeekLow), nor a key nothing is read
-// of while one whose allowance is known leads (unreadBehind).
+// with those that have room (Weighed.WeekLow), or holds a budget window
+// all but used up its pace can't spend down by its reset
+// (Weighed.DrainSoon), nor a key nothing is read of while one whose
+// allowance is known leads (unreadBehind).
 func readyForNew(order []Weighed, i int) bool {
 	w := order[i]
-	return w.Rest == nil && !w.Aside && !standsIn(order, i) && !(w.Known && w.Used >= lowShare && !w.CreditsFirst && !(w.WeekLow && w.Used < usedShare)) && !lastBehind(order, i) && !busyBehind(order, i) && !unreadBehind(order, i)
+	return w.Rest == nil && !w.Aside && !standsIn(order, i) && !(w.Known && w.Used >= lowShare && !w.CreditsFirst && !w.DrainSoon && !(w.WeekLow && w.Used < usedShare)) && !lastBehind(order, i) && !busyBehind(order, i) && !unreadBehind(order, i)
 }
 
 // unreadBehind says whether order[i] is a key (a relay, an API key: no

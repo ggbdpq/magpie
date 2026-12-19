@@ -388,6 +388,10 @@ type Weighed struct {
 	// before expiry keep it with those that have room rather than for
 	// last (routes.Seat.WeekLow); false under another routing
 	WeekLow bool `json:"weekLow,omitempty"`
+	// DrainSoon: a budget window all but used up whose pace can't spend
+	// what is left by its reset (provider.Allowance.DrainsSoon,
+	// routes.Seat.DrainSoon); false under another routing
+	DrainSoon bool `json:"drainSoon,omitempty"`
 	// Amount of Limit in Unit: the count that share is of, when the
 	// vendor counts it so (WorkBuddy's credits, #659)
 	Amount float64 `json:"amount,omitempty"`
@@ -785,6 +789,7 @@ func weighed(c candidate, p provider.Provider, wg weighing, fallback bool, from 
 			w.Lapse = &lp
 		}
 		w.WeekLow = l.weekLow && keepsWeek(p.Routing)
+		w.DrainSoon = l.drainSoon && keepsWeek(p.Routing)
 		if !l.fullest.IsZero() {
 			ur := l.fullest
 			w.UsedRenews = &ur

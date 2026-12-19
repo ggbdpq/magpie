@@ -264,3 +264,68 @@ func TestAllowanceLapsing(t *testing.T) {
 		t.Fatalf("already lapsed: %v", got)
 	}
 }
+
+// DrainsSoon says a budget window all but used up loses more than half
+// of what is left by its reset at the pace the window itself allows
+// (#10582): a month at 98% renewing in 6.2 hours has 2% left, and the
+// month's pace spends 0.86% of it by then. A rate cap is never one, a
+// window with no reset told can't say what it would lose, one all but
+// used up with days to run spends what is left well before its reset,
+// and a week at 98% renewing in 3 hours keeps for last still, its pace
+// spending 1.79% of the 2% by then (ysicing_01858's week).
+func TestAllowanceDrainsSoon(t *testing.T) {
+	now := time.Now()
+	w := func(used float64, in time.Duration, span time.Duration) Allowance {
+		a := Allowance{{Used: used, Span: span}}
+		if in != 0 {
+			a[0].Resets = now.Add(in)
+		}
+		return a
+	}
+	day := 24 * time.Hour
+	month := 30 * day
+	// 2% of a month left for 6.2 hours: the month's pace spends 0.86% of
+	// it by then, more than half lost
+	if !w(98, 6*time.Hour+12*time.Minute, month).DrainsSoon("m", now) {
+		t.Fatalf("a month at 98%% renewing in 6.2h isn't drained by its pace")
+	}
+	// 2% of a month left for 18 days: spent long before
+	if w(98, 18*day, month).DrainsSoon("m", now) {
+		t.Fatalf("a month at 98%% renewing in 18 days is drained by its pace")
+	}
+	// the five hours are a rate cap: what they leave is nothing lost
+	if w(98, 3*time.Hour+30*time.Minute, 5*time.Hour).DrainsSoon("m", now) {
+		t.Fatalf("a five hours at 98%% is drained by its pace")
+	}
+	// a window with no reset told can't say what it would lose
+	if w(98, 0, month).DrainsSoon("m", now) {
+		t.Fatalf("a month at 98%% with no reset told is drained by its pace")
+	}
+	// all used up: nothing left to lose
+	if w(100, 6*time.Hour+12*time.Minute, month).DrainsSoon("m", now) {
+		t.Fatalf("a month at 100%% is drained by its pace")
+	}
+	// 0.5% left for 6.2 hours: all of it spent by then
+	if w(99.5, 6*time.Hour+12*time.Minute, month).DrainsSoon("m", now) {
+		t.Fatalf("a month at 99.5%% renewing in 6.2h is drained by its pace")
+	}
+	// a reset past is an empty window, its next reset not known
+	if w(98, -time.Hour, month).DrainsSoon("m", now) {
+		t.Fatalf("a month whose reset has passed is drained by its pace")
+	}
+	// a week at 98% renewing in 3 hours keeps for last still: its pace
+	// spends 1.79% of the 2% by then, little lost (ysicing_01858's week)
+	if w(98, 3*time.Hour, 7*day).DrainsSoon("m", now) {
+		t.Fatalf("a week at 98%% renewing in 3h is drained by its pace")
+	}
+	// alike used, the window whose reset is later counts: a month at 98%
+	// with 18 days to run beside a week at 98% an hour out spends what is
+	// left well before its reset
+	a := Allowance{
+		{Used: 98, Resets: now.Add(time.Hour), Span: 7 * day},
+		{Used: 98, Resets: now.Add(18 * day), Span: month},
+	}
+	if a.DrainsSoon("m", now) {
+		t.Fatalf("alike used, the later reset counts")
+	}
+}

@@ -49,8 +49,13 @@ func tier(share float64) int {
 // Running low on its week alone (Seat.WeekLow) is 0 too: Smart and Use
 // before expiry spend what is lost at the reset, and a week at 90%
 // renewing today was kept for last behind one renewing tomorrow
-// (ysicing_01858 on Discord). All but used up is 2 whatever the window,
-// for one with nothing to go on with.
+// (ysicing_01858 on Discord). A budget window all but used up that its
+// pace can't spend down by its reset (Seat.DrainSoon) is 0 too, all but
+// used up or not: a month at 98% renewing in 6.2 hours loses most of
+// what is left unless it is spent now, and 98% of any window still puts
+// it last (hefengdea, #10582). All but used up with nothing to lose at
+// its reset is 2 whatever the window, for one with nothing to go on
+// with.
 func seatTier(s Seat) int {
 	if s.First {
 		return 0
@@ -58,10 +63,11 @@ func seatTier(s Seat) int {
 	if s.Trial && s.Known && s.Used >= UsedShare {
 		return 0
 	}
-	if t := tier(s.Used); t != 1 || !s.WeekLow {
-		return t
+	t := tier(s.Used)
+	if t == 1 && s.WeekLow || s.DrainSoon {
+		return 0
 	}
-	return 0
+	return t
 }
 
 // byLeft is how a pool's wallets go by what they have left (Seat.Left),

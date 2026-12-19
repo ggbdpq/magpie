@@ -41,6 +41,16 @@ type Seat struct {
 	// reset, and kept for last a week at 90% renewing today went unused
 	// (ysicing_01858 on Discord).
 	WeekLow bool
+	// DrainSoon: a budget window (a day or longer) is all but used up and
+	// its pace can't spend what is left by its reset
+	// (provider.Allowance.DrainsSoon). Smart, Use before expiry and
+	// Before expiry, one by one (which picks as Use before expiry does)
+	// keep it with those that have room: a month at 98% renewing in 6.2
+	// hours loses most of what is left unless it is spent now, and kept
+	// for last it went unused (hefengdea, #10582). A rate cap near full
+	// still holds it back, and a month all but used up with days to run
+	// keeps for last.
+	DrainSoon bool
 	// Soon is when its windows renew, the biggest first (Allowance.Renewal)
 	Soon []time.Time
 	// Unreached is how many of Soon's windows, the biggest first, can no

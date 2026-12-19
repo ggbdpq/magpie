@@ -115,10 +115,13 @@ func burstAlike(routing string, g *provider.Group, sameMember bool, cs []candida
 
 // burstTier is routes.seatTier of a weighed seat: 0 with room, 1 near
 // its cap, 2 all but used up; 0 for an account set to spend its credits
-// first, and for a week alone that low.
+// first, and for a week alone that low, and for a budget window its pace
+// can't spend down by its reset (Weighed.DrainSoon, routes.Seat.DrainSoon).
 func burstTier(w Weighed) int {
 	switch {
 	case w.CreditsFirst:
+		return 0
+	case w.DrainSoon:
 		return 0
 	case w.Used >= usedShare:
 		return 2

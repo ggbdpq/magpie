@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/appdir"
 )
 
 // stubPlatform has bunTarget and bunRoot see the machine given.
@@ -57,18 +60,19 @@ func TestBunTargetForMusl(t *testing.T) {
 func TestMuslBunKeptApartFromGlibc(t *testing.T) {
 	bunHome(t, BunVersion, time.Now())
 	stubPlatform(t, "linux", "amd64", false)
-	glibc := bunExeOf(BunVersion)
+	glibc := filepath.Join(appdir.Runtime("bun"), BunVersion, magpieBun())
+	saved := savedX64Bun(t)
 	if err := os.MkdirAll(filepath.Dir(glibc), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(glibc, []byte("glibc build"), 0o755); err != nil {
+	if err := os.WriteFile(glibc, saved, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeBunState(bunState{Bad: []string{"9.9.9"}}); err != nil {
 		t.Fatal(err)
 	}
-	if rel, _ := filepath.Rel(filepath.Dir(bunRoot()), glibc); rel != filepath.Join("bun", BunVersion, magpieBun()) {
-		t.Fatalf("a glibc Bun is kept at %s, not where it was before", glibc)
+	if _, got, ok := bunAtHand(); !ok || got != glibc {
+		t.Fatalf("the old glibc Bun at %s wasn't kept: %s, %v", glibc, got, ok)
 	}
 
 	stubPlatform(t, "linux", "amd64", true)
@@ -92,7 +96,7 @@ func TestMuslBunKeptApartFromGlibc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(exe); exe != glibc || string(b) != "glibc build" || asked.Load() != 1 {
+	if b, _ := os.ReadFile(exe); exe != glibc || !bytes.Equal(b, saved) || asked.Load() != 1 {
 		t.Fatalf("glibc Bun = %s holding %q after %d downloads", exe, b, asked.Load())
 	}
 	if s := readBunState(); len(s.Bad) != 1 {

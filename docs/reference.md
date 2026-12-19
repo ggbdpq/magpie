@@ -4516,7 +4516,8 @@ NAS panel's terminal; `magpie` is on its PATH), run as nonroot,
 with everything it keeps in a volume at `/config`: magpie's own files
 (`/config/magpie`), the sign-ins kept where their agent keeps them (HOME is
 `/config/home`, so `~/.codex`, `~/.claude`… are in it), the Bun plugins run
-on (`/config/magpie/runtimes/bun`, downloaded once) and the cache
+on (`/config/magpie/runtimes/bun`, downloaded once per CPU architecture
+and C library) and the cache
 (`/config/cache`). A volume made by an
 older image keeps working: magpie adds these folders to it on start, and only
 sign-ins made with that older image, which lived outside the volume, have to
@@ -5570,7 +5571,10 @@ Kept for the window:
 - `install-id`, `stats-sent` — the [user count](#counting-users)'s
   random id and the last day it went
 - `runtimes/bun/` — on an installed Linux, the Bun plugins run on, kept
-  out of the cache a cleaner empties (#8376); elsewhere it is in the cache
+  out of the cache a cleaner empties (#8376); new Linux downloads and
+  update state are separated by CPU (`amd64/` or `arm64/`, under `musl/`
+  on Alpine). Older matching builds can still be used in place. On
+  other systems Bun stays in the cache.
 
 In `~/.cache/magpie`:
 

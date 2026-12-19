@@ -10,7 +10,9 @@ package plugin
 // aside for the one before, never tried again.
 
 import (
+	"cmp"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +33,7 @@ import (
 // bunSettle is how long a Bun release is out before magpie takes it.
 const bunSettle = 48 * time.Hour
 
-// bunState is what magpie keeps about the Bun it runs, in bun/state.json.
+// bunState is what magpie keeps about the Bun it runs, in bunRoot's state.json.
 type bunState struct {
 	// Current is the Bun the host runs on, "" for BunVersion.
 	Current string `json:"current,omitempty"`
@@ -42,20 +44,54 @@ type bunState struct {
 	Checked time.Time `json:"checked,omitzero"`
 }
 
-// bunRoot is where magpie keeps its Buns and their state.json. A musl
-// Linux keeps them under bun/musl: one version is a different build there,
-// so a machine whose C library changed under it (a container's image
-// moved from Debian to Alpine, or back) never runs the other one's build,
-// nor takes its state, whose Bad may list versions only the wrong build
-// failed (#1877). Everywhere else they stay in bun itself, where a Bun
-// downloaded before is. bun is appdir.Runtime's: on an installed Linux in
-// magpie's config folder, out of the cache a cleaner empties (#8376).
+// bunRoot keeps the binary and its update and rollback state together.
+// A Linux volume may follow its container from one CPU to another
+// (#9635), or from glibc to musl (#1877). Neither can take the other's
+// build or its Bad list. appdir.Runtime keeps the whole tree out of
+// a Linux cache a cleaner empties (#8376).
 func bunRoot() string {
 	root := appdir.Runtime("bun")
-	if t, err := bunTarget(); err == nil && strings.Contains(t, "-musl") {
-		root = filepath.Join(root, "musl")
+	if goos, arch, musl := bunPlatform(); goos == "linux" {
+		if musl {
+			root = filepath.Join(root, "musl")
+		}
+		return filepath.Join(root, arch)
 	}
 	return root
+}
+
+// legacyBun is an old Linux download we can still use offline. Its
+// directory said nothing about the CPU, so check the ELF before using
+// it or taking a pre-#1048 download's new name.
+func legacyBun(v string) string {
+	goos, arch, _ := bunPlatform()
+	if goos != "linux" || !bunVersionRe.MatchString(v) {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(bunRoot()), v)
+	exe := filepath.Join(dir, magpieBun())
+	if _, err := os.Lstat(exe); os.IsNotExist(err) {
+		if old := filepath.Join(dir, bunExe()); bunForCPU(old, arch) {
+			takeBunName(old, exe)
+		}
+	}
+	if bunForCPU(exe, arch) {
+		return exe
+	}
+	return ""
+}
+
+func bunForCPU(exe, arch string) bool {
+	if fi, err := os.Lstat(exe); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	f, err := elf.Open(exe)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return f.Class == elf.ELFCLASS64 && f.Data == elf.ELFDATA2LSB &&
+		(arch == "amd64" && f.Machine == elf.EM_X86_64 || arch == "arm64" && f.Machine == elf.EM_AARCH64)
 }
 
 func bunDirOf(v string) string { return filepath.Join(bunRoot(), v) }
@@ -71,10 +107,19 @@ func bunStatePath() string { return filepath.Join(bunRoot(), "state.json") }
 
 func readBunState() bunState {
 	var s bunState
-	if b, err := steady.ReadFile(bunStatePath()); err == nil {
+	b, err := steady.ReadFile(bunStatePath())
+	if err == nil {
 		_ = json.Unmarshal(b, &s)
+		return s
 	}
-	return s
+	if goos, _, _ := bunPlatform(); goos == "linux" && os.IsNotExist(err) {
+		// Take an old state only with the build it belongs to.
+		b, err := steady.ReadFile(filepath.Join(filepath.Dir(bunRoot()), "state.json"))
+		if err == nil && json.Unmarshal(b, &s) == nil && legacyBun(cmp.Or(s.Current, BunVersion)) != "" {
+			return s
+		}
+	}
+	return bunState{}
 }
 
 func writeBunState(s bunState) error {
@@ -89,14 +134,26 @@ func writeBunState(s bunState) error {
 }
 
 func haveBun(v string) bool {
+	_, ok := cachedBun(v)
+	return ok
+}
+
+// cachedBun gives the executable to run, or where to download it when
+// absent. Downloads always go to this platform's directory.
+func cachedBun(v string) (string, bool) {
 	exe := bunExeOf(v)
-	if _, err := os.Stat(exe); err == nil {
-		return true
+	if _, err := os.Stat(exe); !os.IsNotExist(err) {
+		return exe, err == nil
 	}
 	// a Bun downloaded before it was named magpie-bun takes the name
-	_ = os.Rename(filepath.Join(bunDirOf(v), bunExe()), exe)
+	takeBunName(filepath.Join(bunDirOf(v), bunExe()), exe)
 	_, err := os.Stat(exe)
-	return err == nil
+	if os.IsNotExist(err) {
+		if old := legacyBun(v); old != "" {
+			return old, true
+		}
+	}
+	return exe, err == nil
 }
 
 // usable is whether v may be run: no older than the floor, not set aside.
@@ -215,8 +272,8 @@ func CheckBun(ctx context.Context) (string, error) {
 	}
 	bunMu.Unlock()
 
-	exe := bunExeOf(latest)
-	if !haveBun(latest) {
+	exe, have := cachedBun(latest)
+	if !have {
 		if err := downloadBun(ctx, latest, exe); err != nil {
 			return "", fmt.Errorf("downloading Bun %s: %w", latest, err)
 		}
@@ -283,10 +340,13 @@ func fallBack() (string, bool) {
 	if prev == "" {
 		prev = BunVersion
 	}
-	if prev == s.Current || !s.usable(prev) || !haveBun(prev) {
+	if prev == s.Current || !s.usable(prev) {
 		return "", false
 	}
-	return bunExeOf(prev), true
+	if exe, ok := cachedBun(prev); ok {
+		return exe, true
+	}
+	return "", false
 }
 
 // pruneBuns removes the Buns neither in use nor kept to fall back on.

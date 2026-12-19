@@ -127,8 +127,8 @@ func bunAtHand() (v, exe string, ok bool) {
 	bunMu.Lock()
 	defer bunMu.Unlock()
 	v = inUseLocked()
-	exe = bunExeOf(v)
-	return v, exe, haveBun(v)
+	exe, ok = cachedBun(v)
+	return v, exe, ok
 }
 
 // fetchBun is the download of Bun v to exe: the one going, else the one

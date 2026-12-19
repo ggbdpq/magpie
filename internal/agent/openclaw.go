@@ -62,6 +62,8 @@ import (
 	"github.com/yetone/magpie/internal/capre"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filememo"
+	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // what OpenClaw says after a change (notice.go)
@@ -234,8 +236,44 @@ type openClawEntry struct {
 	ContextWindow int      `json:"contextWindow"`
 }
 
+// openClawRefs finds hidden models a worker or media tool names, not
+// what the allow list permits. OpenClaw's AgentModelSchema and
+// AgentToolModelSchema take a ref or {primary, fallbacks}; a media model
+// names its provider separately (MediaUnderstandingModelSchema).
+func openClawRefs(c gjson.Result, hidden map[string]bool) map[string]bool {
+	refs := map[string]bool{}
+	add := func(ref string) {
+		if id, ok := strings.CutPrefix(ref, magpieID+"/"); ok && hidden[id] {
+			refs[id] = true
+		}
+	}
+	model := func(m gjson.Result) {
+		add(openClawPrimary(m))
+		for _, r := range m.Get("fallbacks").Array() {
+			add(r.String())
+		}
+	}
+	c.Get("agents.entries").ForEach(func(_, entry gjson.Result) bool {
+		model(entry.Get("model"))
+		model(entry.Get("subagents.model"))
+		return true
+	})
+	defaults := c.Get("agents.defaults")
+	model(defaults.Get("subagents.model"))
+	model(defaults.Get("imageModel"))
+	for _, kind := range []string{"image", "video", "music"} {
+		model(defaults.Get("mediaModels." + kind))
+	}
+	for _, m := range c.Get("tools.media.models").Array() {
+		if m.Get("provider").String() == magpieID && m.Get("type").String() != "cli" {
+			add(magpieID + "/" + m.Get("model").String())
+		}
+	}
+	return refs
+}
+
 // openClawWant is magpie's models as OpenClaw is told them, each laid over
-// the entry of the same id there was (raw), so the user's own keys in it
+// the entry of the same id there was in c, so the user's own keys in it
 // stay. A model's name is its label in agents' lists (catalog.Model.Name,
 // provider.LabelsFor, what the gateway's /v1/models says as magpie_label
 // and WorkBuddy's picker shows: "DeepSeek V4.1 Flash · routing group"),
@@ -245,9 +283,9 @@ type openClawEntry struct {
 // (what magpie wrote before it named them, EKvan on Discord), nor what
 // magpie wrote last (wrote, by id), nor magpie's name now. named is what
 // magpie writes now, by id, for the next call's wrote.
-func openClawWant(raw gjson.Result, wrote map[string]string) (out []any, named map[string]string) {
+func openClawWant(c gjson.Result, wrote map[string]string) (out []any, named map[string]string) {
 	was := map[string]map[string]any{}
-	for _, m := range raw.Array() {
+	for _, m := range c.Get(openClawProvider + ".models").Array() {
 		var e map[string]any
 		if json.Unmarshal([]byte(m.Raw), &e) == nil {
 			if id, _ := e["id"].(string); id != "" {
@@ -283,6 +321,31 @@ func openClawWant(raw gjson.Result, wrote map[string]string) (out []any, named m
 			kept[k] = v
 		}
 		out = append(out, kept)
+	}
+	// Hiding a model from magpie's picker must not take its input
+	// declaration away from an OpenClaw worker using it (#10016). Keep
+	// only existing entries that are still listed for this agent, not
+	// ones turned off for every agent or outside its visibility.
+	hidden := provider.HiddenModels("openclaw")
+	if len(hidden) == 0 {
+		return out, named
+	}
+	if _, only := provider.PickedModels("openclaw"); only {
+		return out, named
+	}
+	refs := openClawRefs(c, hidden)
+	if len(refs) == 0 {
+		return out, named
+	}
+	off := provider.AgentsOff()
+	listed, _ := provider.ListedFor("openclaw")
+	for _, e := range listed {
+		if refs[e.ID] && !off[e.ID] && was[e.ID] != nil {
+			out = append(out, was[e.ID])
+			if name, ok := wrote[e.ID]; ok {
+				named[e.ID] = name
+			}
+		}
 	}
 	return out, named
 }
@@ -385,7 +448,14 @@ func openClawAt(at place) *Agent {
 	// it writes nothing when the file has it all already. made is what
 	// magpie made before (openClawWas.Made), for the allow lists
 	// (openClawWiden).
-	wire := func(c gjson.Result, model string, made []string) ([]edit.KV, []string) {
+	wire := func(c gjson.Result, model string, made []string) ([]edit.KV, []string, error) {
+		// A catalog or visibility we couldn't read isn't an empty list.
+		if err := provider.FileError(); err != nil {
+			return nil, nil, err
+		}
+		if _, err := settings.SharedChecked(); err != nil {
+			return nil, nil, err
+		}
 		var set []edit.KV
 		var del []string
 		p := c.Get(openClawProvider)
@@ -396,7 +466,7 @@ func openClawAt(at place) *Agent {
 		}
 		var wrote map[string]string
 		json.Unmarshal([]byte(stashShared()[keyNames]), &wrote)
-		want, named := openClawWant(p.Get("models"), wrote)
+		want, named := openClawWant(c, wrote)
 		if !maps.Equal(wrote, named) {
 			b, _ := json.Marshal(named)
 			stash(map[string]string{keyNames: string(b)})
@@ -406,7 +476,7 @@ func openClawAt(at place) *Agent {
 		}
 		set = append(set, openClawWiden(c, made, model != "")...)
 		if model == "" {
-			return set, del
+			return set, del, nil
 		}
 		ref := magpieID + "/" + model
 		m := c.Get(openClawModel)
@@ -430,7 +500,7 @@ func openClawAt(at place) *Agent {
 				set = append(set, edit.KV{Path: openClawModels + "." + openClawKey(ref), Value: map[string]any{}})
 			}
 		}
-		return set, del
+		return set, del, nil
 	}
 	// unwire takes magpie's provider out, and OpenClaw back to the model it
 	// ran on before — when it still runs on magpie's: a pick the user made
@@ -549,7 +619,10 @@ func openClawAt(at place) *Agent {
 				was.Made = append(was.Made, k)
 			}
 		}
-		set, del := wire(c, model, was.Made)
+		set, del, err := wire(c, model, was.Made)
+		if err != nil {
+			return err
+		}
 		was.madeAllows(set)
 		b, _ := json.Marshal(was)
 		stash(map[string]string{keyWas: string(b)})
@@ -574,7 +647,10 @@ func openClawAt(at place) *Agent {
 			b := stashShared()[keyWas]
 			var was openClawWas
 			json.Unmarshal([]byte(b), &was)
-			set, del := wire(c, "", was.Made)
+			set, del, err := wire(c, "", was.Made)
+			if err != nil {
+				return err
+			}
 			if b == "" {
 				set = slices.DeleteFunc(set, func(kv edit.KV) bool { return strings.HasSuffix(kv.Path, ".modelPolicy.allow") })
 			} else if was.madeAllows(set) {

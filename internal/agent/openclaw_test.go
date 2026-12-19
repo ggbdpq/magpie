@@ -12,6 +12,7 @@ import (
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // openClawConfig is openclaw.json as OpenClaw 2026.10.8 writes it after
@@ -636,6 +637,133 @@ func TestOpenClawSyncKeepsTheirs(t *testing.T) {
 	st2, _ := os.Stat(path)
 	if after, _ := os.ReadFile(path); string(after) != string(before) || !st2.ModTime().Equal(st.ModTime()) {
 		t.Fatal("a sync with nothing to change wrote the file")
+	}
+}
+
+// OpenClaw needs a model's input declaration even when the user hides it
+// from magpie's picker: a worker or a media tool can still name it (#10016).
+func TestOpenClawKeepsReferencedHiddenModels(t *testing.T) {
+	const vision = "kimi/k2.5-vision"
+	for _, tc := range []struct{ name, config string }{
+		{"primary", `{"agents":{"entries":{"worker":{"model":{"primary":"magpie/kimi/k2.5-vision"}}}}}`},
+		{"string", `{"agents":{"entries":{"worker":{"model":"magpie/kimi/k2.5-vision"}}}}`},
+		{"fallback", `{"agents":{"entries":{"worker":{"model":{"fallbacks":["other/x","magpie/kimi/k2.5-vision"]}}}}}`},
+		{"spawn", `{"agents":{"entries":{"main":{"subagents":{"model":"magpie/kimi/k2.5-vision"}}}}}`},
+		{"default spawn", `{"agents":{"defaults":{"subagents":{"model":"magpie/kimi/k2.5-vision"}}}}`},
+		{"media default", `{"agents":{"defaults":{"mediaModels":{"image":{"fallbacks":["magpie/kimi/k2.5-vision"]}}}}}`},
+		{"image", `{"agents":{"defaults":{"imageModel":"magpie/kimi/k2.5-vision"}}}`},
+		{"media", `{"tools":{"media":{"models":[{"provider":"magpie","model":"kimi/k2.5-vision","capabilities":["image"]}]}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, path := openClawHomeWith(t, tc.config)
+			if err := provider.Save(provider.Provider{ID: "kimi", Name: "Kimi", Key: "k",
+				Chat: "https://api.moonshot.cn/v1", Models: []string{"k2", "k2.5-vision", "unused"}}); err != nil {
+				t.Fatal(err)
+			}
+			a := openClaw(home)
+			if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+				t.Fatal(err)
+			}
+			openClawSetName(t, path, vision, "Mine")
+			if got := openClawNames(t, path); len(got) != 3 || got[vision] != "Mine" {
+				t.Fatalf("before hiding: %v", got)
+			}
+			if err := provider.SetHiddenModels("openclaw", []string{vision, "kimi/unused"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if got := openClawNames(t, path); len(got) != 2 || got["kimi/k2"] == nil || got[vision] != "Mine" {
+				t.Fatalf("want k2 and referenced %s after sync, got %v", vision, got)
+			}
+			if _, shown := provider.ShownEntry("openclaw", vision); shown {
+				t.Fatal("hidden model shown in the picker")
+			}
+			m := openClawParse(t, path)
+			for _, x := range openClawAt_(m, "models", "providers", "magpie", "models").([]any) {
+				if e := x.(map[string]any); e["id"] == vision && !reflect.DeepEqual(e["input"], []any{"text", "image"}) {
+					t.Fatalf("lost image input: %v", e)
+				}
+			}
+			before := mustRead(t, path)
+			if err := a.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if mustRead(t, path) != before {
+				t.Fatal("second sync changed the file")
+			}
+			delete(m["agents"].(map[string]any), "entries")
+			defaults := openClawAt_(m, "agents", "defaults").(map[string]any)
+			delete(defaults, "imageModel")
+			delete(defaults, "subagents")
+			delete(defaults, "mediaModels")
+			delete(m, "tools")
+			b, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, string(b))
+			if err := a.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if got := openClawNames(t, path); len(got) != 1 || got["kimi/k2"] == nil {
+				t.Fatalf("after dropping the reference: %v", got)
+			}
+		})
+	}
+}
+
+// A reference is not a grant to publish an unavailable model, or one
+// turned off for all agents. A catalog we couldn't read isn't an empty one.
+func TestOpenClawHiddenModelLimits(t *testing.T) {
+	const vision = "kimi/k2.5-vision"
+	for _, tc := range []string{"retired", "every agent", "only picked", "catalog unreadable", "settings unreadable"} {
+		t.Run(tc, func(t *testing.T) {
+			home, path := openClawHomeWith(t, `{"agents":{"entries":{"worker":{"model":"magpie/kimi/k2.5-vision"}}}}`)
+			a := openClaw(home)
+			if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+				t.Fatal(err)
+			}
+			if err := provider.SetHiddenModels("openclaw", []string{vision}); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch tc {
+			case "retired":
+				err = provider.Save(provider.Provider{ID: "kimi", Name: "Kimi", Key: "k",
+					Chat: "https://api.moonshot.cn/v1", Models: []string{"k2"}})
+			case "every agent":
+				err = provider.SetAgentsOff([]string{vision}, true)
+			case "only picked":
+				err = provider.SetOnlyPicked("openclaw", true)
+			default:
+				file := provider.Path()
+				if tc == "settings unreadable" {
+					file = settings.Path()
+				}
+				if err := os.Rename(file, file+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(file, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				before := mustRead(t, path)
+				if err := a.Sync(); err == nil || mustRead(t, path) != before {
+					t.Fatalf("sync with %s: %v, want error and no write", tc, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if got := openClawNames(t, path); len(got) != 1 || got["kimi/k2"] == nil {
+				t.Fatalf("want only k2 after sync, got %v", got)
+			}
+		})
 	}
 }
 

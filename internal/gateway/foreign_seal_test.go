@@ -1168,3 +1168,101 @@ func TestForeignSealedAgentMessageFailoverToCodex(t *testing.T) {
 	}
 	codexMu.Unlock()
 }
+
+// aistudioForeignCompaction is what an AIStudio2API kind of upstream says
+// of a compaction item another service sealed (evaghw0088's input_tokens
+// probe, #10704): a 400 before Google's upstream is called at all.
+const aistudioForeignCompaction = `{"error":{"message":"compaction: encrypted_content was not produced by this service","type":"invalid_request_error"}}`
+
+// aistudioRelay is a third-party Responses upstream of the reporter's
+// AIStudio2API kind (#10704): it reads a compaction item's
+// encrypted_content but the one it sealed itself, and refuses a request
+// whose input still holds another's as that 400. Without one it answers.
+type aistudioRelay struct {
+	mu  sync.Mutex
+	got []string // each request's input as heldItems reads it
+}
+
+func (a *aistudioRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	a.mu.Lock()
+	a.got = append(a.got, heldItems(b))
+	a.mu.Unlock()
+	var q struct {
+		Input []sealedItem `json:"input"`
+	}
+	json.Unmarshal(b, &q)
+	for _, it := range q.Input {
+		if it.Enc != "" && (it.Type == "compaction" || it.Type == "compaction_summary") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			io.WriteString(w, aistudioForeignCompaction)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	io.WriteString(w, sse(
+		`data: {"type":"response.created","response":{"id":"r1","model":"gemini-helium"}}`,
+		`data: {"type":"response.completed","response":{"id":"r1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"suggestion\":\"Suggest running the tests\"}"}]}],"usage":{"input_tokens":7,"output_tokens":1}}}`))
+}
+
+func (a *aistudioRelay) sent() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.got
+	a.got = nil
+	return out
+}
+
+// After Codex's main conversation compacts natively on its sign-in, its
+// history carries the compaction item OpenAI sealed. composer_predictions
+// set to a vendor of another kind (the reporter's AIStudio2API, #10704)
+// can't read that seal, and refused every prediction a 400 twelve times.
+// The prediction is asked again without the compaction — the turns since
+// and what they said stay — instead of 400ing on every one, and the next
+// turn leaves it out up front.
+func TestComposerPredictionsForeignCompaction(t *testing.T) {
+	fresh(t)
+	refusedSeals.Lock()
+	refusedSeals.m = map[string]sealsRefused{}
+	refusedSeals.Unlock()
+	rel := &aistudioRelay{}
+	up := httptest.NewServer(rel)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "st2api", Name: "AIStudio2API", Key: "k", Models: []string{"gemini-helium"}, Responses: up.URL + "/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	turn := func(items ...string) (int, string) {
+		t.Helper()
+		in := `{"type":"message","role":"user","content":[{"type":"input_text","text":"suggest the next message"}]}`
+		for _, it := range items {
+			in += "," + it
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"st2api/gemini-helium","stream":true,"input":[`+in+`]}`))
+		req.Header.Set("x-codex-turn-metadata", `{"thread_source":"composer_predictions","forked_from_thread_id":"main-chat"}`)
+		req.Header.Set("session_id", "thread-predict")
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	// the compaction item OpenAI sealed on the sign-in, as the history
+	// carries it
+	compacted := `{"type":"compaction","encrypted_content":"gAABopenai-seal"}`
+
+	// refused as the vendor says, it is asked again without the compaction
+	if code, body := turn(compacted); code != 200 || !strings.Contains(body, "Suggest running the tests") {
+		t.Fatalf("prediction left a 400 on a compaction the vendor can't read, want it asked again without it: %d %s", code, body)
+	}
+	if got := rel.sent(); len(got) != 2 || !strings.Contains(got[0], "compaction gAABopenai-seal") || strings.Contains(got[1], "compaction") {
+		t.Fatalf("prediction sent %q, want the compaction once, then the turns without it", got)
+	}
+	// the next prediction doesn't hit it again: the compaction is left out
+	// up front
+	if code, body := turn(compacted); code != 200 || !strings.Contains(body, "Suggest running the tests") {
+		t.Fatalf("next prediction: %d %s", code, body)
+	}
+	if got := rel.sent(); len(got) != 1 || strings.Contains(got[0], "compaction") {
+		t.Fatalf("next prediction sent %q, want one request without the compaction", got)
+	}
+}

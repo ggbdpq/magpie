@@ -380,9 +380,10 @@ func SetAffinity(id, affinity string) error {
 
 var usedCache struct {
 	sync.Mutex
-	m       map[string]map[string]Allowance // agent → user → allowance
-	at      map[string]time.Time
-	loading map[string]chan struct{} // closed when the fetch in flight is done
+	m          map[string]map[string]Allowance // agent → user → allowance
+	at         map[string]time.Time
+	loading    map[string]chan struct{}    // closed when the fetch in flight is done
+	firstUntil map[chan struct{}]time.Time // the first routing wait's deadline, by reading
 	// renewed: the generation when an account's windows were started
 	// again. Read/reset order cannot use the clock: two events can have
 	// the same timestamp, even with its monotonic part.
@@ -1361,6 +1362,7 @@ func readAllowances(agent string) map[string]Allowance {
 			}
 			c.m[agent], c.at[agent] = all, at
 			delete(c.loading, agent)
+			delete(c.firstUntil, done)
 			c.Unlock()
 			// told once the lock is let go (a hook may ask for these
 			// again), and before those waiting for them are let go
@@ -1382,11 +1384,26 @@ func readAllowances(agent string) map[string]Allowance {
 		})
 	}
 	_, known := c.m[agent]
-	c.Unlock()
+	// A group can ask at each member and again at the group (#6227).
+	// Give the same outstanding reading one firstWait between them, from
+	// the first caller that waits (not a model listing under Unwaited).
+	var wait time.Duration
 	if !known && done != nil && unwaited.Load() == 0 {
+		if until, ok := c.firstUntil[done]; ok {
+			wait = time.Until(until)
+		} else {
+			if c.firstUntil == nil {
+				c.firstUntil = make(map[chan struct{}]time.Time)
+			}
+			wait = firstWait
+			c.firstUntil[done] = time.Now().Add(wait)
+		}
+	}
+	c.Unlock()
+	if wait > 0 {
 		select {
 		case <-done:
-		case <-time.After(firstWait):
+		case <-time.After(wait):
 		}
 	}
 	c.Lock()

@@ -151,4 +151,75 @@ func TestPoolTestFailsOverOnAccountQuota(t *testing.T) {
 	if got := seen(); len(got) != 2 {
 		t.Fatalf("all exhausted asked %v, want 2", got)
 	}
+
+	// #10496: the first account's known, still-full window must not cost
+	// a 402 for every model and endpoint. The second has no reading.
+	t.Run("known quota", func(t *testing.T) {
+		resetLoginUsage(t)
+		restart := func() {
+			lastQuotas.Lock()
+			lastQuotas.m, lastQuotas.loaded = nil, false
+			lastQuotas.Unlock()
+		}
+		restart()
+		t.Cleanup(restart)
+		later, earlier := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+		keep := func(user string, window QuotaWindow) {
+			keepLast(SubscriptionQuota{Provider: p.ID, User: user, Windows: []QuotaWindow{window}}, "")
+		}
+		full := QuotaWindow{Name: "day", Used: 100, ResetsAt: &later}
+		keep("a@fake", full)
+		restart() // provider test in a new CLI process
+		check := func(name, want string, count int, results []Result) {
+			t.Helper()
+			got := seen()
+			t.Logf("%s: %d results, POSTs %v", name, len(results), got)
+			if len(results) != count || len(got) != count {
+				t.Errorf("%s: asked %v, want %d requests to %s", name, got, count, want)
+			}
+			for _, auth := range got {
+				if !strings.HasSuffix(auth, want) {
+					t.Errorf("%s: asked %s, want %s only", name, auth, want)
+					break
+				}
+			}
+			for _, r := range results {
+				if !r.OK {
+					t.Errorf("%s: %+v", name, r)
+				}
+			}
+		}
+		reset(http.StatusPaymentRequired, `{"error":{"message":"insufficient balance"}}`, http.StatusOK, okBody)
+		check("models", "b@fake", 3, p.TestModels(ctx, []string{"fake-1", "fake-claude", "grok-4.7"}))
+		reset(http.StatusPaymentRequired, `{"error":{"message":"insufficient balance"}}`, http.StatusOK, okBody)
+		check("endpoints", "b@fake", len(p.Speaks()), p.Test(ctx))
+		one := func(name, want string, ctx context.Context) {
+			reset(http.StatusOK, okBody, http.StatusOK, okBody)
+			check(name, want, 1, p.TestModels(ctx, []string{"fake-1"}))
+		}
+		one("pinned", "a@fake", TestOn(ctx, "a@fake"))
+		reset(http.StatusOK, okBody, http.StatusOK, okBody)
+		check("pinned endpoints", "a@fake", len(p.Speaks()), p.Test(TestOn(ctx, "a@fake")))
+		keep("a@fake", QuotaWindow{Used: 100, ResetsAt: &earlier})
+		one("reset", "a@fake", ctx)
+		reset(http.StatusOK, okBody, http.StatusOK, okBody)
+		check("pin second", "b@fake", len(p.Speaks()), p.Test(TestOn(ctx, "b@fake")))
+		keep("a@fake", QuotaWindow{Used: 100, Credits: true, ResetsAt: &later})
+		one("credits", "a@fake", ctx)
+		keep("a@fake", QuotaWindow{Used: 100, Model: "fake-claude", ResetsAt: &later})
+		one("other model", "a@fake", ctx)
+		keep("a@fake", QuotaWindow{Used: 80, ResetsAt: &later})
+		p.AccountCaps = map[string]int{"a@fake": 80}
+		one("account cap", "b@fake", ctx)
+		keep("b@fake", full)
+		one("all held", "a@fake", ctx)
+
+		// A fresh reading in the running process takes precedence.
+		if q := LoginUsage(ctx, "plugin:fakeco")["a@fake"]; q.Error != "" || len(q.Windows) == 0 {
+			t.Fatalf("usage: %+v", q)
+		}
+		keep("a@fake", full)
+		keep("b@fake", QuotaWindow{Used: 10, ResetsAt: &later})
+		one("fresh reading", "a@fake", ctx)
+	})
 }

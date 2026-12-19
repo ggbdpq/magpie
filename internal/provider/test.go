@@ -179,6 +179,13 @@ func keyRefused(rs []Result) bool {
 }
 
 func (p Provider) test(ctx context.Context) []Result {
+	if ref := testOnRef(ctx); ref != "" && p.Account != nil {
+		acct, ok := p.accountNamed(ref)
+		if !ok {
+			return []Result{{Error: fmt.Sprintf("no account %q", ref)}}
+		}
+		p = acct
+	}
 	ctx = withUnreached(p.ownRequests(p.Via(ctx), probelog.KindTest))
 	if p.DecideOnly() {
 		return p.testDecide(ctx)
@@ -187,7 +194,7 @@ func (p Provider) test(ctx context.Context) []Result {
 	if client := testClient(ctx); client != "" {
 		// the one endpoint that agent's requests go to
 		proto := clientProto(client, p.Speaks())
-		q, model, ok := p.testWith(proto)
+		q, model, ok := p.testWith(ctx, proto)
 		if why := p.TestsAs(client); why != "" {
 			return []Result{{Protocol: proto, Model: model, Error: why}}
 		}
@@ -212,13 +219,13 @@ func (p Provider) test(ctx context.Context) []Result {
 	}
 	if p.isClaudeAccount() {
 		model := p.testModel(p, Anthropic)
-		q := p.routedTo(model)
+		q := p.routedTo(ctx, model)
 		r := q.testClaude(p.askedAs(ctx, q), model)
 		return []Result{p.retryQuotaAccounts(ctx, model, q, r, func(a Provider) Result { return a.testClaude(p.askedAs(ctx, a), model) })}
 	}
 	if p.testsTranslated() {
 		model := p.testModel(p, CodeAssist)
-		q := p.routedTo(model)
+		q := p.routedTo(ctx, model)
 		r := q.testTranslated(p.askedAs(ctx, q), model)
 		return []Result{p.retryQuotaAccounts(ctx, model, q, r, func(a Provider) Result { return a.testTranslated(p.askedAs(ctx, a), model) })}
 	}
@@ -230,7 +237,7 @@ func (p Provider) test(ctx context.Context) []Result {
 			// on Gemini, and such a model by its own test (TestModel)
 			continue
 		}
-		q, model, ok := p.testWith(proto)
+		q, model, ok := p.testWith(ctx, proto)
 		if !ok {
 			out = append(out, Result{Protocol: proto, Model: model, Error: "no key is on for this endpoint"})
 			continue
@@ -260,7 +267,7 @@ func (p Provider) test(ctx context.Context) []Result {
 			tried = append(tried, next)
 			cur = next
 			if len(p.KeysOn()) == 0 {
-				q = p.routedTo(next)
+				q = p.routedTo(ctx, next)
 			}
 			r = ask(q, cur)
 		}
@@ -1006,11 +1013,11 @@ func (p Provider) keySeeing(proto Protocol, model string) (Provider, bool) {
 // else the first such key with none; a provider without keys, with the
 // model picked from every account's, as the account that serves it
 // (routedTo). ok is false when no key is on for proto.
-func (p Provider) testWith(proto Protocol) (Provider, string, bool) {
+func (p Provider) testWith(ctx context.Context, proto Protocol) (Provider, string, bool) {
 	keys := p.KeysOn()
 	if len(keys) == 0 {
 		model := p.testModel(p, proto)
-		return p.routedTo(model), model, true
+		return p.routedTo(ctx, model), model, true
 	}
 	var first Provider
 	found := false
@@ -1044,18 +1051,55 @@ func (p Provider) accountFor(model string) (Provider, bool) {
 	return p, false
 }
 
-// accountsForTest returns every account of p eligible to serve model in
-// routing order (AccountsFor). A provider of keys returns itself alone.
+// accountsForTest takes the accounts eligible for model in routing order.
+// Skip a known spent account before each probe (#10496), but if all look
+// spent, still test them: a reading can be old. Keys are left alone.
 func (p Provider) accountsForTest(model string) []Provider {
 	if p.Account == nil {
 		return []Provider{p}
 	}
 	out, _, _ := p.AccountsFor(model, nil)
-	ps := make([]Provider, len(out))
-	for i, a := range out {
-		ps[i] = a.Provider
+	now := time.Now()
+	ps := make([]Provider, 0, len(out))
+	for _, a := range out {
+		if len(out) == 1 || !p.testQuotaHeld(a.Provider, model, now) {
+			ps = append(ps, a.Provider)
+		}
+	}
+	if len(ps) == 0 {
+		for _, a := range out {
+			ps = append(ps, a.Provider)
+		}
 	}
 	return ps
+}
+
+// testQuotaHeld uses only what is already known, in memory or on disk:
+// asking the vendor about usage would itself cost another round trip.
+func (p Provider) testQuotaHeld(acct Provider, model string, now time.Time) bool {
+	a := acct.Account
+	l := Login{Agent: a.UsageAgent(), User: a.User}
+	e, ok := loginReadingKnown(l)
+	q := e.q
+	if !ok {
+		q, _ = lastReading(loginProvider(l) + "/" + strings.ToLower(l.User))
+	} else if e.state().failed {
+		return false
+	}
+	al := allowanceOf(q.Windows, now)
+	if len(al) == 0 {
+		return false
+	}
+	caps := HoldCaps(p, a.Agent, a.User)
+	switch {
+	case a.Agent == "codex" && ChatGPTReviewFree(model, a.Plan):
+		caps = WindowCaps{Credits: caps.Credits}
+	case a.Agent != "claude" && !al.OnCredits():
+		// Without credits or extra usage a full window stops the account
+		// even where the user set no earlier cap.
+		caps.Credits = true
+	}
+	return al.CapHeld(acct.OwnModelID(model), caps, now) != nil
 }
 
 // testAccountQuotaError reports whether a probe failure says the tried account
@@ -1099,8 +1143,8 @@ func (p Provider) retryQuotaAccounts(ctx context.Context, model string, tried Pr
 // account a request for model goes to: the model is picked from every
 // account's on, and asked of one that serves it (#4992). With no model,
 // or none that may serve it, q is left as it is.
-func (q Provider) routedTo(model string) Provider {
-	if model == "" {
+func (q Provider) routedTo(ctx context.Context, model string) Provider {
+	if model == "" || testOnRef(ctx) != "" {
 		return q
 	}
 	if a, ok := q.accountFor(model); ok {

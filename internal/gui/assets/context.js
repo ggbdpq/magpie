@@ -46,7 +46,10 @@
     const s = [...xs].sort((a, b) => a - b);
     return s[s.length >> 1];
   };
-  const agentMeta = (id) => (state.clients || state.agents || []).find((a) => a.id === id);
+  // a client the user named on the Requests page (settings.clientLooks), as
+  // Routing's agentOf reads it, after the agents magpie knows
+  const agentMeta = (id) => (state.clients || state.agents || []).find((a) => a.id === id)
+    || (state.settings?.clientLooks?.[id] && { id, name: state.settings.clientLooks[id].name, icon: state.settings.clientLooks[id].icon || "generic" });
   // "scripts": requests naming only a library (context.go's scriptsAgent);
   // magpie's own requests by what they are (app.js's ownAgentName)
   const agentLabel = (id) => (id === "scripts" ? t("Scripts") : ownAgentName(id) || agentMeta(id)?.name || id || t("your agent"));
@@ -1608,8 +1611,9 @@
     // pane (and what the pointer is on), and a new one comes in without its
     // entrance animations. What it is drawn with counts too: the agents'
     // names and icons come with the state, which can answer after a first
-    // history, drawn by the agents' ids until then
-    const json = JSON.stringify([data, (state.clients || state.agents || []).map((a) => [a.id, a.name, a.icon])]);
+    // history, drawn by the agents' ids until then; so does a client the
+    // user named (settings.clientLooks)
+    const json = JSON.stringify([data, (state.clients || state.agents || []).map((a) => [a.id, a.name, a.icon]), state.settings?.clientLooks || null]);
     if (ctxData && json === ctxJSON) return;
     ctxData = data, ctxJSON = json;
     renderContext();

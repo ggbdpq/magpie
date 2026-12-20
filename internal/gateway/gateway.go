@@ -8594,8 +8594,9 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 		if err != nil || to != provider.Anthropic {
 			return res, err
 		}
-		// a bridge to Gemini may refuse a system block that isn't text
-		// with a 500 (anthropic_shapes.go): read in those words alone
+		// a bridge to Gemini may refuse a system block that isn't text,
+		// or tool_choice.disable_parallel_tool_use, with a 500
+		// (anthropic_shapes.go): read in those words alone
 		bridged := res.StatusCode == http.StatusInternalServerError
 		if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusUnprocessableEntity && !bridged {
 			return res, err
@@ -8608,7 +8609,7 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 		// its shape, and ~590KB of them read by each reader below took
 		// seconds under -race (#10873)
 		b = provider.Unechoed(b)
-		if bridged && !systemTextOnly.Match(b) {
+		if bridged && !systemTextOnly.Match(b) && !disableParallelRefused.Match(b) {
 			return res, nil
 		}
 		sent := s.withoutRefusedShapes(p, body)

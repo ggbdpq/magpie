@@ -114,7 +114,14 @@ import (
 // holds text alone, and refuses any other block there in words that name
 // no message: "GenAI systemInstruction can only represent text system
 // blocks" (angin_Lv on X, two relays, Claude Code's advisor: a system
-// message of its instructions and a tool_addition naming advisor). A
+// message of its instructions and a tool_addition naming advisor), and
+// such a bridge takes no tool_choice.disable_parallel_tool_use, which
+// Responses' and Chat's parallel_tool_calls false become and a relayed
+// Anthropic client may send: "GenAI functionCallingConfig cannot enforce
+// Anthropic disable_parallel_tool_use" (#10879, Alger2020, as a 500). It
+// is asked again without that one member of tool_choice, for the model
+// refused alone: a Claude model on the same provider is sent it as
+// written. A
 // refusal saying system blocks are text only, while a system message as
 // sent holds a deferred block, marks the deferred blocks refused
 // (withoutDeferredTools: a definition carried inline joins the tools, the
@@ -134,6 +141,9 @@ const (
 	shapeDeferred   = "shape:messages[].content[].tool_addition"
 	shapeRefsOnly   = "shape:tool_result.content=tool_reference"
 	shapeRefs       = "shape:tool_result.content[].tool_reference"
+	// tool_choice.disable_parallel_tool_use, followed by ":" and the model
+	// it was refused for
+	shapeParallel = "shape:tool_choice.disable_parallel_tool_use"
 )
 
 var (
@@ -160,7 +170,11 @@ var (
 	turnRefused = lazyre.New(`\bmessages(?:\.(\d+)|\[(\d+)\])`)
 	// system blocks refused as other than text, naming no block: "GenAI
 	// systemInstruction can only represent text system blocks"
-	systemTextOnly = lazyre.New(`(?i)\b(?:can only|must|only)\b[^\n{}]{0,40}\btext\b[^\n{}]{0,20}\bsystem\b|\bsystem\b[^\n{}]{0,60}\b(?:can only|must|only)\b[^\n{}]{0,40}\btext\b`)
+	// tool_choice.disable_parallel_tool_use refused in words (a Gemini
+	// bridge's "GenAI functionCallingConfig cannot enforce Anthropic
+	// disable_parallel_tool_use")
+	disableParallelRefused = lazyre.New(`(?i)\bdisable_parallel_tool_use\b[^\n{}]{0,40}\b(?:not supported|unsupported|not allowed|not permitted)\b|\b(?:cannot|can't|does ?n[o']t|unable to)\b[^\n{}]{0,60}\b(?:enforce|support\w*|respect|honou?r)\b[^\n{}]{0,40}\bdisable_parallel_tool_use\b`)
+	systemTextOnly         = lazyre.New(`(?i)\b(?:can only|must|only)\b[^\n{}]{0,40}\btext\b[^\n{}]{0,20}\bsystem\b|\bsystem\b[^\n{}]{0,60}\b(?:can only|must|only)\b[^\n{}]{0,40}\btext\b`)
 )
 
 // knownDisplay is a thinking.display every Anthropic endpoint has taken.
@@ -246,6 +260,9 @@ func (s *Server) refuseShapes(p provider.Provider, errBody, body []byte) bool {
 	// a system block refused as other than text, in words naming no
 	// message (a Gemini bridge's "GenAI systemInstruction can only
 	// represent text system blocks"): what a system message as sent holds
+	if disableParallelRefused.Match(errBody) && topGet(body, "tool_choice").Get("disable_parallel_tool_use").Bool() {
+		mark(parallelShape(modelOf(body)))
+	}
 	if systemTextOnly.Match(errBody) {
 		deferred, other := systemBlocks(s.sentShapes(p, body))
 		if deferred {
@@ -334,7 +351,14 @@ func msgDeferred(m gjson.Result) bool {
 
 // withoutRefusedShapes is body as the provider takes it, leaving out what
 // it has refused before.
+// parallelShape is the unfit key of tool_choice.disable_parallel_tool_use
+// for the model a body names, which is refused for a model alone.
+func parallelShape(model string) string { return shapeParallel + ":" + model }
+
 func (s *Server) withoutRefusedShapes(p provider.Provider, body []byte) []byte {
+	if bodyHas(body, `"disable_parallel_tool_use"`) && !s.fits(p.ID, parallelShape(modelOf(body)), provider.Anthropic) {
+		body = withoutDisableParallel(body)
+	}
 	if !s.fits(p.ID, shapeDeferred, provider.Anthropic) {
 		body = withoutDeferredTools(body)
 	}
@@ -366,6 +390,25 @@ func (s *Server) withoutRefusedShapes(p provider.Provider, body []byte) []byte {
 		body = withoutTurnEffort(body)
 	}
 	return body
+}
+
+// withoutDisableParallel is body without tool_choice's
+// disable_parallel_tool_use, the rest of tool_choice as it came.
+func withoutDisableParallel(body []byte) []byte {
+	return rewriteTopMember(body, "tool_choice", func(raw []byte) ([]byte, bool) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var t map[string]any
+		if dec.Decode(&t) != nil {
+			return nil, false
+		}
+		if _, has := t["disable_parallel_tool_use"]; !has {
+			return nil, false
+		}
+		delete(t, "disable_parallel_tool_use")
+		out, err := marshalPlain(t)
+		return out, err == nil
+	})
 }
 
 // withoutForeignDisplay is body without thinking.display when its model

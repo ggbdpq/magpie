@@ -321,7 +321,7 @@
       if (part) part.title = titled(e);
       let b = nav.querySelector(`button[data-plugin-page][data-view="${e.key}"]`);
       if (!b) b = tab(e);
-      else b.querySelector("span").textContent = titled(e);
+      else b.querySelector(":scope > span").textContent = titled(e);
       b.classList.toggle("on", view === e.key);
       // in the place of the built-in page it replaces, which steps aside
       // (and the reader on it is taken to the plugin's); else in the
@@ -345,6 +345,9 @@
     // Settings' count of them is drawn again
     navHides();
     navSubs();
+    // a tab named again (a language picked) names the open page's
+    // breadcrumb again: navSubs found nothing of its own changed
+    if (pages.has(view)) renderCrumb(navSubItems(view));
     window.renderNavPages?.();
     // a reload of a plugin's page, or the one the window was left on,
     // comes back to it once its tab is there; the one left on not when

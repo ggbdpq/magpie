@@ -23,18 +23,24 @@ const icons = {
 };
 const entry = (tok, name, title) => ({ spec: "/x/" + name, name, key: "plugin-" + name, title, reads: [], url: `/_magpie/plugin/${tok}/index.html`, icon: `/_magpie/plugin/${tok}/icon.svg` });
 const pages = [entry(DAY, "day-card", "Day card"), entry(WHITE, "white", "White mark"), entry(GLANCE, "glance", "Usage glance")];
+// Day card's icon, named in Chinese by its own page (#10068)
+const WORDS = { ...entry(DAY, "day-words", "Day words"), titles: { zh: "日程词" } };
 
 function server(lang, theme, web) {
-  return async (route) => {
+  const serve = async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:${JSON.stringify(lang)},theme:"${theme}",web:${web}};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme } });
-    if (url.pathname === "/api/settings") return json({ lang, theme, web });
+    // what Settings saved is what its next read says
+    if (url.pathname === "/api/settings") {
+      if (route.request().method() === "POST") serve.saved = { ...serve.saved, ...route.request().postDataJSON() };
+      return json({ lang, theme, web, ...serve.saved });
+    }
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] });
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
-    if (url.pathname === "/api/plugin-pages") return json(pages);
+    if (url.pathname === "/api/plugin-pages") return json(serve.words ? [...pages, WORDS] : pages);
     if (url.pathname.startsWith("/api/")) return json({});
     const m = url.pathname.match(/^\/_magpie\/plugin\/([0-9a-f]{32})\/icon\.svg$/);
     if (m && icons[m[1]]) return route.fulfill({ contentType: "image/svg+xml", body: await icons[m[1]]() });
@@ -43,6 +49,8 @@ function server(lang, theme, web) {
     const contentType = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)];
     try { await route.fulfill({ body: await fs.readFile(file), contentType }); } catch { await route.fulfill({ status: 404, body: "" }); }
   };
+  serve.saved = {};
+  return serve;
 }
 
 // The share of each box's pixels that stand apart from the ground (a
@@ -137,6 +145,44 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const [paint, ink, w] = await item.locator(".nav-pic .mask").evaluate((m) => [getComputedStyle(m).backgroundColor, getComputedStyle(m).color, m.getBoundingClientRect().width]);
       assert.equal(paint, ink, "in the list's ink");
       assert.equal(w, 20, "the size More's marks are");
+      await context.close();
+    });
+    // a language picked in Settings names the tab again, in the words the
+    // plugin gives for it: in the tab's one own span, not in the mask its
+    // one-tone mark is (#10068: the title went into the mask, so the tab
+    // kept the old language; and the mask was read as the tab's name, so
+    // the page's breadcrumb said no page)
+    await t.test("a new language names a one-tone mark's tab again", async () => {
+      const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, reducedMotion: "reduce" });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const serve = server("zh", "dark", false);
+      serve.words = true;
+      await page.route("**/*", serve);
+      await page.goto("http://magpie.test/");
+      const of = () => page.evaluate(() => {
+        const b = document.querySelector('#nav button[data-view="plugin-day-words"]');
+        return { lang: document.documentElement.lang, tab: b.querySelector(":scope > span").textContent, mask: b.querySelector(".nav-pic .mask").textContent, marks: b.querySelectorAll(".nav-pic .mask").length, crumb: document.querySelector("#crumb").textContent };
+      });
+      await page.locator('#nav button[data-view="plugin-day-words"] .nav-pic .mask').waitFor();
+      await page.evaluate(() => show("plugin-day-words"));
+      await page.waitForFunction(() => !document.querySelector("#crumb").hidden);
+      const { crumb, ...first } = await of();
+      assert.deepEqual(first, { lang: "zh-CN", tab: "日程词", mask: "", marks: 1 });
+      await page.evaluate(async () => { prefs = await api("settings"); await savePrefs({ ...prefsKeep(prefs), lang: "en" }); });
+      // the pages are read again on the language's change
+      await page.waitForFunction(() => document.documentElement.lang === "en");
+      await page.waitForTimeout(300);
+      const { crumb: now, ...after } = await of();
+      assert.deepEqual(after, { lang: "en", tab: "Day words", mask: "", marks: 1 });
+      // the page's part of the breadcrumb (the group's name, then the
+      // page's), before and after the change
+      assert.equal(crumb, "插件/日程词");
+      assert.equal(now, "Plugins/Day words");
+      assert.deepEqual(errors, []);
       await context.close();
     });
   });

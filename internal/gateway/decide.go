@@ -13,9 +13,11 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"math"
 	"net/http"
@@ -169,11 +171,23 @@ func jevBody(model string, intents []string, work map[string]string, prev before
 			"criteria":     levels,
 		}
 	}
-	b, _ := json.Marshal(map[string]any{
+	// a thumbnail that survives askJev's gate rides only in a Jev's assets
+	// form, its state naming it (jevState): tinysnake's jev-1.14 takes no
+	// "images" at all (#10469). One no asset can be made of names no image
+	// either, and is told of as how many alone.
+	a, assetOK := provider.JevAsset(prev.Thumb)
+	if !assetOK {
+		prev.Thumb = ""
+	}
+	ask := map[string]any{
 		"model":     model,
 		"state":     jevState(prev, effort, text),
 		"questions": qs,
-	})
+	}
+	if assetOK {
+		ask["assets"] = map[string]any{jevImageRef: a}
+	}
+	b, _ := json.Marshal(ask)
 	return b
 }
 
@@ -202,7 +216,10 @@ func jevState(prev before, effort bool, text string) map[string]string {
 		st["recent_tool_results"] = prev.Tools
 	}
 	if prev.Images > 0 {
-		st["message_images"] = strconv.Itoa(prev.Images) // how many, never the images
+		st["message_images"] = strconv.Itoa(prev.Images) // how many; the first itself rides as an asset when shown (jevBody)
+	}
+	if prev.Thumb != "" {
+		st[jevImageRef] = jevImageRef // the thumbnail, in assets (jevBody)
 	}
 	return st
 }
@@ -237,9 +254,16 @@ func priorAsk(prev before) string {
 	if prev.Tools != "" {
 		keys = append(keys, "`recent_tool_results` (the assistant's latest tool calls, each with what it gave back)")
 	}
-	// the images themselves are never sent, only how many
+	// the images go as the first of them alone, a thumbnail shown a Jev
+	// that takes images (askJev, jevBody), or as how many when it doesn't
 	img := ""
-	if prev.Images > 0 {
+	switch {
+	case prev.Thumb != "":
+		img = " `message_image` is the first image the `message` comes with, shown to you."
+		if prev.Images > 1 {
+			img += " `message_images` is how many it comes with, the rest not shown."
+		}
+	case prev.Images > 0:
 		img = " `message_images` is how many images the `message` comes with, which are not shown."
 	}
 	if len(keys) == 0 {
@@ -527,11 +551,83 @@ func (s *Server) askJev(ctx context.Context, wait time.Duration, p provider.Prov
 			return verdict{}, err
 		}
 	}
+	if prev.Thumb != "" {
+		// the thumbnail goes only to a Jev that takes images, made to fit
+		// its window (jevThumb); any other decision model is told how many
+		// alone, as it was (#10469)
+		if (systemOneTarget{p, model}).takesAssets() {
+			prev.Thumb = jevThumb(prev.Thumb)
+		} else {
+			prev.Thumb = ""
+		}
+	}
 	b, err := s.systemOne(ctx, p, model, jevBody(model, intents, l.work, prev, effort, text))
 	if err != nil {
 		return verdict{}, err
 	}
 	return readJev(b, intents, l.levels, prev, effort)
+}
+
+// jevImageRef is the state's name for the thumbnail a Jev is shown, and
+// the thumbnail's name in the assets it rides in (jevBody).
+const jevImageRef = "message_image"
+
+// jevMinSide and jevMaxSide are the sides, in pixels, of an image a Jev
+// takes (tinysnake on #10469): a 64×64 came back "400 Invalid image
+// dimensions".
+const (
+	jevMinSide = 280
+	jevMaxSide = 1568
+)
+
+// jevThumb is the classifier's thumbnail (always a JPEG, classifyThumb) as
+// a Jev takes it: one whose sides sit inside its window as it came, or one
+// shrunk, or enlarged, into it. "" when it can't be read or no one scale
+// puts both sides in the window (a 4000×100 can't): it is then told the
+// count alone, as a Jev shown nothing is.
+func jevThumb(dataURL string) string {
+	meta, data, ok := strings.Cut(strings.TrimPrefix(dataURL, "data:"), ",")
+	if !ok || meta != "image/jpeg;base64" {
+		return ""
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return ""
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return ""
+	}
+	w, h := cfg.Width, cfg.Height
+	if w <= 0 || h <= 0 {
+		return ""
+	}
+	// both sides land in the window when the smaller reaches the floor
+	// before the bigger passes the ceiling
+	lo := float64(jevMinSide) / float64(min(w, h))
+	hi := float64(jevMaxSide) / float64(max(w, h))
+	if lo > hi {
+		return ""
+	}
+	s := hi // shrunk under the ceiling
+	if lo > 1 {
+		s = lo // grown to the floor
+	} else if hi >= 1 {
+		s = 1 // inside the window as it came
+	}
+	nw, nh := int(math.Round(float64(w)*s)), int(math.Round(float64(h)*s))
+	if nw == w && nh == h {
+		return dataURL
+	}
+	src, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return ""
+	}
+	var out bytes.Buffer
+	if jpeg.Encode(&out, triangleResize(src, max(nw, 1), max(nh, 1)), &jpeg.Options{Quality: classifyThumbQuality}) != nil {
+		return ""
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(out.Bytes())
 }
 
 // maskedState masks what Jev is told of a turn, each as maskedText does:
@@ -692,6 +788,13 @@ func (s *Server) postDecideSent(ctx context.Context, p provider.Provider, model 
 	// a key the vendor turns away (Google's option ids of at most 128
 	// characters) goes renamed, and its answer comes back under it
 	body, names := provider.DecideAskNamed(via, model, body)
+	// a Jev's System One takes an image only in its assets form, its state
+	// naming each (tinysnake on #10469: jev-1.14 answers "images", an empty
+	// list included, with "400 Invalid request"); the rest of System One's
+	// own keep "images" as it came
+	if jevImaged(p, model) {
+		body = provider.JevAssets(body)
+	}
 	// a Mistral Vibe key's ask billed to its Vibe month (mistral_vibe.go)
 	body = p.VibeAttributed(ctx, u, body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
@@ -708,6 +811,11 @@ func (s *Server) postDecideSent(ctx context.Context, p provider.Provider, model 
 		}
 	}
 	p.DecideHeaders(req.Header)
+	// the assets ride only under Jev's danger-zone header; one the user
+	// set for the model stands
+	if req.Header.Get("TypeSafe-Danger-Zone-Images") == "" && provider.SendsImageAssets(body) {
+		req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
+	}
 	if via == provider.ViaVercelEval {
 		// what the AI SDK's gateway provider sends with an evaluation
 		req.Header.Set("ai-gateway-protocol-version", "0.0.1")

@@ -27,7 +27,7 @@ import (
 //	input: text                     state: the text
 //	input: messages                 state: {"messages":[{role, content}]}
 //	input_json part                 its data, as JSON text
-//	input_image part                images (a Clef's alone)
+//	input_image part                images (a Clef's; a Jev's, as assets)
 //	predicate                       noul (boolean at Vercel's)
 //	choice, choices[].value         choice, criteria {value: description}
 //	score, levels[].label           score, criteria [level, ...] least first
@@ -68,15 +68,36 @@ type systemOneTarget struct {
 	model string
 }
 
+// jevImaged is whether p's model is asked through a Jev's System One:
+// one takes an image only in its assets form, not the "images" magpie's
+// own System One carries (#10469). Not a remote magpie's, which takes
+// "images" as they came, and not a plugin's.
+func jevImaged(p provider.Provider, model string) bool {
+	return p.DecideVia() == provider.ViaSystemOne && !p.IsRemoteMagpie() && !p.IsPlugin() && provider.JevImages(model)
+}
+
 // takesImages is whether the model takes a System One request's images:
 // a Clef on Workers AI does, Google's gemini-decision-<n> do (as image
 // blocks of its input), Perplexity's deciders do (as image_url parts of
-// their state), and another magpie passes them on.
+// their state), another magpie passes them on, and a Jev that takes
+// images does, as assets its state names (postDecideSent, #10469).
 func (t systemOneTarget) takesImages() bool {
 	if via := t.p.DecideVia(); t.p.IsRemoteMagpie() || via == provider.ViaGoogle || via == provider.ViaPerplexity {
 		return true
 	}
+	if t.takesAssets() {
+		return true
+	}
 	return t.p.DecideVia() == provider.ViaCloudflare && provider.CloudflareClef(t.model)
+}
+
+// takesAssets is whether the model is asked through a Jev's System One and
+// takes images: its classifier's thumbnail rides in the assets form
+// (askJev, jevBody), and the images a client sent become assets too
+// (postDecideSent). One that takes none is told the count alone, as
+// before.
+func (t systemOneTarget) takesAssets() bool {
+	return jevImaged(t.p, t.model) && modelSeesImages(t.p, t.model)
 }
 
 // SystemOneTakesImages is whether magpie's /v1/systemone carries a
@@ -334,11 +355,11 @@ func decisionsState(input json.RawMessage, ts []systemOneTarget, images *[]strin
 		content, refusal, err := decisionsText(it["content"], fmt.Sprintf("input[%d].content", i), func(where, url string) error {
 			for _, t := range ts {
 				if !t.takesImages() {
-					return untranslated("%s is an image (input_image), which %s can't take: System One takes images only for Cloudflare's Clef and Google's decision models (gemini-decision-2, gemini-decision-1)", where, t)
+					return untranslated("%s is an image (input_image), which %s can't take: System One takes images only for Cloudflare's Clef, Google's decision models (gemini-decision-2, gemini-decision-1) and a Jev that takes images", where, t)
 				}
 			}
 			if !strings.HasPrefix(url, "data:") {
-				return untranslated("%s is an image at a URL; System One's Clef takes an image only as a data: URL", where)
+				return untranslated("%s is an image at a URL; System One takes an image only as a data: URL", where)
 			}
 			*images = append(*images, url)
 			return nil

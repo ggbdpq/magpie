@@ -9,8 +9,9 @@ package gateway
 // When it is on, the first image the message sends inline goes, made small
 // as Switchyard's judge has it (384 px on the long side), and only to a
 // classifier that takes images (classifierSees). An image sent by link is
-// not fetched for it, and a decision model (Jev, OpenAI's Decisions API)
-// is still told the count alone.
+// not fetched for it, and a decision model that takes none (OpenAI's
+// Decisions API) is still told the count alone; a Jev that takes images is
+// shown it in its assets form (askJev, #10469).
 
 import (
 	"bytes"
@@ -130,12 +131,26 @@ func classifyThumbOf(b64 string) fitEntry {
 	return fitEntry{mime: "image/jpeg", data: out.Bytes()}
 }
 
+// modelSeesImages is whether model takes images at all: the user's answer
+// for it first (provider.SetModelImage), then its provider's list, then
+// the catalog. One nothing says anything of is taken not to.
+func modelSeesImages(p provider.Provider, model string) bool {
+	if v, ok := provider.ImageOverride(p.ID, model); ok {
+		return v
+	}
+	for _, am := range p.Available() {
+		if am.ID == model && am.ImageInput != nil {
+			return *am.ImageInput
+		}
+	}
+	e, ok := provider.ServedEntryOf(p.ID + "/" + model)
+	return ok && e.Images
+}
+
 // classifierSees is whether model, a classifier asked in words, takes
-// images: the user's answer for it first (provider.SetModelImage), then
-// its provider's list, then the catalog. One that turned an image away
-// since magpie started (sightRefused) doesn't, and one nothing says
-// anything of is taken not to: the image then stays here, and it is told
-// how many there are, as it is when the group sends none.
+// images: whether modelSeesImages has it, and it hasn't turned an image
+// away since magpie started (sightRefused). One that doesn't take them is
+// told how many there are, as it is when the group sends none.
 func (s *Server) classifierSees(model string) bool {
 	p, m, ok := provider.Resolve(model)
 	if !ok {
@@ -144,16 +159,7 @@ func (s *Server) classifierSees(model string) bool {
 	if s.sightRefused(p.ID, m) {
 		return false
 	}
-	if v, ok := provider.ImageOverride(p.ID, m); ok {
-		return v
-	}
-	for _, am := range p.Available() {
-		if am.ID == m && am.ImageInput != nil {
-			return *am.ImageInput
-		}
-	}
-	e, ok := provider.ServedEntryOf(p.ID + "/" + m)
-	return ok && e.Images
+	return modelSeesImages(p, m)
 }
 
 // classifyContent is a classifier's question as a Chat message's content:

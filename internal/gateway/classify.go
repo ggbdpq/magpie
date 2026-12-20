@@ -94,10 +94,11 @@ type before struct {
 	Images int
 	// Thumb: the first image the message sends inline, made small
 	// (saidThumb), as a data URL, when the group shows its classifier
-	// the image (provider.Group.ClassifyImage); "" otherwise. Shown only
-	// to a classifier asked in words that takes images (classifierSees,
-	// askClassifierIn); one that doesn't is told the count alone. Part
-	// of the question, so of classify's key.
+	// the image (provider.Group.ClassifyImage); "" otherwise. Shown to
+	// a classifier asked in words that takes images (classifierSees,
+	// askClassifierIn), and to a Jev that takes images, in its assets
+	// form (askJev, #10469); one that takes none is told the count
+	// alone. Part of the question, so of classify's key.
 	Thumb string
 	// Then: how many of the group's classifiers are left to ask after
 	// this one should it not answer (Group.Classifiers). One with others

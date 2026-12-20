@@ -365,7 +365,8 @@ type Group struct {
 	// screenshot" says little by its words. Off, it is told how many
 	// images there are and shown none, at no image tokens, and no image
 	// of the user's goes to the classifier's provider. A decision model
-	// (Jev) is told the count either way.
+	// that takes none is told the count either way; a Jev that takes
+	// images is shown it in its assets form (#10469).
 	ClassifyImage bool `json:"classifyImage,omitempty"`
 	// Effort "auto" has the classifier — Jev, from TypeSafe's decision API,
 	// or any model, asked in words — judge how hard each turn is to think

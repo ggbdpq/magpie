@@ -2,10 +2,121 @@ package provider
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
 )
+
+// JevImages is whether model names Jev, whose System One takes an image
+// only in its assets form, not the "images" magpie's own System One
+// carries (tinysnake on #10469: jev-1.14 answers a request with one, an
+// empty list included, "400 Invalid request").
+func JevImages(model string) bool {
+	return jevID(model)
+}
+
+// JevAsset is an image's data: URL as a Jev's System One asset: its base64
+// alone, with what it is, as the reporter's verified form has it. false
+// when the URL isn't a data: URL of a PNG or a JPEG, the formats its
+// window is checked on.
+func JevAsset(dataURL string) (map[string]any, bool) {
+	if !strings.HasPrefix(dataURL, "data:") {
+		return nil, false
+	}
+	meta, data, ok := strings.Cut(strings.TrimPrefix(dataURL, "data:"), ",")
+	if !ok || !strings.HasSuffix(meta, ";base64") {
+		return nil, false
+	}
+	format := strings.TrimSuffix(strings.TrimPrefix(meta, "image/"), ";base64")
+	switch format {
+	case "png", "jpg", "jpeg":
+	default:
+		return nil, false
+	}
+	return map[string]any{"type": "image", "format": format, "data_base64": data}, true
+}
+
+// JevAssets is a System One request (body) as a Jev's takes its images
+// (#10469): its "images", data: URLs, are "assets" instead — each named
+// image, image_2, …, and the state names each one, a string state wrapped
+// as {"message": …, <ref>: <ref>} and a state object given a free key for
+// it. An empty list goes no further with no assets. A request magpie can't
+// translate whole — an image at a URL instead of a data: URL, no state or
+// one magpie has no place in to name an image — goes as it came, for Jev
+// to refuse it naming what it has no place for, never half of one shape
+// and half of the other.
+func JevAssets(body []byte) []byte {
+	var q map[string]any
+	if json.Unmarshal(body, &q) != nil {
+		return body
+	}
+	raw, has := q["images"]
+	if !has {
+		return body
+	}
+	imgs, list := raw.([]any)
+	if raw != nil && !list {
+		return body // not a list: as it is, for Jev to name
+	}
+	// the state the images are named in: the object copied (so a request
+	// left untranslated is left whole), a string wrapped as {"message": …}
+	src, isMap := q["state"].(map[string]any)
+	text, isText := "", false
+	if !isMap {
+		if text, isText = q["state"].(string); !isText {
+			return body // no state, or one magpie can't name an image in
+		}
+	}
+	owned := make(map[string]any, len(src)+1)
+	for k, v := range src {
+		owned[k] = v
+	}
+	if !isMap {
+		owned["message"] = text
+	}
+	var assets map[string]any
+	for _, u := range imgs {
+		s, ok := u.(string)
+		if !ok {
+			return body
+		}
+		a, ok := JevAsset(s)
+		if !ok {
+			return body // one magpie can't give the base64 of: all or nothing
+		}
+		ref := "image"
+		for i := 2; ; i++ {
+			_, taken := owned[ref]
+			_, also := assets[ref]
+			if !taken && !also {
+				break
+			}
+			ref = fmt.Sprintf("image_%d", i)
+		}
+		if assets == nil {
+			assets = map[string]any{}
+		}
+		assets[ref], owned[ref] = a, ref
+	}
+	delete(q, "images")
+	if len(assets) > 0 {
+		q["assets"] = assets
+		q["state"] = owned
+	}
+	b, _ := json.Marshal(q)
+	return b
+}
+
+// SendsImageAssets says whether a System One request (body) carries images
+// in the assets form a Jev's takes, for the header that tells its provider
+// one is there (#10469).
+func SendsImageAssets(body []byte) bool {
+	var q struct {
+		Assets map[string]json.RawMessage `json:"assets"`
+	}
+	return json.Unmarshal(body, &q) == nil && len(q.Assets) > 0
+}
 
 // DecideAsk is a System One request (body) as via takes it: Vercel's
 // TypeSafe API takes it as it is; its evaluation models name the model in

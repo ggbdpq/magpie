@@ -49,3 +49,54 @@ func TestModelSecretIsNoID(t *testing.T) {
 func quoteJSON(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+// A delegation key names a model to a provider: custom/ollama-cloud/
+// deepseek-v4.1-flash, as PI-Desktop's Task tool takes them (#10847). The
+// rules took the id after 密钥 (a Chinese message's word for key) and
+// after key for a key, and the local model, asked about one, took it for
+// a secret and for a password: the agent passed {{SECRET_…}} on to the Task tool,
+// which answered that the model is not available for delegation. An id
+// goes as written under a secret's name and in the model's finds, with its
+// tag; a key after the same names is masked still, and a password after
+// 密码 whatever its shape.
+func TestModelIDIsNoKey(t *testing.T) {
+	const id, tagged = "custom/ollama-cloud/deepseek-v4.1-flash", "custom/ollama-cloud/deepseek-v4.1-flash:1214"
+	for _, s := range []string{
+		"密钥" + tagged,
+		"密钥：`" + tagged + "`",
+		"密钥：custom/codex/gpt-6-luna",
+		"密钥为 ollama/qwen3:8b",
+		"key：" + id,
+		"API Key 是 " + id,
+		"key: " + id,
+		`{"key": "` + id + `"}`,
+		"api_key=openrouter/openai/gpt-4.1",
+	} {
+		out, n := Mask(s, Options{Secrets: true, Personal: true})
+		if n != 0 || out != s {
+			t.Errorf("%q went as %q, %d masked; want as written", s, out, n)
+		}
+	}
+
+	f := &fakeModel{values: map[string]string{id: "secret", "custom/codex/gpt-6-luna": "password"}}
+	for _, s := range []string{"用 " + id + " 跑一下", "模型 custom/codex/gpt-6-luna"} {
+		out, n := Mask(s, Options{Secrets: true, Personal: true, Model: f.find})
+		if n != 0 || out != s {
+			t.Errorf("the model's find: %q went as %q, %d masked; want as written", s, out, n)
+		}
+	}
+
+	for s, want := range map[string]string{
+		"密钥sk-abcdefghijklmnopqrstuvwxyz0123456789":   "密钥{{API_KEY_",
+		"密钥：ghp_abcdefghijklmnopqrstuvwxyz0123456789": "密钥：{{API_KEY_",
+		"password：Tr0ub4dor&3xq":                      "password：{{SECRET_",
+		"密钥为12231241":                                 "密钥为{{SECRET_",
+		"密钥：Ab3/xYz9kLmnopqr":                         "密钥：{{SECRET_",
+		"密码：" + id:                                    "密码：{{PASSWORD_",
+	} {
+		out, n := Mask(s, Options{Secrets: true, Personal: true})
+		if n != 1 || !strings.HasPrefix(out, want) {
+			t.Errorf("%q went as %q, %d masked; want %s…", s, out, n, want)
+		}
+	}
+}

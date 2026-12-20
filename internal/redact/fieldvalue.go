@@ -257,6 +257,21 @@ func pathValue(v string) bool {
 	return false
 }
 
+// modelIDRe is a model's id as one names a model to a provider: names in
+// lower case, with a digit, a dot, a dash or an underscore in them, one
+// over another (ollama/qwen3, openrouter/openai/gpt-4.1, custom/
+// ollama-cloud/deepseek-v4.1-flash). A tag after a colon (:8b) is no part
+// of a value, as no rule's characters have a colon.
+var modelIDRe = lazyre.New(`^[a-z0-9]{2,}[a-z0-9._-]*(?:/[a-z0-9]{2,}[a-z0-9._-]*)+$`)
+
+// modelID says v is a model's id, which no secret is: PI-Desktop's Task
+// tool takes one as its model (custom/<provider>/<model>). Masked after
+// 密钥, a Chinese message's word for key, it went to the agent as
+// {{SECRET_…}}, which is no model (#10847). A key's characters are
+// random, capitals among them; one of lower-case words with a slash is a
+// name.
+func modelID(v string) bool { return strings.Contains(v, "/") && modelIDRe.MatchString(v) }
+
 // secretWords are the words of a name in code that say it holds a secret.
 var secretWords = map[string]bool{
 	"token": true, "tokens": true, "secret": true, "secrets": true, "password": true, "passwords": true,

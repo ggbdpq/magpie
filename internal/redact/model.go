@@ -394,6 +394,11 @@ func modelFits(s string, a, b int, kind string, args bool) bool {
 	if publicID(s, a, b) {
 		return false
 	}
+	if modelID(v) {
+		// a model's id the model took for a secret or a password
+		// (custom/codex/gpt-6-luna, #10847)
+		return false
+	}
 	if kind == "SECRET" && tronAddress(v) && !secretCued(s, a) {
 		// a TRON address is public as an EVM one is (below): masked, the
 		// agent read a placeholder where USDT's contract was (#7973)

@@ -509,8 +509,9 @@ func keyValue(v string) bool {
 // time.
 func keyAt(s string, a, b int) bool {
 	v := s[a:b]
-	if pathValue(v) || versionValue(v) || timestampValue(v) || mathValue(v) {
-		// where a key is kept: 私钥 ~/.ssh/id_ed25519, a release's
+	if pathValue(v) || modelID(v) || versionValue(v) || timestampValue(v) || mathValue(v) {
+		// where a key is kept: 私钥 ~/.ssh/id_ed25519, a model's id: 密钥：
+		// custom/ollama-cloud/…, a release's
 		// version: token 是 0.15.0-rc1, a moment: 令牌是
 		// 2026-08-30T11:44:31, or a math expression: token 是 1.03773e-07
 		// (fieldvalue.go)
@@ -538,7 +539,7 @@ var quantityUnits = []string{"位", "比特", "字节", "字節", "个", "個", 
 // secretValue is a value that looks like a secret, not code: letters and
 // digits both, and not a call, a reference or a placeholder of its own.
 func secretValue(v string) bool {
-	if !notAVariable(v) || strings.HasPrefix(v, "process.env") || strings.HasPrefix(v, "os.") {
+	if !notAVariable(v) || modelID(v) || strings.HasPrefix(v, "process.env") || strings.HasPrefix(v, "os.") {
 		return false
 	}
 	return strings.ContainsAny(v, digits) && strings.IndexFunc(v, func(r rune) bool { return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' }) >= 0

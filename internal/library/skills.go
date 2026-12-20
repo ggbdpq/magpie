@@ -309,28 +309,35 @@ const marker = ".magpie-library"
 // ours reports whether the entry at p is magpie's link (or copy) of the
 // library's skill by that name.
 func ours(p, name string) bool {
+	own, _ := skillOwnership(p, name)
+	return own
+}
+
+// Cleanup has to distinguish an unreadable mark from a missing one:
+// the former needs another try, the latter isn't our copy.
+func skillOwnership(p, name string) (bool, error) {
 	// a link in a WSL distro is read there (linkTarget), Windows can't;
 	// one to magpie's copy in the distro is magpie's (wsl_skills.go)
 	if to, ok := linkTarget(p); ok {
-		return samePlace(to, skillDir(name)) || inWSLStore(to, name)
+		return samePlace(to, skillDir(name)) || inWSLStore(to, name), nil
 	}
 	fi, err := os.Lstat(p)
 	if err != nil || linkEntry(fi) {
-		return false
+		return false, err
 	}
 	if fi.IsDir() {
 		b, err := os.ReadFile(filepath.Join(p, marker))
 		if err != nil {
-			return false
+			return false, err
 		}
 		line, _, _ := strings.Cut(string(b), "\n")
 		from, ok := strings.CutPrefix(strings.TrimSpace(line), "copied from ")
 		from = strings.TrimSuffix(from, " by magpie, and copied again when it changes")
 		// A renamed folder can also be another library skill's name.
 		from = filepath.FromSlash(strings.ReplaceAll(from, "\\", "/"))
-		return ok && samePlace(filepath.Base(from), name)
+		return ok && samePlace(filepath.Base(from), name), nil
 	}
-	return false
+	return false, nil
 }
 
 // marked is whether p is a folder holding magpie's mark, whichever
@@ -928,35 +935,45 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 	for _, name := range a.Skills {
 		s := l.skill(name)
 		p := skillPath(t, name)
-		// An older Crush entry used the library's folder name. takeEdits
-		// has read its edits before this sync replaces it.
-		old := filepath.Join(t.Skills, name)
-		if old != p && ours(old, name) {
-			if l.blocked(old) {
-				mine = append(mine, name)
-				continue
+		// Keep the applied name for a retry on a read or removal error.
+		// The record alone never authorizes removing a folder.
+		clearEntry := func(q string) bool {
+			if l.blocked(q) {
+				return false
 			}
-			if err := unlink(old); err != nil {
+			own, err := skillOwnership(q, name)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				res.fail(id, "skill:"+name, err)
-				mine = append(mine, name)
-				continue
+				return false
+			}
+			if !own {
+				return true
+			}
+			if err := unlink(q); err != nil {
+				res.fail(id, "skill:"+name, err)
+				return false
+			}
+			if q == p {
+				l.dropOld(p, name)
 			}
 			res.changed(id)
+			return true
 		}
-		if l.blocked(p) {
+		// An older Crush entry used the library's folder name. takeEdits
+		// has read its edits before this sync replaces it.
+		if old := filepath.Join(t.Skills, name); old != p && !clearEntry(old) {
 			mine = append(mine, name)
 			continue
 		}
-		if wanted(s) && !inShared(s) && !routed[name] || !ours(p, name) {
+		if wanted(s) && !inShared(s) && !routed[name] {
+			if l.blocked(p) {
+				mine = append(mine, name)
+			}
 			continue
 		}
-		if err := unlink(p); err != nil {
-			res.fail(id, "skill:"+name, err)
+		if !clearEntry(p) {
 			mine = append(mine, name)
-			continue
 		}
-		l.dropOld(p, name)
-		res.changed(id)
 	}
 	for _, s := range l.Skills {
 		if !s.gives(id) && !alsoOwn(s) {

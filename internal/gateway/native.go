@@ -114,11 +114,33 @@ func (s *Server) native(w http.ResponseWriter, r *http.Request) {
 		s.nativeArk(w, r, p, call, fail)
 		return
 	}
-	if found.ServesNone() {
-		refuse(http.StatusForbidden, fmt.Sprintf("%s is set to Select none, so it serves no chat model through the native route: use its Ark media paths where it has them, or /v1/images/generations and /v1/videos, which its media key may still serve", found.Name))
+	if found.ServesNone() && !nativeDrawerPath(r.Method, path, *found) {
+		refuse(http.StatusForbidden, fmt.Sprintf("%s is set to Select none, so it serves no chat model through the native route: its image models' generateContent passes on as drawn, as do its Ark media paths where it has them, and /v1/images/generations and /v1/videos, which its media key may still serve", found.Name))
 		return
 	}
 	s.nativeAny(w, r, p, call, fail)
+}
+
+// nativeDrawerPath says a native request is one of p's image models on
+// the Gemini API's own generateContent, as Drawers lists one: a provider
+// set to Select none serves no chat model through the native route
+// (#8323), but its image model is still served on /v1beta and the images
+// route, and draws on generateContent by the model in the path, which a
+// caller of Google's own API names there (#9560). Read only once the
+// gate above says p serves none: every other request pays a bool.
+func nativeDrawerPath(method, path string, p provider.Provider) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(path, "v1beta/models/")
+	if !ok {
+		return false
+	}
+	model, meth, ok := strings.Cut(rest, ":")
+	if !ok || meth != "generateContent" && meth != "streamGenerateContent" {
+		return false
+	}
+	return drawsModel(p, model) || drawsModel(p, strings.TrimPrefix(model, "models/"))
 }
 
 // nativeArk is Ark's images and video tasks at their short paths, joined

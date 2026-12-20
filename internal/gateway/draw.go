@@ -199,6 +199,28 @@ func drawsModel(p provider.Provider, model string) bool {
 	return slices.ContainsFunc(Drawers(p), func(m catalog.Model) bool { return m.ID == id })
 }
 
+// geminiDrawerAsked is id, asked on the Gemini API's own route
+// (/v1beta), as one of p's drawers by provider/model: the id
+// /v1/models?kind=image lists a Select none provider's image model by,
+// which Resolve refuses as a provider/model of such a provider (#1818).
+// As the images route serves an image model of a key kept for images
+// (resolveDrawing) and the retrieval routes serve a listed embedding or
+// rerank one (resolveRetrievalModel), the Gemini route serves its
+// drawers; Select none still serves no chat model, for drawsModel reads
+// the drawers alone. Read only where Resolve found nothing: every
+// request that resolves pays none of it.
+func geminiDrawerAsked(id string) (provider.Provider, string, bool) {
+	pid, model, ok := strings.Cut(id, "/")
+	if !ok {
+		return provider.Provider{}, "", false
+	}
+	p, err := provider.Find(pid)
+	if err != nil || !p.On() || p.DecideOnly() || !drawsModel(*p, model) {
+		return provider.Provider{}, "", false
+	}
+	return *p, model, true
+}
+
 func resolveDrawing(id string) (provider.Provider, string, bool) {
 	if provider.IsGroupRef(id) {
 		// its first member that draws: a group of image models only

@@ -3880,6 +3880,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// its Claude Code last fetched (DD on Discord: Mythos 5.2)
 		p, model, ok = provider.ClaudeUnlisted(asked)
 	}
+	// a Gemini image model of a provider set to Select none, asked on the
+	// Gemini API's own route (/v1beta) by the id /v1/models?kind=image
+	// lists it by: the images route serves an image model of a key kept
+	// for them (resolveDrawing) and the retrieval routes serve a listed
+	// embedding or rerank one (resolveRetrievalModel), while Resolve
+	// refuses a provider/model of a Select none provider (#1818). Select
+	// none still serves no chat model: geminiDrawerAsked reads the
+	// drawers, and only where Resolve found nothing (sky121666 on #9560).
+	if !ok && from == provider.Gemini {
+		if q, m, served := geminiDrawerAsked(asked); served {
+			p, model, ok = q, m, true
+		}
+	}
 	// a model the user disabled (#1867) — asked by its id, the model a
 	// sub-agent was put on, a group with every model in it disabled — is
 	// refused here, before anything is sent anywhere; a group with one

@@ -23574,8 +23574,9 @@ window.noteAccounts = noteAccounts;
   // labels (the user's own name, a plan, a model, a card's title) hide an
   // address only, not "Google" of "Google AI Pro" (#3656), and a named
   // key's masked value beside its name (.plan.mono) is hidden as a key;
-  // TIPS, tooltips
-  const LABELS = ".own-name, .plan:not(.mono), .acct-plan, .model-value, .subscription-head > b", TIPS = ".plan, .acct-plan, .model-value, .pq-card:not(.bal), .subscription-head > b";
+  // TIPS, tooltips; and a plugin page's title, its sidebar tab's and the
+  // top bar's: the plugin's own words, which name no account (#10475)
+  const LABELS = ".own-name, .plan:not(.mono), .acct-plan, .model-value, .subscription-head > b, #nav [data-plugin-page], #crumb", TIPS = ".plan, .acct-plan, .model-value, .pq-card:not(.bal), .subscription-head > b";
   // A switch's chosen is the choice made here; till then accounts hide
   // while Privacy masks personal data (inaction). One switch for the whole
   // window and the tray panel: Routing's, Usage's and Providers' buttons

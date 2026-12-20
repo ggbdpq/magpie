@@ -89,3 +89,33 @@ func TestJunctionBlindJunctionBecomesCopy(t *testing.T) {
 		}
 	}
 }
+
+// #9558: a junction the system won't read through (an untrusted mount
+// point) was reported success, and the agents read a skill that isn't
+// there. The read is had refuse here, as the system does on those
+// machines: what was made is taken away, and the copy way at the caller
+// has the skill there instead.
+func TestUnreadableLinkIsNoSuccess(t *testing.T) {
+	h := sandbox(t)
+	skill(t, skillDir("pdf"), "pdf", "Read PDFs")
+	p := filepath.Join(h, ".claude/skills/pdf")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	was := linkReads
+	linkReads = func(link string) bool { return false }
+	defer func() { linkReads = was }()
+	if err := dirLink(skillDir("pdf"), p); err == nil {
+		t.Fatal("a link that reads as nothing was reported made")
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Errorf("the unreadable link was left: %v", err)
+	}
+	if err := link(p, "pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil {
+		t.Errorf("the copy isn't read: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(p, marker)); err != nil {
+		t.Errorf("the copy isn't marked: %v", err)
+	}
+}

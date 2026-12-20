@@ -222,8 +222,11 @@ func moveIn(from, lib string) (left string, err error) {
 		return "", err
 	}
 	if err := os.Rename(tmp, lib); err != nil {
-		dirLink(old, lib)
+		// the folder is where the link points again before the link is
+		// made again: the link made is put to the read (#9558), and one
+		// to a folder that isn't there yet would only be taken away
 		back()
+		dirLink(old, lib)
 		return "", err
 	}
 	if renamed {

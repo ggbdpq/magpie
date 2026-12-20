@@ -2466,13 +2466,16 @@ function routingPage(part) {
   // account had been). Only a held dot followed, so one back at magpie
   // for a try a minute later stayed where magpie had been, floating off
   // every wire (@shittosurunano on X, 12-02). The wires are looked up
-  // each time: a stage built again has new ones.
+  // each time: a stage built again has new ones. The magpie waiting on the
+  // dot for a route to be picked is posed with it: left where it was, it
+  // drew outside the stage, over the log (#9473, mumuyouqian). One on its
+  // way out (_off) isn't brought back.
   const holds = new Set(); // packets held at the row that answers
-  const rests = new Map(); // packet → the legs it waits at the end of, as they are now
+  const rests = new Map(); // packet → the legs it waits at the end of, as they are now, and the magpie with it
   function holdAll() {
-    for (const [dot, legs] of rests) pose({ dot, legs: legs() }, 1);
+    for (const [dot, it] of rests) pose({ dot, bird: it.bird && !it.bird._off ? it.bird : null, legs: it.legs() }, 1);
   }
-  const rest = (dot, legs) => { rests.set(dot, legs); pose({ dot, legs: legs() }, 1); };
+  const rest = (dot, legs, bird) => { rests.set(dot, { legs, bird }); pose({ dot, bird, legs: legs() }, 1); };
   let capQ = [], capAt = -1e9, capLo = false, sliding = false;
   const capHold = { w: 0, h: 0, t: 0 }; // the caption's height held (show)
   // the frame loop's own state; see frame below
@@ -7603,7 +7606,7 @@ function routingPage(part) {
       tick(A.node);
       if (!r.tries.length) { // routing hasn't picked yet: to magpie, to wait there
         await fly(dot, carrier, [{ p: A.wire }], 620);
-        rest(dot, legsIn);
+        rest(dot, legsIn, carrier);
         from = () => { const a = agents.get(who); return a ? tip(a.wire, true)() : null; };
         tick(hub);
       }

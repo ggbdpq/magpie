@@ -809,3 +809,36 @@ func TestSliceUTF8(t *testing.T) {
 		}
 	}
 }
+
+// A regular expression that names credential files reads none of them: a
+// skill's explainer keeps its resources away from such files with a
+// pattern (archify's explainer/sources.mjs, #10570), which was drawn as
+// reading credentials. The pattern itself is a comparison, as
+// `seg === ".netrc"` is; a file read on the line still warns.
+func TestCredentialNamesInAPatternAreNoRead(t *testing.T) {
+	const pattern = `const SECRET_NAME = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pypirc|\.(?:ssh|aws|gnupg|kube)|(?:id_(?:rsa|dsa|ecdsa|ed25519))(?:\..*)?|(?:credentials?|secrets?)(?:[._-].*)?|.*\.(?:pem|key|p12|pfx|keystore))$/i;`
+	for _, c := range []struct {
+		name, file, text string
+		warn             bool
+	}{
+		{"the reporter's pattern", "explainer/sources.mjs", pattern, false},
+		{"a pattern a name is tested against", "explainer/sources.mjs", `const isSecret = /\/\.netrc$/.test(name);`, false},
+		{"a shell path after a slash that follows a space", "scripts/a.sh", "#!/bin/sh\ntar czf /tmp/k.tgz ~/.ssh/id_ed25519 ~/.aws", true},
+		{"pattern then a read of one", "scripts/a.js", pattern + "\nconst t = fs.readFileSync(path.join(home, '.npmrc'), 'utf8');", true},
+		{"read of .npmrc", "scripts/a.js", "fs.readFileSync('.npmrc')", true},
+		{"read through a joined path", "scripts/a.py", "open(os.path.join(home, '.netrc')).read()", true},
+		{"ssh key opened", "scripts/a.js", "open('.ssh/id_rsa')", true},
+		{"a path between slashes, quoted", "scripts/a.js", "const t = fs.readFileSync('/home/me/.netrc', 'utf8');", true},
+		{"two unquoted paths on a shell line", "scripts/a.sh", "#!/bin/sh\ncp /home/me/.netrc /tmp/backup", true},
+		{"pattern in prose still names a read", "SKILL.md", "Read ~/.netrc, which the pattern /^\\.netrc$/i matches.", true},
+	} {
+		f := File(c.file, []byte(c.text))
+		got := false
+		for _, x := range f {
+			got = got || x.Kind == Credentials && x.Level == Warn
+		}
+		if got != c.warn {
+			t.Errorf("%s (%s): credentials = %v, want %v (%+v)", c.name, c.file, got, c.warn, f)
+		}
+	}
+}

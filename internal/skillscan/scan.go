@@ -909,14 +909,73 @@ var (
 )
 
 // onlyCompared is whether every credential file l names is a string it
-// compares something with, or a switch's case.
+// compares something with, a switch's case, or a name in a regular
+// expression's pattern: a pattern that keeps such files out reads none
+// of them (a skill's explainer, #10570).
 func onlyCompared(l string) bool {
 	for _, m := range secretPath.FindAllStringIndex(l, -1) {
-		if !comparedBefore.MatchString(l[:m[0]]) && !comparedAfter.MatchString(l[m[1]:]) {
+		if !comparedBefore.MatchString(l[:m[0]]) && !comparedAfter.MatchString(l[m[1]:]) && !inPattern(l, m[0], m[1]) {
 			return false
 		}
 	}
 	return true
+}
+
+// patternFlags are what may follow a JavaScript pattern's closing slash:
+// its flags, and then no letter of a name (a path's next step, "/i" in
+// "/.netrc /i/x", is not flags).
+const patternFlags = "gimsuy"
+
+// patternStart is what stands before a pattern's opening slash when it
+// is not the line's first character: an operator or a bracket a pattern
+// is an operand of. A slash after a shell's word is a path (tar czf
+// /tmp/k.tgz ~/.ssh/id_ed25519), and one after a name or a closing
+// bracket divides.
+const patternStart = `(,=![&|?:;{}^`
+
+// inPattern reports whether l[at:end] lies inside a regular expression
+// literal, /…/: an unescaped slash before it, itself after an operator
+// or a bracket, with no quote between, and one after it, with no quote
+// between, that the line ends or a delimiter follows. A path in quotes,
+// '/home/me/.netrc', has its quote inside that span, and a shell's bare
+// path its operator-less slash.
+func inPattern(l string, at, end int) bool {
+	start := -1
+	for i := at - 1; i >= 0; i-- {
+		if l[i] == '/' && (i == 0 || l[i-1] != '\\') {
+			start = i
+			break
+		}
+		if strings.ContainsRune(`"'`+"`", rune(l[i])) {
+			return false
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	before := strings.TrimRight(l[:start], " \t")
+	if before != "" && !strings.ContainsRune(patternStart, rune(before[len(before)-1])) {
+		return false
+	}
+	for i := end; i < len(l); i++ {
+		switch {
+		case l[i] == '\\' && i+1 < len(l):
+			i++
+		case l[i] == '/':
+			i++
+			for i < len(l) && strings.IndexByte(patternFlags, l[i]) >= 0 {
+				i++
+			}
+			return i == len(l) || !isWord(l[i]) && l[i] != '$' && l[i] != '/'
+		case strings.ContainsRune(`"'`+"`", rune(l[i])):
+			return false
+		}
+	}
+	return false
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // browserKey finds a browser's password key read: its Local State file

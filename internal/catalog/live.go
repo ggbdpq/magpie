@@ -266,6 +266,23 @@ func LiveSplit(provider string) (sides map[string][]Model, all []Model, ok bool)
 	return f.Sides, f.Models, true
 }
 
+// LiveBases is every base the provider's saved list was fetched at: the
+// base the whole list is remembered from and each of its sides' own
+// (#904). ok is false where there is no list at all. What a caller judges
+// by it is its own: a base that isn't said here is no evidence of where
+// the list came from.
+func LiveBases(provider string) (bases []string, ok bool) {
+	f, err := readLive(provider)
+	if err != nil || len(f.Models) == 0 {
+		return nil, false
+	}
+	bases = append(bases, f.Base)
+	for b := range f.Sides {
+		bases = append(bases, b)
+	}
+	return bases, true
+}
+
 // LiveDrawers are the models in the provider's fetched list that make
 // images, in the list's order.
 func LiveDrawers(provider string) []Model {

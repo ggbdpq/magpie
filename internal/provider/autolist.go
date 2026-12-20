@@ -411,7 +411,11 @@ func refreshDueLists(ctx context.Context, now time.Time) []string {
 		_, triedOnce := listsTried.m[p.ID]
 		listsTried.Unlock()
 		at, fetched := p.Fetched()
-		once := !triedOnce && fetched && catalog.LiveOutdated(p.ID)
+		// a list the provider no longer asks where it was fetched at (an
+		// endpoint moved by an edit, #5325) is the old endpoint's alone:
+		// asked once, schedule or none, as one saved by an older reading
+		// is (#5339)
+		once := !triedOnce && (p.listMoved() || fetched && catalog.LiveOutdated(p.ID))
 		// one that lists nothing (Preset.NoList) has no list to keep fresh
 		if every == 0 && !once || p.Off || !p.lists() {
 			continue

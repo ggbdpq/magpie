@@ -311,7 +311,13 @@ func (p Provider) live() ([]catalog.Model, time.Time, bool) {
 	}
 	// the list read, not a copy: every caller only reads it, as one held
 	// is shared by a request's callers anyway
-	l := heldOf(heldKey("fetched:", p.ID), func() live { ms, at, ok := catalog.LiveShared(p.ID); return live{ms, at, ok} })
+	l := heldOf(heldKey("fetched:", p.ID), func() live {
+		if p.listMoved() { // #5325: what is saved is the old endpoint's list
+			return live{}
+		}
+		ms, at, ok := catalog.LiveShared(p.ID)
+		return live{ms, at, ok}
+	})
 	return l.ms, l.at, l.ok
 }
 
@@ -320,6 +326,9 @@ func (p Provider) live() ([]catalog.Model, time.Time, bool) {
 // They are the list read, not a copy: a caller only reads them.
 func (p Provider) liveByID(model string) []catalog.Model {
 	if !p.lists() {
+		return nil
+	}
+	if p.listMoved() { // #5325: what is saved is the old endpoint's list
 		return nil
 	}
 	// a model listed by an id the user gave it is in the vendor's list
@@ -382,8 +391,78 @@ func (p Provider) liveAll() ([]catalog.Model, bool) {
 		ms []catalog.Model
 		ok bool
 	}
-	l := heldOf(heldKey("fetched-all:", p.ID), func() live { ms, ok := catalog.LiveAll(p.ID); return live{ms, ok} })
+	l := heldOf(heldKey("fetched-all:", p.ID), func() live {
+		if p.listMoved() { // #5325: what is saved is the old endpoint's list
+			return live{}
+		}
+		ms, ok := catalog.LiveAll(p.ID)
+		return live{ms, ok}
+	})
 	return l.ms, l.ok
+}
+
+// listMoved is whether the provider's saved list was fetched at bases the
+// provider no longer asks: an edit that moved a provider of the user's own
+// to another endpoint (#5325) left the old endpoint's list under the same
+// id, and it was served for hours until a scheduled fetch asked the new
+// one. A list that has moved is served by no read (live, liveByID,
+// liveAll) and asked once by the schedule at once, schedule or none.
+//
+// The saved bases of an account's, a plugin's or a decision-only
+// provider's list are the vendor's own, set by what it signs in as, and a
+// list asked at bases magpie makes up (a mixed-keys plan's, a feed's or a
+// deployment's own, one of several keys') is not matched by the bases the
+// provider keeps now, so no move is judged there. Where the list cannot
+// be read, or the list does not say where it came from, nothing is said:
+// nothing is judged.
+func (p Provider) listMoved() bool {
+	if !p.ownList() || !p.lists() {
+		return false
+	}
+	// held like the list reads are: an edit drops it at once
+	// (Changed), and a request asks for it once however many of its
+	// models are looked at
+	return heldOf(heldKey("moved:", p.ID), p.listMovedNow)
+}
+
+// listMovedNow is listMoved judged afresh, at the bases the provider asks
+// now, as fetchList asks them.
+func (p Provider) listMovedNow() bool {
+	// a list asked at bases magpie makes up is not matched by the bases
+	// the provider keeps now
+	if p.plansMixed() || len(p.KeysOn()) > 1 || p.IsCline() || p.IsKilo() || p.IsAzure() {
+		return false
+	}
+	if u := strings.TrimSpace(p.ModelsURL); u != "" {
+		// asked where the user said, and nowhere else (fetchOne)
+		return p.listLeftBases(map[string]bool{HostOf(u): true})
+	}
+	have := map[string]bool{}
+	for _, proto := range p.Speaks() {
+		if b := p.Base(proto); b != "" {
+			have[HostOf(b)] = true
+		}
+	}
+	return p.listLeftBases(have)
+}
+
+// listLeftBases is whether any base the saved list was fetched at is one
+// the provider has no more. A base the list does not say is no evidence
+// of where it came from, and where the list cannot be read there is no
+// list to have moved: neither is a move.
+func (p Provider) listLeftBases(have map[string]bool) bool {
+	bases, ok := catalog.LiveBases(p.ID)
+	if !ok {
+		return false
+	}
+	for _, b := range bases {
+		h := HostOf(b)
+		if h == "" || have[h] {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // Listed is a provider RefreshLists asked, how many models it listed,

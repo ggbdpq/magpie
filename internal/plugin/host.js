@@ -2801,6 +2801,23 @@ const listErrorEvery = 6 * 60 * 60 * 1000
 // signInOf is what tells one sign-in of an account from the next.
 const signInOf = (a) => JSON.stringify([a?.access ?? "", a?.refresh ?? "", a?.key ?? ""])
 
+// sameFallback is whether next, returned by a models hook whose last fetch
+// failed, carries no newly listed models: the given object (or a copy with the
+// same entries) or an empty list ({}, null, undefined).
+function sameFallback(next, given) {
+  if (next === given) return true
+  const nk = Object.keys(next ?? {})
+  if (nk.length === 0) return true
+  const gk = Object.keys(given ?? {})
+  if (nk.length !== gk.length) return false
+  if (nk.every((k) => Object.hasOwn(given, k) && next[k] === given[k])) return true
+  try {
+    return nk.every((k) => Object.hasOwn(given, k) && JSON.stringify(next[k]) === JSON.stringify(given[k]))
+  } catch {
+    return false
+  }
+}
+
 async function info(id, key, strict, limit, quiet, signal, refresh, local) {
   const md = mdev(id)[id]
   const cfg = providerConfig(id)
@@ -2930,11 +2947,12 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
       const ask = () => listing.run(l, () => inScope(id, k, () => ph.models(given, { auth: authCopy(k), signal: ctl.signal, ...told })))
       const next = limit > 0 ? await inTime(ask, Math.max(limit - (Date.now() - began), 0), "the plugin's model list", ctl) : await ask()
       // a hook that asked its vendor, got no list and gave back the one it
-      // was given fell back: magpie keeps the list it had, as a built-in
-      // whose fetch failed keeps the one it fetched last; so does one that
-      // says so, handing back a list of its own (Symbol.for("magpie.fellBack")
-      // on it: Command Code's Go table, ZCode's models)
-      out.fellBack = (next === given.models && l.tried && !l.lastOk) || next?.[Symbol.for("magpie.fellBack")] === true
+      // was given (or a copy of it, or an empty object) fell back: magpie
+      // keeps the list it had, as a built-in whose fetch failed keeps the one
+      // it fetched last; so does one that says so, handing back a list of its
+      // own (Symbol.for("magpie.fellBack") on it: Command Code's Go table,
+      // ZCode's models)
+      out.fellBack = (l.tried && !l.lastOk && sameFallback(next, given.models)) || next?.[Symbol.for("magpie.fellBack")] === true
       // a list made of what is kept that names no model has nothing kept
       // (agy-tui's account with no folder of its own yet): the list told
       // last stands, not an empty one in its place
@@ -3016,9 +3034,10 @@ async function infoOf(id, key) {
 }
 
 // keepInfo keeps p, info(id, key) just built by a listing begun at the
-// account's turn gen, for the account's requests.
+// account's turn gen, for the account's requests. A failed or fell-back
+// listing never overwrites a good cached info or pins an empty one.
 function keepInfo(key, p, gen) {
-  if (gen === genOf(key) && !p.failed && !p.late) infos.set(key, { gen, md: mdev(), info: p })
+  if (gen === genOf(key) && !p.failed && !p.late && !p.fellBack) infos.set(key, { gen, md: mdev(), info: p })
 }
 
 // shown is a plugin's string as magpie shows it: trimmed and at most n
@@ -3428,9 +3447,9 @@ async function providers({ proxies, off, only, with: also, ask, refresh, typed, 
     // the form's unsaved options, for a provider the user fetches the list
     // of: an info built with them is no request's, so none is kept
     const values = refreshing.has(id) ? typedOf(typed?.[id]) : null
-    // nor is one made of what the plugin keeps that had nothing kept: a
-    // request builds its own, as it would have
-    const keep = values ? () => {} : fromKept.has(id) ? (k, q, g) => q.fellBack || keepInfo(k, q, g) : keepInfo
+    // keepInfo itself skips failed, late and fellBack listings so neither a
+    // local-only listing with nothing kept nor a transient outage clobbers infos
+    const keep = values ? () => {} : keepInfo
     const [p, own] = await withTyped(id, values, () => Promise.all([
       via.run(through(), () => info(id, undefined, false, listWait, false, signal, refreshing.has(id), fromKept.has(id))).then((q) => (keep(keys[0] ?? id, q, gens.get(keys[0] ?? id)), q)),
       // each account's own models, as the built-ins read each account's: a

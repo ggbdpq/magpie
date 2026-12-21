@@ -68,6 +68,9 @@ func KeepPluginsListed(ctx context.Context) {
 		cancel()
 		if err != nil {
 			log.Printf("listing the plugins' models again: %s (the last lists stay)", err)
+			if quick.needsError() {
+				next = relistSoon
+			}
 		} else if now != nil {
 			for id, gone := range dropGonePluginPicks(before, now) {
 				log.Printf("%s: %v left its plugin's list, and its picks until it lists them again", id, gone)
@@ -111,6 +114,16 @@ func (s *quickRelistState) needs(now []plugin.Provider) bool {
 		}
 	}
 	s.seen = current
+	return quick
+}
+
+// needsError says a relist call failed for the first time since the last
+// successful listing, so KeepPluginsListed retries once after relistSoon
+// without looping while failures persist.
+func (s *quickRelistState) needsError() bool {
+	const key = "error"
+	quick := !s.seen[key]
+	s.seen = map[string]bool{key: true}
 	return quick
 }
 

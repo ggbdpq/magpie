@@ -791,19 +791,29 @@ func pluginProviderServing(pp plugin.Provider, l pluginLogin, keys []string) Pro
 			p.Name = n
 		}
 	}
+	setBase := func(proto Protocol) {
+		switch proto {
+		case Chat:
+			p.Chat = pluginBase + pp.ID + "/v1"
+		case Responses:
+			p.Responses = pluginBase + pp.ID + "/v1"
+		case Anthropic:
+			p.Anthropic = pluginBase + pp.ID
+		case CodeAssist:
+			a.codeAssist = pluginBase + pp.ID
+		}
+	}
 	for _, m := range pp.Models {
 		for _, proto := range pluginProtocols(pp.ID, m) {
-			switch proto {
-			case Chat:
-				p.Chat = pluginBase + pp.ID + "/v1"
-			case Responses:
-				p.Responses = pluginBase + pp.ID + "/v1"
-			case Anthropic:
-				p.Anthropic = pluginBase + pp.ID
-			case CodeAssist:
-				a.codeAssist = pluginBase + pp.ID
-			}
+			setBase(proto)
 		}
+	}
+	// A plugin provider with no listed models yet (e.g. after a cold-start
+	// listing failure) still speaks its declared package's protocol, matching
+	// pluginFetch's fallback for unlisted models. Auth-only and decide-only
+	// plugins stay without a conversation endpoint.
+	if len(pp.Models) == 0 && !pp.Decide && (pp.NPM != "" || pp.API != "" || pp.FellBack) {
+		setBase(pluginProtocol(pp.ID, plugin.Model{NPM: pp.NPM}))
 	}
 	if pp.Decide {
 		// its decision API is the provider's own base, asked at

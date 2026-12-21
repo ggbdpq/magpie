@@ -9431,6 +9431,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		}
 	}
 	if len(to) == 0 {
+		// No request went out. Neither another try in place nor a
+		// patience round can give this candidate an endpoint (#9436).
+		if h, ok := w.(*holdWriter); ok {
+			h.noRetry = true
+		}
 		msg := p.Name + " has no endpoint configured"
 		return writeError(w, from, 502, msg), msg
 	}

@@ -148,14 +148,14 @@ type candidate struct {
 	// to (settings' Fallback) reached: the routing groups the user built
 	// around the model asked come before it (onlyEveryOnes)
 	everyOne bool
-	// retryDeclined is the upstream reply's hint on this try only.
+	// retryDeclined rules out asking again on this try only.
 	retryDeclined bool
 	// limits is what the limit being rested rests, set by restAfterMarked
 	// on its own copy (unsaidLimit).
 	limits restScope
 }
 
-// Either the user or the upstream can rule out another try (#10269).
+// The user, a local configuration failure or the vendor can rule out another try.
 func (c *candidate) retryInPlaceOff() bool {
 	return c.p.RetryInPlaceOff || c.retryDeclined
 }
@@ -3998,7 +3998,7 @@ type holdWriter struct {
 	failure    int       // the status the stream's error stands for
 	failMsg    string
 	sharedPool bool // an OpenRouter upstream pool rejected this attempt
-	noRetry    bool // the vendor declined another try for this request
+	noRetry    bool // no endpoint here, or the vendor declined another try
 
 	// the user's retry rules for p (retryRules), read once
 	rules     retryRules

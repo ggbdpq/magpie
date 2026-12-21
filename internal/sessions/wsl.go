@@ -101,7 +101,14 @@ func wslScan(h WSLHome) []file {
 		}
 		switch a.agent {
 		case "claude":
-			out = append(out, ccFiles("claude", dir)...)
+			// Claude Code's transcripts are under projects/, which can
+			// itself be a link in the distro (#8672). Open that child,
+			// not just ~/.claude: Windows can't follow the 9P link.
+			projects := filepath.Join(dir, "projects")
+			if h.Open != nil {
+				projects = h.Open(projects)
+			}
+			out = append(out, ccFilesIn("claude", dir, projects)...)
 		case "codex":
 			out = append(out, codexFilesIn(dir)...)
 		case "pi":

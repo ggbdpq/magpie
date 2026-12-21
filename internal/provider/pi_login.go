@@ -119,6 +119,9 @@ func piSameAccount(l savedLogin, c piCred) bool {
 	if json.Unmarshal(l.Auth, &a) != nil {
 		return false
 	}
+	if codexTokenOfAnother(l, c.Access) {
+		return false
+	}
 	if c.Refresh != "" && c.Refresh == a.Tokens.RefreshToken || c.Access == a.Tokens.AccessToken {
 		return true
 	}
@@ -316,6 +319,9 @@ func piRenew(ctx context.Context, l savedLogin, force bool, stale string) (tok, 
 	if !ok || !piSameAccount(l, c) {
 		return "", "", false, nil
 	}
+	if l.Lapsed == codexWorkspaceLapse(l.User) {
+		return "", "", true, refreshRefused(l.Lapsed)
+	}
 	accountID = cmp.Or(c.AccountID, codexTokenWorkspace(c.Access))
 	var a codexAuth
 	_ = json.Unmarshal(l.Auth, &a)
@@ -359,6 +365,9 @@ func piRenew(ctx context.Context, l savedLogin, force bool, stale string) (tok, 
 	}
 	if tok, err = codexRefresh(ctx, raw, reason); err != nil {
 		return "", "", true, savedRefreshFailed("codex", l.User, err)
+	}
+	if codexTokenOfAnother(l, tok) {
+		return "", "", true, lapseCodexWorkspace(l)
 	}
 	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
@@ -468,7 +477,7 @@ func SetPiLogin(user string, on bool) error {
 	switch {
 	case l.AccessOnly:
 		return fmt.Errorf("%s is kept access token only: Pi would renew its sign-in", l.User)
-	case l.Lapsed != "":
+	case l.Lapsed != "" || codexAuthTokenMismatch(l.Auth):
 		return fmt.Errorf("%s has to be signed in to again first", l.User)
 	}
 	if _, held := heldByCodex(l); held {

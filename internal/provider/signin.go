@@ -948,6 +948,9 @@ func codexLogin(idToken, accessToken, refreshToken, accountID string) (savedLogi
 	if a := claimString(id, "https://api.openai.com/auth", "chatgpt_account_id"); a != "" {
 		accountID = a
 	}
+	if codexWorkspaceMismatch(accountID, accessToken) {
+		return savedLogin{}, fmt.Errorf("the access token names workspace %s, not %s; sign in to that workspace again", codexTokenWorkspace(accessToken), accountID)
+	}
 	auth, err := json.MarshalIndent(map[string]any{
 		"OPENAI_API_KEY": nil,
 		"auth_mode":      "chatgpt",

@@ -1509,10 +1509,14 @@ func codexTokenAsKept(dir string) (tok, accountID string, err error) {
 	if json.Unmarshal(b, &a) != nil || a.Tokens.AccessToken == "" {
 		return "", "", errors.New("Codex is signed out; run codex login")
 	}
+	accountID = codexAccountID(a)
+	if codexWorkspaceMismatch(accountID, a.Tokens.AccessToken) {
+		return "", "", refreshRefused(codexStoreWorkspaceLapse())
+	}
 	if exp, _ := jwtClaims(a.Tokens.AccessToken)["exp"].(float64); exp != 0 && !time.Now().Before(time.Unix(int64(exp), 0)) {
 		return "", "", errors.New("Codex's sign-in has expired; Codex renews it as it runs")
 	}
-	return a.Tokens.AccessToken, codexAccountID(a), nil
+	return a.Tokens.AccessToken, accountID, nil
 }
 
 // CodexSignInAsKept is the access token and account id of the ChatGPT
@@ -1535,6 +1539,9 @@ func codexTokenRenewing(ctx context.Context, dir, stale string) (tok, accountID 
 	b, st, err := readCodexLogin(dir, stale != "")
 	var a codexAuth
 	if err == nil && json.Unmarshal(b, &a) == nil && a.Tokens.AccessToken != "" {
+		if codexWorkspaceMismatch(codexAccountID(a), a.Tokens.AccessToken) {
+			return "", "", refreshRefused(codexStoreWorkspaceLapse())
+		}
 		if stale != "" {
 			if a.Tokens.AccessToken != stale {
 				return a.Tokens.AccessToken, codexAccountID(a), nil
@@ -1547,6 +1554,9 @@ func codexTokenRenewing(ctx context.Context, dir, stale string) (tok, accountID 
 			b, st, err = readCodexLogin(dir, true)
 			a = codexAuth{}
 			if err == nil && json.Unmarshal(b, &a) == nil && a.Tokens.AccessToken != "" {
+				if codexWorkspaceMismatch(codexAccountID(a), a.Tokens.AccessToken) {
+					return "", "", refreshRefused(codexStoreWorkspaceLapse())
+				}
 				if exp, _ := jwtClaims(a.Tokens.AccessToken)["exp"].(float64); exp == 0 || time.Until(time.Unix(int64(exp), 0)) > 5*time.Minute {
 					return a.Tokens.AccessToken, codexAccountID(a), nil
 				}
@@ -1574,6 +1584,9 @@ func codexTokenRenewing(ctx context.Context, dir, stale string) (tok, accountID 
 			noteCodexSignInGone(dir, a.Tokens.RefreshToken)
 		}
 		return "", "", err
+	}
+	if codexWorkspaceMismatch(accountID, tok) {
+		return "", "", refreshRefused(codexStoreWorkspaceLapse())
 	}
 	forgetCodexSignInGone(dir)
 	// keep every other field as Codex wrote it. auth.json is the user's

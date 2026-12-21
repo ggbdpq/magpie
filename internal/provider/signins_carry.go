@@ -444,7 +444,7 @@ func liveCodex(l savedLogin, auth []byte) bool {
 	if w == "" {
 		in.User = "\x00" // a name alone doesn't match: unknown
 	}
-	return sameLogin(l, in) || sameRefresh(l.Auth, auth) && !codexWorkspacesApart(l.Auth, auth)
+	return (sameLogin(l, in) || sameRefresh(l.Auth, auth) && !codexWorkspacesApart(l.Auth, auth)) && !codexOtherWorkspace(l, auth)
 }
 
 // SignInPlan is what a sync puts in and takes away here (MergeSignIns),
@@ -776,6 +776,10 @@ func applyLogins(put []signInRec, gone map[string]bool, seen map[string]string, 
 	changed := false
 	for _, r := range put {
 		in := *r.login
+		if in.Agent == "codex" && codexAuthTokenMismatch(in.Auth) {
+			res.Kept++
+			continue
+		}
 		if now[r.id] != seen[r.id] { // changed here since it was read
 			res.Kept++
 			continue
@@ -903,7 +907,7 @@ func applyPlugins(put []signInRec, gone map[string]bool, seen map[string]string,
 // old file and renamed in. Codex signed in, its sign-in unreadable, or
 // its account removed in magpie: nothing is written.
 func signCodexIn(l savedLogin) (bool, error) {
-	if l.Agent != "codex" || len(l.Auth) == 0 || accountRemoved("codex") {
+	if l.Agent != "codex" || len(l.Auth) == 0 || accountRemoved("codex") || codexAuthTokenMismatch(l.Auth) {
 		return false, nil
 	}
 	home := codexHome()

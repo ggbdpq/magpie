@@ -152,7 +152,7 @@ func codexStandIn(ls []savedLogin) (savedLogin, bool) {
 			continue
 		}
 		rank := 1
-		if l.Lapsed == "" && !accessTokenRunOut(a.Tokens.AccessToken, now) {
+		if l.Lapsed == "" && !accessTokenRunOut(a.Tokens.AccessToken, now) && !codexAuthTokenMismatch(l.Auth) {
 			rank = 2
 		}
 		if rank > best {

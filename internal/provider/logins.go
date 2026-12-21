@@ -518,6 +518,17 @@ func upsertLogin(ls []savedLogin, l savedLogin) []savedLogin {
 	}
 	for i := range ls {
 		if sameLogin(ls[i], l) {
+			// never overwrite a valid saved Codex workspace with a mismatched
+			// auth read back from Codex, and keep a workspace-mismatch lapse
+			// while the same mismatched credential stays in place
+			if l.Agent == "codex" && codexAuthTokenMismatch(l.Auth) {
+				if !codexAuthTokenMismatch(ls[i].Auth) {
+					return ls
+				}
+				if l.Lapsed == "" && ls[i].Lapsed != "" && sameAuth(l.Auth, ls[i].Auth) {
+					l.Lapsed = ls[i].Lapsed
+				}
+			}
 			// a refused Claude credential stays refused while it is the
 			// one the account has
 			if l.Agent == "claude" && l.Lapsed == "" && ls[i].Refused != "" && ls[i].Refused == claudeLoginVersion(l) {
@@ -1444,6 +1455,7 @@ func loginsNow(agent string) []Login {
 		if !using && l.Agent == "codex" {
 			lg.home = l.Home
 		}
+		var codexMismatch bool
 		if l.Agent == "codex" {
 			// from the sign-in Codex holds, where it holds this one: it
 			// refreshes it there, and logins.json's copy may be older
@@ -1456,7 +1468,10 @@ func loginsNow(agent string) []Login {
 					auth = in.Auth
 				}
 			}
-			lg.Until = codexUntil(auth, time.Now())
+			codexMismatch = codexAuthTokenMismatch(auth)
+			if !codexMismatch {
+				lg.Until = codexUntil(auth, time.Now())
+			}
 		}
 		if l.Agent == "claude" {
 			lg.Lapsed = claudeSignedOut(l)
@@ -1484,6 +1499,9 @@ func loginsNow(agent string) []Login {
 				}
 			}
 			lg.Returns = l.On && strings.EqualFold(back[l.Agent], l.User)
+		}
+		if l.Agent == "codex" && lg.Lapsed == "" && codexMismatch {
+			lg.Lapsed = codexWorkspaceLapse(l.User)
 		}
 		out = append(out, lg)
 	}
@@ -1744,6 +1762,9 @@ func switchSavedLogin(agent, user string) (from string, _ error) {
 	}
 	if agent == "codex" && target.AccessOnly {
 		return "", fmt.Errorf(errCodexAccessOnlySwitch, target.User)
+	}
+	if agent == "codex" && codexAuthTokenMismatch(target.Auth) {
+		return "", refreshRefused(codexWorkspaceLapse(target.User))
 	}
 	if agent == "codex" && piHolds(*target) {
 		// one refresh token, one holder: Codex and pi would each spend it

@@ -77,7 +77,7 @@ func ExportLogins(agent, format string, users []string) (ExportResult, error) {
 		at := slices.IndexFunc(ls, func(l savedLogin) bool { return sameLogin(l, live) })
 		if at < 0 {
 			ls = append(ls, live)
-		} else {
+		} else if agent != "codex" || !codexOtherWorkspace(ls[at], live.Auth) {
 			ls[at].Auth = live.Auth
 		}
 	}
@@ -187,6 +187,9 @@ func exportRead(agent string, l savedLogin) (exportAccount, string) {
 		}
 		if a.aid == "" {
 			a.aid = claimString(id, "https://api.openai.com/auth", "chatgpt_account_id")
+		}
+		if codexWorkspaceMismatch(a.aid, a.accessToken) {
+			return a, "its access token names another workspace; sign in to this account again"
 		}
 		if exp, ok := jwtClaims(a.accessToken)["exp"].(float64); ok {
 			a.expires = time.Unix(int64(exp), 0)

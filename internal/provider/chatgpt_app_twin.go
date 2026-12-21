@@ -147,10 +147,14 @@ func (s codexTwinCand) token(ctx context.Context) (tok, accountID string, err er
 	if json.Unmarshal(s.auth, &a) != nil || a.Tokens.AccessToken == "" {
 		return "", "", errors.New("no sign-in kept")
 	}
+	accountID = codexAccountID(a)
+	if codexWorkspaceMismatch(accountID, a.Tokens.AccessToken) {
+		return "", "", refreshRefused(codexWorkspaceLapse(s.user))
+	}
 	if exp, _ := jwtClaims(a.Tokens.AccessToken)["exp"].(float64); exp != 0 && !time.Now().Before(time.Unix(int64(exp), 0)) {
 		return "", "", errors.New("the sign-in has expired")
 	}
-	return a.Tokens.AccessToken, codexAccountID(a), nil
+	return a.Tokens.AccessToken, accountID, nil
 }
 
 // chatpassApps is /wham/usage/chatpass/apps: the apps the ChatGPT

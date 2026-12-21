@@ -352,6 +352,12 @@ func renewSaved(ctx context.Context, agent, user string, force bool, stale strin
 		if accountID == "" {
 			accountID = claimString(jwtClaims(a.Tokens.IDToken), "https://api.openai.com/auth", "chatgpt_account_id")
 		}
+		if l.Lapsed == codexWorkspaceLapse(l.User) {
+			return "", "", refreshRefused(l.Lapsed)
+		}
+		if codexWorkspaceMismatch(accountID, a.Tokens.AccessToken) {
+			return "", "", lapseCodexWorkspace(*l)
+		}
 		if l.AccessOnly {
 			// never refreshed: that would sign out where it came from
 			return accessOnlyToken(user, l.Lapsed, a, accountID, force, stale)
@@ -371,6 +377,9 @@ func renewSaved(ctx context.Context, agent, user string, force bool, stale strin
 		}
 		if tok, err = codexRefresh(ctx, raw, reason); err != nil {
 			return "", "", savedRefreshFailed(agent, user, err)
+		}
+		if codexWorkspaceMismatch(accountID, tok) {
+			return "", "", lapseCodexWorkspace(*l)
 		}
 		if auth, err = json.MarshalIndent(raw, "", "  "); err != nil {
 			return "", "", err
@@ -429,12 +438,29 @@ func codexOtherWorkspace(l savedLogin, held json.RawMessage) bool {
 	return own != "" && ws != "" && ws != own
 }
 
+// codexWorkspaceMismatch says the access token tok names another ChatGPT
+// workspace than own. Unknown on either side is not a mismatch.
+func codexWorkspaceMismatch(own, tok string) bool {
+	ws := codexTokenWorkspace(tok)
+	return own != "" && ws != "" && ws != own
+}
+
+// codexAuthTokenMismatch says auth holds an access token naming another
+// workspace than its own saved account_id.
+func codexAuthTokenMismatch(auth json.RawMessage) bool {
+	var a codexAuth
+	if json.Unmarshal(auth, &a) != nil {
+		return false
+	}
+	_, own := codexWho(auth)
+	return codexWorkspaceMismatch(own, a.Tokens.AccessToken)
+}
+
 // codexTokenOfAnother says the access token tok names another workspace
 // than the saved account l's own.
 func codexTokenOfAnother(l savedLogin, tok string) bool {
 	_, own := codexWho(l.Auth)
-	ws := codexTokenWorkspace(tok)
-	return own != "" && ws != "" && ws != own
+	return codexWorkspaceMismatch(own, tok)
 }
 
 // codexTokenWorkspace is the ChatGPT workspace an access token names, the
@@ -480,6 +506,31 @@ func codexOwnAccessToken(l savedLogin, stale string) (tok, accountID string, err
 // on another workspace can't be used once its access token is gone.
 func codexSharedLapse(user string) string {
 	return user + "'s sign-in has expired: it is one sign-in with Codex's, which is on another workspace now, so magpie can't renew it without signing Codex out. Sign in again, or switch Codex to it"
+}
+
+// codexWorkspaceLapse is why a saved ChatGPT account whose access token
+// names another workspace is paused until signed in again.
+func codexWorkspaceLapse(user string) string {
+	return user + "'s sign-in has expired: its access token names another workspace, so magpie paused it — sign in again"
+}
+
+// codexStoreWorkspaceLapse is why Codex's own store isn't used or
+// overwritten when its access token names another workspace.
+func codexStoreWorkspaceLapse() string {
+	return "Codex's sign-in has expired: its access token names another workspace; sign in to this account again"
+}
+
+// lapseCodexWorkspace marks saved account l lapsed without overwriting its
+// stored auth, unless l was saved afresh meanwhile.
+func lapseCodexWorkspace(l savedLogin) error {
+	msg := codexWorkspaceLapse(l.User)
+	_ = editSideLogin("codex", l.User, func(ls []savedLogin, i int) ([]savedLogin, error) {
+		if sameAuth(ls[i].Auth, l.Auth) { // not saved afresh meanwhile
+			ls[i].Lapsed = msg
+		}
+		return ls, nil
+	})
+	return refreshRefused(msg)
 }
 
 // codexOwnWorkspace is the workspace the saved ChatGPT account l is, for

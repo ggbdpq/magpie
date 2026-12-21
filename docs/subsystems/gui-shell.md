@@ -1205,7 +1205,7 @@ left, used, and their trend at a glance):
 The same answer has `rates`: by group, then provider, what a token of
 the group's models costs in the provider's credits (`groupRates`). Each
 model's price is its calls' credits over their input and output tokens
-on that provider (`usage.Record.Credits`, WorkBuddy's `usage.credit`)
+on that provider (`usage.Record.Credits`, from `usage.credit` on Chat and Messages replies)
 since the account that answered it began its credit window this cycle
 (`creditStarts`, from the cards as last read, `provider.CachedCards`
 with `WithWindowStarts`: the window that stops the account, its

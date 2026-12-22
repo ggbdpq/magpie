@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/yetone/magpie/internal/plugin"
 )
 
 // A ClinePass free model's test is answered as an agent's request to it is
@@ -143,5 +145,19 @@ func TestModelTest(t *testing.T) {
 	r := Provider{ID: "jev", Decide: "https://decide.test/v1", Chat: "https://decide.test/v1"}.TestModels(context.Background(), []string{"jev-latest"})[0]
 	if r.OK || r.Error == "" {
 		t.Errorf("a classifier's model was tested: %+v", r)
+	}
+}
+
+func TestPluginCodeAssistModelTest(t *testing.T) {
+	p := Provider{ID: "gcp-fake", Account: &Account{plugin: &plugin.Provider{ID: "gcp-fake"}, codeAssist: "https://example.invalid"}}
+	was := translatedProbe
+	t.Cleanup(func() { translatedProbe = was })
+	translatedProbe = nil
+	if got := p.ModelTest(); got != "own-api" {
+		t.Fatalf("without a translator: ModelTest = %q, want own-api", got)
+	}
+	translatedProbe = func(context.Context, Provider, Protocol, string) (int, error) { return http.StatusOK, nil }
+	if got := p.ModelTest(); got != "" {
+		t.Fatalf("with a translator: ModelTest = %q, want a testable model", got)
 	}
 }

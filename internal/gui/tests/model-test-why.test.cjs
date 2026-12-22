@@ -19,6 +19,11 @@ const assets = path.resolve(__dirname, "../assets");
 const base = { icon: "generic", chat: "", responses: "", anthropic: "", catalog: "", agents: [], fallback: [], headers: {}, keyList: [], proxy: "" };
 const providers = [
   {
+    ...base, id: "gcp-fake", name: "GCP Fake",
+    models: [{ id: "gemini-helium", name: "", on: true }],
+    account: { agent: "plugin", agentName: "GCP Fake", user: "test", logins: [{ user: "test", active: true, on: true }] },
+  },
+  {
     ...base, id: "codex", name: "Codex", icon: "codex-color", responses: "https://chatgpt.com/backend-api/codex",
     models: [{ id: "gpt-6", name: "", on: true }, { id: "gpt-6-mini", name: "", on: true }],
     account: { agent: "codex", agentName: "Codex", user: "me@example.com", plan: "PLUS", logins: [{ user: "me@example.com", plan: "PLUS", active: true, on: true }] },
@@ -132,6 +137,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await scrolled(page), sc, "the page scrolled");
       const all = page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true });
       assert(await all.isEnabled(), "Test models is offered");
+      assert.deepEqual(errors, []);
+    });
+
+    test(`${engine} ${lang}: a Code Assist plugin without a public endpoint can test its models`, async (t) => {
+      const tests = [];
+      const { page, errors } = await open(t, "GCP Fake", tests);
+      const c = chip(page, "gemini-helium");
+      await rclick(c);
+      await page.locator(".pop.row-menu").getByRole("menuitem", { name: w.item }).click();
+      await c.locator(".tdot.ok").waitFor();
+      assert.deepEqual(tests[0]?.test, ["gemini-helium"]);
+      await page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true }).click();
+      for (let i = 0; i < 60 && tests.length < 2; i++) await page.waitForTimeout(50);
+      assert.deepEqual(tests[1]?.test, ["gemini-helium"]);
       assert.deepEqual(errors, []);
     });
 

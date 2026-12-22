@@ -450,11 +450,9 @@ func probeStreaming(q Provider, proto Protocol, body string) string {
 // they can): "decide" for a decision API whose models can't each be sent
 // a System One question (AsksDecideModels), whose endpoint Test asks it
 // for them; "own-api" for a sign-in reached
-// through its agent's own API (Cursor, Devin, Kiro, Zed, Qoder, a Google
-// sign-in), which the gateway translates every request for, so a probe
-// has no endpoint to go to. A Google sign-in's are asked through the
-// gateway's translator (testsTranslated). Vertex AI's generateContent is
-// asked as it is.
+// through its agent's own API (Cursor, Devin, Kiro) with no endpoint for
+// a probe. Code Assist models, including a plugin's, are tested through
+// the gateway's translator. Vertex AI's generateContent is asked as it is.
 func (p Provider) ModelTest() string {
 	if p.DecideOnly() {
 		if p.AsksDecideModels() {
@@ -468,7 +466,8 @@ func (p Provider) ModelTest() string {
 	// one protocol at a time: asked of each provider on every Providers
 	// poll, and the first that is one answers
 	for pr := range p.speaking {
-		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini && p.Gemini != "" {
+		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini && p.Gemini != "" ||
+			pr == CodeAssist && translatedProbe != nil {
 			return ""
 		}
 	}

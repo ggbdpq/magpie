@@ -186,6 +186,9 @@ func TestPluginGeminiCardTestAndThinkingProbe(t *testing.T) {
 	}
 
 	// 2. TestModels on gemini-3.8-flash (empty MAX_TOKENS 200) and gemini-helium (no thinkingBudget).
+	if why := p.ModelTest(); why != "" {
+		t.Fatalf("Code Assist plugin: ModelTest = %q, want a testable model", why)
+	}
 	res := p.TestModels(ctx, []string{"gemini-3.8-flash", "gemini-helium"})
 	byModel := map[string]provider.Result{}
 	for _, r := range res {

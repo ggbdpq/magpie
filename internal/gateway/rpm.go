@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -134,7 +135,15 @@ func (l *rpms) reserve(who string, limit int, longest time.Duration, now time.Ti
 	if d := at.Sub(now); longest > 0 && d > longest {
 		return time.Time{}, &errRPM{limit: limit, after: d, wait: longest}
 	}
-	l.m[who] = append(ts, at)
+	// The list must stay in order: a time given back (its agent gone) can
+	// leave at earlier than the back of the list, so it goes in where the
+	// order holds, not just at the end (prune, and the limit-th from the
+	// end, both read the list as ordered).
+	i := len(ts)
+	for i > 0 && ts[i-1].After(at) {
+		i--
+	}
+	l.m[who] = slices.Insert(ts, i, at)
 	return at, nil
 }
 

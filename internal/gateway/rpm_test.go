@@ -634,3 +634,88 @@ func TestRPMTicketOfATry(t *testing.T) {
 		t.Fatalf("another provider's request on the way: %+v", tk)
 	}
 }
+
+// A reservation that goes later than one still in the list, after a
+// waiting request gave its place back, sat behind it: the list was no
+// longer in order, prune stopped at the future one, and the entries
+// trapped behind it both held room that was free and let more than the
+// limit through (lvhaojie456, #11167; the test is theirs, as filed).
+func TestRPMSortedOrderAfterGiveBack(t *testing.T) {
+	ow, os, on, ot := rpmWindow, rpmSlack, rpmNow, rpmTimer
+	rpmWindow, rpmSlack = time.Minute, time.Second // rpmSpan() == 61s
+	t.Cleanup(func() { rpmWindow, rpmSlack, rpmNow, rpmTimer = ow, os, on, ot })
+
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := t0
+	rpmNow = func() time.Time { return now }
+	rpmTimer = func(d time.Duration) (<-chan time.Time, func() bool) {
+		ch := make(chan time.Time, 1)
+		ch <- now.Add(d)
+		return ch, func() bool { return true }
+	}
+
+	const who = "rl#k"
+	const limit = 2
+	const longest = 2 * time.Minute
+
+	setup := func(t *testing.T) *rpms {
+		t.Helper()
+		var l rpms
+		for _, off := range []time.Duration{0, 0, 1 * time.Second, 1 * time.Second, 2 * time.Second} {
+			if _, err := l.reserve(who, limit, longest, t0.Add(off)); err != nil {
+				t.Fatalf("reserve at +%s: %v", off, err)
+			}
+		}
+		l.giveBack(who, t0.Add(61*time.Second))
+		l.giveBack(who, t0.Add(61*time.Second))
+		if at, err := l.reserve(who, limit, longest, t0.Add(4*time.Second)); err != nil {
+			t.Fatalf("reserve R6: %v", err)
+		} else if !at.Equal(t0.Add(61 * time.Second)) {
+			t.Fatalf("R6 at = +%s, want +61s", at.Sub(t0))
+		}
+		return &l
+	}
+
+	t.Run("trapped_expired_entry_falsely_blocks_free_capacity", func(t *testing.T) {
+		l := setup(t)
+		now = t0.Add(123 * time.Second)
+		if got := l.used(who); got != 1 {
+			t.Fatalf("used(who) at +123s = %d, want 1", got)
+		}
+		if !l.free(who, limit) {
+			t.Fatalf("free(who, %d) at +123s = false, want true", limit)
+		}
+		at, err := l.reserve(who, limit, longest, now)
+		if err != nil {
+			t.Fatalf("reserve at +123s: %v", err)
+		}
+		if !at.Equal(now) {
+			t.Fatalf("reserve at +123s scheduled +%s (stalled %s), want immediate (+123s)", at.Sub(t0), at.Sub(now))
+		}
+	})
+
+	t.Run("trapped_expired_entry_violates_MaxRPM_limit", func(t *testing.T) {
+		l := setup(t)
+		at7, err := l.reserve(who, limit, longest, t0.Add(63*time.Second))
+		if err != nil {
+			t.Fatalf("reserve R7: %v", err)
+		}
+		at8, err := l.reserve(who, limit, longest, t0.Add(64*time.Second))
+		if err != nil {
+			t.Fatalf("reserve R8: %v", err)
+		}
+		if at7.After(at8) {
+			l.giveBack(who, at7)
+		} else {
+			l.giveBack(who, at8)
+		}
+		now = t0.Add(123 * time.Second)
+		waited, err := l.wait(context.Background(), who, limit, longest)
+		if err != nil {
+			t.Fatalf("wait R9 at +123s: %v", err)
+		}
+		if waited != 60*time.Second {
+			t.Fatalf("wait R9 at +123s = %s, want 60s (MaxRPM=%d breached!)", waited, limit)
+		}
+	})
+}

@@ -395,15 +395,36 @@ func (s *stampedLists[T]) shared(key string, build func() []T) []T {
 // Vision's pick of a model that sees follows) reaches the lists within it.
 const magpieModelsFor = time.Minute
 
-// buildModels is magpieModels built afresh. A model's own lists are
+// buildModels is magpieModels built afresh: the shown entries agent's
+// visibility gives it (catalogShown), as catalog.Models.
+func buildModels(agent string) []catalog.Model {
+	agent, shown := catalogShown(agent)
+	return buildModelsShown(agent, shown)
+}
+
+// codexCatalogModels is the catalog as agent is shown it, as catalog.Models,
+// with Codex's own levels kept (CatalogWithCodexLevels): what the catalog
+// magpie writes for a Codex an agent runs reads there, whose picker names
+// them where Codex's cache has no entry of the model's (#11036), as magpie's
+// own list does. agent's visibility still decides which models are in it.
+// Built again only when provider.StampNow moved, each caller given its own
+// copy of the list.
+func codexCatalogModels(agent string) []catalog.Model {
+	return builtModels.get(agent+"\x00catalog", func() []catalog.Model {
+		return buildModelsShown(agent, provider.CatalogWithCodexLevels(agent))
+	})
+}
+
+// buildModelsShown is buildModels from shown, the entries agent's visibility
+// gives it: magpieModels hands catalogShown's, codexCatalogModels
+// CatalogWithCodexLevels's, Codex's own levels kept. A model's own lists are
 // clipped, so a caller appending to one in its copy makes a new one and
 // never writes into the list kept.
-func buildModels(agent string) []catalog.Model {
+func buildModelsShown(agent string, shown []provider.Entry) []catalog.Model {
 	// the providers built once for all the models' prices, not for each:
 	// dsh's round at every start built them for each of hundreds
 	defer provider.Hold()()
 	var out []catalog.Model
-	agent, shown := catalogShown(agent)
 	labels := provider.LabelsFor(agent, shown)
 	// a Codex here is handed its list from a file magpie writes
 	// (magpie-models.json, T3 Code's magpie-codex-models.json), not from

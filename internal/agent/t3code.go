@@ -582,10 +582,14 @@ func t3CodexPut(path, gw string) error {
 }
 
 // t3CodexCatalogPut writes the models picked for T3 Code as Codex's
-// catalog for magpie's Codex instance, when it changed.
+// catalog for magpie's Codex instance, when it changed. The catalog runs
+// Codex, so it reads the levels Codex's own lists offer
+// (codexCatalogModels): where Codex's cache has no entry of the model's,
+// the entry magpie makes would otherwise name the levels an API takes
+// alone (#11036).
 func t3CodexCatalogPut(path string) error {
 	cat := t3CodexCatalog(path)
-	b := codexcat.CatalogAt(magpieModels("t3code"), "")
+	b := codexcat.CatalogAt(codexCatalogModels("t3code"), "")
 	if cur, err := os.ReadFile(cat); err == nil && bytes.Equal(cur, b) {
 		return nil
 	}

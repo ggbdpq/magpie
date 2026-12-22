@@ -330,7 +330,7 @@ func parseReported(i int, raw json.RawMessage, now time.Time) (usage.Record, *in
 	counts := []struct {
 		k  string
 		to *int
-	}{{"in", &rec.Input}, {"out", &rec.Output}, {"cache_read", &rec.CacheRead}, {"cache_write", &rec.CacheWrite}, {"cache_write_1h", &rec.CacheWrite1h}, {"reasoning", &rec.Reasoning}}
+	}{{"in", &rec.Input}, {"out", &rec.Output}, {"cache_read", &rec.CacheRead}, {"cache_write", &rec.CacheWrite}, {"cache_write_1h", &rec.CacheWrite1h}, {"cache_write_12h", &rec.CacheWrite12h}, {"reasoning", &rec.Reasoning}}
 	for _, c := range counts {
 		n, f := whole(c.k, ingestMaxTokens, false)
 		if f != nil {
@@ -340,6 +340,9 @@ func parseReported(i int, raw json.RawMessage, now time.Time) (usage.Record, *in
 	}
 	if rec.CacheWrite1h > rec.CacheWrite {
 		return rec, &ingestFault{i, "cache_write_1h", "more than cache_write, which counts it"}
+	}
+	if rec.CacheWrite12h > rec.CacheWrite {
+		return rec, &ingestFault{i, "cache_write_12h", "more than cache_write, which counts it"}
 	}
 	if rec.Millis, f = whole("ms", ingestMaxMillis, false); f != nil {
 		return rec, f

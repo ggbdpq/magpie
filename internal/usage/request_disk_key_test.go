@@ -16,8 +16,11 @@ import "testing"
 // served.go without saying so; v0.1.6994 shipped that key, so it stays.
 // agy's level read as the call's effort (huipeng on Discord, 12-22) moved
 // it on purpose: agy's call parse version went to 4, so its calls cached
-// with the level in their model are read again.
-const rowSourceKey = "source 1c176cd173b099caa8114d5e9e54bfb676c9d3355ebefcaa06d35032a5deace1"
+// with the level in their model are read again. A record's 12-hour cache
+// writes (12-23, #9784: OpenAI's Responses TTL split, billed apart) moved
+// it on purpose: the split rides every record's packed row, so shards are
+// read again once to carry it.
+const rowSourceKey = "source f40d24c2b00b6606a16722028bdcf4815f2f5097337a61f4037dd5c4308c60e4"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

@@ -2914,6 +2914,8 @@ func userPrice(s settings.Settings, p Provider, model string) (catalog.Price, bo
 				if !p.cacheWritesAlike() {
 					catalog.OneHourFor(model, &pr)
 				}
+				// a GPT model's 12-hour cache write left out: 2.5× input
+				catalog.TwelveHourFor(model, &pr)
 				return pr, true
 			}
 		}

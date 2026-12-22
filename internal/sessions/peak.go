@@ -98,7 +98,7 @@ func costIn(p catalog.Price, model string, t Tokens, peaks map[string]Tokens) fl
 		hot = peaks[peakKey(base.Peak, model)]
 	}
 	if hot.zero() {
-		return base.CostSplit(t.Input, t.Output, t.CacheRead, t.CacheWrite, t.CacheWrite1h)
+		return base.CostSplit(t.Input, t.Output, t.CacheRead, t.CacheWrite, t.CacheWrite1h, 0)
 	}
 	// never more than the sum: a share is counted with its tokens
 	hot = Tokens{Input: min(hot.Input, t.Input), Output: min(hot.Output, t.Output), CacheRead: min(hot.CacheRead, t.CacheRead),
@@ -106,8 +106,8 @@ func costIn(p catalog.Price, model string, t Tokens, peaks map[string]Tokens) fl
 	cold := t
 	cold.sub(hot)
 	peak := base.AtPeak()
-	return base.CostSplit(cold.Input, cold.Output, cold.CacheRead, cold.CacheWrite, cold.CacheWrite1h) +
-		peak.CostSplit(hot.Input, hot.Output, hot.CacheRead, hot.CacheWrite, hot.CacheWrite1h)
+	return base.CostSplit(cold.Input, cold.Output, cold.CacheRead, cold.CacheWrite, cold.CacheWrite1h, 0) +
+		peak.CostSplit(hot.Input, hot.Output, hot.CacheRead, hot.CacheWrite, hot.CacheWrite1h, 0)
 }
 
 // hourBilledIn is whether st holds tokens of a model billed by the hour:

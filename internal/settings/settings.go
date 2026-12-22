@@ -1984,6 +1984,10 @@ type ModelPrice struct {
 	// else at the 5-minute price (catalog.OneHourFor), and on Copilot,
 	// which bills an hour's write as a 5-minute one, at the 5-minute price.
 	CacheWrite1h *float64 `json:"cache_write_1h,omitempty"`
+	// CacheWrite12h is a 12-hour cache write's price, absent where none is
+	// given: such a write is then counted at 2.5× input for a GPT model,
+	// else at the 30-minute price (catalog.TwelveHourFor).
+	CacheWrite12h *float64 `json:"cache_write_12h,omitempty"`
 	// Tiers are the prices of a request whose input is over a size, each
 	// whole: "magpie model price … --tier 272k …" (PAMI on Discord).
 	Tiers []catalog.Tier `json:"tiers,omitempty"`
@@ -2010,9 +2014,12 @@ func (m ModelPrice) Price() (catalog.Price, string) {
 	if m.CacheWrite1h != nil && bad(*m.CacheWrite1h) {
 		return catalog.Price{}, "1-hour cache write"
 	}
+	if m.CacheWrite12h != nil && bad(*m.CacheWrite12h) {
+		return catalog.Price{}, "12-hour cache write"
+	}
 	for i, t := range m.Tiers {
 		if t.Above <= 0 || i > 0 && t.Above <= m.Tiers[i-1].Above ||
-			bad(t.Input) || bad(t.Output) || bad(t.CacheRead) || bad(t.CacheWrite) || bad(t.CacheWrite1h) {
+			bad(t.Input) || bad(t.Output) || bad(t.CacheRead) || bad(t.CacheWrite) || bad(t.CacheWrite1h) || bad(t.CacheWrite12h) {
 			return catalog.Price{}, fmt.Sprintf("tier %d", i+1)
 		}
 	}
@@ -2024,6 +2031,9 @@ func (m ModelPrice) Price() (catalog.Price, string) {
 	if m.CacheWrite1h != nil {
 		p.CacheWrite1h = *m.CacheWrite1h
 	}
+	if m.CacheWrite12h != nil {
+		p.CacheWrite12h = *m.CacheWrite12h
+	}
 	return p, ""
 }
 
@@ -2033,6 +2043,9 @@ func StatedPrice(p catalog.Price) ModelPrice {
 	m := ModelPrice{Input: new(p.Input), Output: new(p.Output), CacheRead: new(p.CacheRead), CacheWrite: new(p.CacheWrite), Tiers: slices.Clone(p.Tiers)}
 	if p.CacheWrite1h > 0 {
 		m.CacheWrite1h = new(p.CacheWrite1h)
+	}
+	if p.CacheWrite12h > 0 {
+		m.CacheWrite12h = new(p.CacheWrite12h)
 	}
 	return m
 }

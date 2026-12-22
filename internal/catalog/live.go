@@ -1824,11 +1824,11 @@ func (p Price) sane() bool {
 		}
 		return true
 	}
-	if !ok(p.Input, p.Output, p.CacheRead, p.CacheWrite, p.CacheWrite1h) {
+	if !ok(p.Input, p.Output, p.CacheRead, p.CacheWrite, p.CacheWrite1h, p.CacheWrite12h) {
 		return false
 	}
 	for _, t := range p.Tiers {
-		if t.Above <= 0 || !ok(t.Input, t.Output, t.CacheRead, t.CacheWrite, t.CacheWrite1h) {
+		if t.Above <= 0 || !ok(t.Input, t.Output, t.CacheRead, t.CacheWrite, t.CacheWrite1h, t.CacheWrite12h) {
 			return false
 		}
 	}

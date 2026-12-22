@@ -73,7 +73,7 @@ func sameCodexCall(a, b Row) bool {
 	return isCodexRow(a) && isCodexRow(b) && a.ResponseID == b.ResponseID && a.Time.Equal(b.Time) &&
 		a.Model == b.Model && a.Requested == b.Requested && a.Served == b.Served && a.Effort == b.Effort &&
 		a.Input == b.Input && a.Output == b.Output && a.CacheRead == b.CacheRead && a.CacheWrite == b.CacheWrite &&
-		a.CacheWrite1h == b.CacheWrite1h && a.Reasoning == b.Reasoning && a.Millis == b.Millis && a.TTFT == b.TTFT &&
+		a.CacheWrite1h == b.CacheWrite1h && a.CacheWrite12h == b.CacheWrite12h && a.Reasoning == b.Reasoning && a.Millis == b.Millis && a.TTFT == b.TTFT &&
 		a.Error == b.Error && a.ErrType == b.ErrType && a.RequestID == b.RequestID
 }
 

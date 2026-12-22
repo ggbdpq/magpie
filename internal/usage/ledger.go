@@ -1061,6 +1061,7 @@ func (t *Totals) addRow(r Row) {
 	t.CacheRead += r.CacheRead
 	t.CacheWrite += r.CacheWrite
 	t.CacheWrite1h += r.CacheWrite1h
+	t.CacheWrite12h += r.CacheWrite12h
 	t.countCache(r.Record)
 	t.Reasoning += r.Reasoning
 	t.addBytes(&r.Record)
@@ -1086,6 +1087,7 @@ func (t *Totals) plus(d *Totals) {
 	t.CacheRead += d.CacheRead
 	t.CacheWrite += d.CacheWrite
 	t.CacheWrite1h += d.CacheWrite1h
+	t.CacheWrite12h += d.CacheWrite12h
 	t.CacheUnknown += d.CacheUnknown
 	t.CacheUnknownCalls += d.CacheUnknownCalls
 	t.Reasoning += d.Reasoning

@@ -3322,6 +3322,7 @@ func priceOf(s settings.Settings, model string) (catalog.Price, bool) {
 	if p, ok := s.ModelPrices[provider.AnyPriceKey(bare)]; ok {
 		if pr, bad := p.Price(); bad == "" {
 			catalog.OneHourFor(bare, &pr)
+			catalog.TwelveHourFor(bare, &pr)
 			return pr, true
 		}
 	}

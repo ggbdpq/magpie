@@ -205,7 +205,7 @@ func (e *otelExporter) traces(items []otelItem) any {
 				// the call's tier, by its whole input, for both halves
 				f := pr.In(r.Time).At(r.Input + r.CacheRead + r.CacheWrite)
 				cost, err := json.Marshal(map[string]float64{
-					"input":  f.CostSplit(r.Input, 0, r.CacheRead, r.CacheWrite, r.CacheWrite1h),
+					"input":  f.CostSplit(r.Input, 0, r.CacheRead, r.CacheWrite, r.CacheWrite1h, r.CacheWrite12h),
 					"output": f.Cost(0, r.Output, 0, 0),
 					"total":  r.CostAt(*pr),
 				})

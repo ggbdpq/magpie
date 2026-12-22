@@ -43,7 +43,7 @@ func TestCopilotOneHourCacheWriteAtItsWritePrice(t *testing.T) {
 	}
 	// Copilot's own count for this request: 7,844,300,000 nano-AIU, $0.078443
 	// (input 2, output 4, a 15,671-token 1-hour write); magpie said $0.125456
-	if got := pr.CostSplit(2, 4, 0, 15671, 15671); math.Abs(got-0.078443) > 1e-9 {
+	if got := pr.CostSplit(2, 4, 0, 15671, 15671, 0); math.Abs(got-0.078443) > 1e-9 {
 		t.Errorf("the 1-hour write request costs $%.6f; Copilot billed $0.078443", got)
 	}
 

@@ -23,7 +23,7 @@ func TestPriceTiers(t *testing.T) {
 	if !ok {
 		t.Fatal("no price")
 	}
-	if want := []Tier{{Above: 272000, Input: 20, Output: 75, CacheRead: 2, CacheWrite: 25}}; len(p.Tiers) != 1 || p.Tiers[0] != want[0] {
+	if want := []Tier{{Above: 272000, Input: 20, Output: 75, CacheRead: 2, CacheWrite: 25, CacheWrite12h: 50}}; len(p.Tiers) != 1 || p.Tiers[0] != want[0] {
 		t.Fatalf("tiers = %+v, want %+v (a tier of another type left out)", p.Tiers, want)
 	}
 	// 200K input, 72K of it cached: exactly 272K is not over it
@@ -62,12 +62,12 @@ func TestPriceTiers(t *testing.T) {
 // hour) as before. A Claude model's price is given 2× input.
 func TestCostSplit(t *testing.T) {
 	p := Price{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25}
-	if got, want := p.CostSplit(1000, 100, 0, 3000, 1000), (1000*5.0+100*25+3000*6.25)/1e6; !near(got, want) {
+	if got, want := p.CostSplit(1000, 100, 0, 3000, 1000, 0), (1000*5.0+100*25+3000*6.25)/1e6; !near(got, want) {
 		t.Errorf("unset 1h: %v, want %v, every write at the 5-minute price", got, want)
 	}
 	c := p
 	OneHourFor("claude-sonnet-5-5", &c)
-	if got, want := c.CostSplit(1000, 100, 0, 3000, 1000), (1000*5.0+100*25+2000*6.25+1000*10)/1e6; !near(got, want) {
+	if got, want := c.CostSplit(1000, 100, 0, 3000, 1000, 0), (1000*5.0+100*25+2000*6.25+1000*10)/1e6; !near(got, want) {
 		t.Errorf("claude unset 1h: %v, want %v", got, want)
 	}
 	g := p
@@ -76,15 +76,53 @@ func TestCostSplit(t *testing.T) {
 		t.Errorf("gpt given a 1-hour write: %v", g.CacheWrite1h)
 	}
 	p.CacheWrite1h = 8
-	if got, want := p.CostSplit(1000, 100, 0, 3000, 1000), (1000*5.0+100*25+2000*6.25+1000*8)/1e6; !near(got, want) {
+	if got, want := p.CostSplit(1000, 100, 0, 3000, 1000, 0), (1000*5.0+100*25+2000*6.25+1000*8)/1e6; !near(got, want) {
 		t.Errorf("1h given: %v, want %v", got, want)
 	}
-	if got, want := p.CostSplit(1000, 100, 0, 3000, 0), p.Cost(1000, 100, 0, 3000); got != want {
+	if got, want := p.CostSplit(1000, 100, 0, 3000, 0, 0), p.Cost(1000, 100, 0, 3000); got != want {
 		t.Errorf("no 1h: %v, want Cost's %v", got, want)
 	}
 	// more 1h than written is held to what was written
-	if got, want := p.CostSplit(0, 0, 0, 10, 50), 10*8/1e6; !near(got, want) {
+	if got, want := p.CostSplit(0, 0, 0, 10, 50, 0), 10*8/1e6; !near(got, want) {
 		t.Errorf("clamped: %v, want %v", got, want)
+	}
+}
+
+// OpenAI bills a Responses cache write kept 12 hours at 2.5× input, where a
+// 30-minute one is 1.25× (#9784): a GPT model's price is given 2.5× input,
+// another model's stays unset, and a call's 12-hour writes bill at theirs,
+// the writes left after the 1-hour ones at the 30-minute price — never more
+// of a bucket than the writes left for it.
+func TestTwelveHourFor(t *testing.T) {
+	p := Price{Input: 4, Output: 10, CacheRead: 0.4, CacheWrite: 5}
+	TwelveHourFor("gpt-6.2-sol", &p)
+	if p.CacheWrite12h != 10 {
+		t.Fatalf("gpt 12h = %v, want 2.5× input = 10", p.CacheWrite12h)
+	}
+	// a tier carries it too
+	tp := Price{Input: 4, CacheWrite: 5, Tiers: []Tier{{Above: 272000, Input: 8, CacheWrite: 10}}}
+	TwelveHourFor("gpt-6.2-astra", &tp)
+	if tp.Tiers[0].CacheWrite12h != 20 {
+		t.Fatalf("tier 12h = %v, want 20", tp.Tiers[0].CacheWrite12h)
+	}
+	// another maker's model keeps none: its writes all at the 30-minute price
+	c := Price{Input: 25, CacheWrite: 6.25}
+	TwelveHourFor("claude-sonnet-5-5", &c)
+	if c.CacheWrite12h != 0 {
+		t.Fatalf("claude given a 12-hour write: %v", c.CacheWrite12h)
+	}
+	// the buckets bill apart: 1000 written for 30 minutes at 5, 2000 for 12
+	// hours at 10
+	if got, want := p.CostSplit(0, 0, 0, 3000, 0, 2000), (1000*5+2000*10)/1e6; !near(got, want) {
+		t.Errorf("split: %v, want %v", got, want)
+	}
+	// a call with no split at all bills as Cost does
+	if got, want := p.CostSplit(1000, 100, 0, 3000, 0, 0), p.Cost(1000, 100, 0, 3000); got != want {
+		t.Errorf("no split: %v, want Cost's %v", got, want)
+	}
+	// more 12h than the writes left after the 1-hour ones is held to them
+	if got, want := p.CostSplit(0, 0, 0, 100, 50, 200), (50*5+50*10)/1e6; !near(got, want) {
+		t.Errorf("clamped: %v, want %v (50 at 30m, the 50 left for 12h)", got, want)
 	}
 }
 

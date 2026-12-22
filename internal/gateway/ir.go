@@ -702,6 +702,11 @@ type Usage struct {
 	// 5-minute write is 1.25×, when its usage says so (cache_creation's
 	// ephemeral_1h_input_tokens)
 	CacheWrite1h int `json:"cache_write_1h,omitempty"`
+	// CacheWrite12h is how many of the CacheWrite tokens were written to
+	// be kept for twelve hours, which OpenAI bills at 2.5× input where a
+	// 30-minute write is 1.25×, when its Responses usage says so
+	// (cache_write_tokens_details' ttl_12h_tokens, #9784)
+	CacheWrite12h int `json:"cache_write_12h,omitempty"`
 	// cacheCreationReported distinguishes a reported zero or pure-5m split
 	// from usage that did not report TTLs. It is wire evidence, not a counter.
 	cacheCreationReported bool

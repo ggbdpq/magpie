@@ -95,8 +95,8 @@ func TestOpenCodeDecisionModelsPricedFromV2(t *testing.T) {
 	if err := Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	luna := Price{Input: 0.1, CacheRead: 0.01, CacheWrite: 0.125,
-		Tiers: []Tier{{Above: 272000, Input: 0.2, CacheRead: 0.02, CacheWrite: 0.25}}}
+	luna := Price{Input: 0.1, CacheRead: 0.01, CacheWrite: 0.125, CacheWrite12h: 0.25,
+		Tiers: []Tier{{Above: 272000, Input: 0.2, CacheRead: 0.02, CacheWrite: 0.25, CacheWrite12h: 0.5}}}
 	for _, c := range []struct {
 		provider, id string
 		want         Price

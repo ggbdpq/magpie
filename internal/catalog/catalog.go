@@ -367,6 +367,13 @@ type Price struct {
 	// counted at the 5-minute price, as no other vendor has an hour's
 	// writes to bill apart; a Claude model's is 2× input (OneHourFor).
 	CacheWrite1h float64 `json:"cache_write_1h,omitempty"`
+	// CacheWrite12h is what a cache write kept for twelve hours costs,
+	// OpenAI's Responses TTL, which it bills at 2.5× input where a
+	// 30-minute write (the CacheWrite above) is 1.25×. 0 is not given: such
+	// a write is then counted at the 30-minute price, as no other vendor
+	// has 12-hour writes to bill apart; a GPT model's is 2.5× input
+	// (TwelveHourFor).
+	CacheWrite12h float64 `json:"cache_write_12h,omitempty"`
 	// Tiers are the prices a request is billed at, whole, once its input
 	// goes over a size (OpenAI's gpt-6-astra: 2× input and cache, 1.5×
 	// output above 272K), lowest first. models.dev lists them as "tiers" of
@@ -383,12 +390,13 @@ type Price struct {
 // costs once its input, cached and cache-written tokens included, is over
 // Above tokens.
 type Tier struct {
-	Above        int     `json:"above"`
-	Input        float64 `json:"input"`
-	Output       float64 `json:"output"`
-	CacheRead    float64 `json:"cache_read"`
-	CacheWrite   float64 `json:"cache_write"`
-	CacheWrite1h float64 `json:"cache_write_1h,omitempty"`
+	Above         int     `json:"above"`
+	Input         float64 `json:"input"`
+	Output        float64 `json:"output"`
+	CacheRead     float64 `json:"cache_read"`
+	CacheWrite    float64 `json:"cache_write"`
+	CacheWrite1h  float64 `json:"cache_write_1h,omitempty"`
+	CacheWrite12h float64 `json:"cache_write_12h,omitempty"`
 }
 
 // UnmarshalJSON reads a price as magpie writes it, and as models.dev does,
@@ -400,13 +408,14 @@ func (p *Price) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		flat
 		Tiers []struct {
-			Above        int      `json:"above"`
-			Input        *float64 `json:"input"`
-			Output       *float64 `json:"output"`
-			CacheRead    *float64 `json:"cache_read"`
-			CacheWrite   *float64 `json:"cache_write"`
-			CacheWrite1h *float64 `json:"cache_write_1h"`
-			Tier         *struct {
+			Above         int      `json:"above"`
+			Input         *float64 `json:"input"`
+			Output        *float64 `json:"output"`
+			CacheRead     *float64 `json:"cache_read"`
+			CacheWrite    *float64 `json:"cache_write"`
+			CacheWrite1h  *float64 `json:"cache_write_1h"`
+			CacheWrite12h *float64 `json:"cache_write_12h"`
+			Tier          *struct {
 				Type string `json:"type"`
 				Size int    `json:"size"`
 			} `json:"tier"`
@@ -435,7 +444,8 @@ func (p *Price) UnmarshalJSON(b []byte) error {
 			continue
 		}
 		p.Tiers = append(p.Tiers, Tier{Above: above, Input: or(t.Input, p.Input), Output: or(t.Output, p.Output),
-			CacheRead: or(t.CacheRead, p.CacheRead), CacheWrite: or(t.CacheWrite, p.CacheWrite), CacheWrite1h: or(t.CacheWrite1h, 0)})
+			CacheRead: or(t.CacheRead, p.CacheRead), CacheWrite: or(t.CacheWrite, p.CacheWrite), CacheWrite1h: or(t.CacheWrite1h, 0),
+			CacheWrite12h: or(t.CacheWrite12h, 0)})
 	}
 	slices.SortFunc(p.Tiers, func(a, b Tier) int { return a.Above - b.Above })
 	return nil
@@ -459,11 +469,29 @@ func OneHourFor(id string, p *Price) {
 	}
 }
 
+// TwelveHourFor gives a GPT model's price its 12-hour cache write where none
+// is given — models.dev lists none, and a price the user gives may leave it
+// out: 2.5× input, as OpenAI bills a Responses cache write kept twelve hours
+// for every model wherever the model has a (30-minute) cache write price at
+// all (#9784). Any other model's stays unset, its writes all at the
+// 30-minute price: only OpenAI has a 12-hour one yet.
+func TwelveHourFor(id string, p *Price) {
+	if p == nil || p.CacheWrite <= 0 || p.CacheWrite12h > 0 || !strings.Contains(strings.ToLower(id), "gpt") {
+		return
+	}
+	p.CacheWrite12h = 2.5 * p.Input
+	for i := range p.Tiers {
+		if p.Tiers[i].CacheWrite12h <= 0 {
+			p.Tiers[i].CacheWrite12h = 2.5 * p.Tiers[i].Input
+		}
+	}
+}
+
 // Times is the price at r times each of its parts.
 func (p Price) Times(r float64) Price {
-	out := Price{Input: p.Input * r, Output: p.Output * r, CacheRead: p.CacheRead * r, CacheWrite: p.CacheWrite * r, CacheWrite1h: p.CacheWrite1h * r, Peak: p.Peak}
+	out := Price{Input: p.Input * r, Output: p.Output * r, CacheRead: p.CacheRead * r, CacheWrite: p.CacheWrite * r, CacheWrite1h: p.CacheWrite1h * r, CacheWrite12h: p.CacheWrite12h * r, Peak: p.Peak}
 	for _, t := range p.Tiers {
-		out.Tiers = append(out.Tiers, Tier{Above: t.Above, Input: t.Input * r, Output: t.Output * r, CacheRead: t.CacheRead * r, CacheWrite: t.CacheWrite * r, CacheWrite1h: t.CacheWrite1h * r})
+		out.Tiers = append(out.Tiers, Tier{Above: t.Above, Input: t.Input * r, Output: t.Output * r, CacheRead: t.CacheRead * r, CacheWrite: t.CacheWrite * r, CacheWrite1h: t.CacheWrite1h * r, CacheWrite12h: t.CacheWrite12h * r})
 	}
 	return out
 }
@@ -471,7 +499,7 @@ func (p Price) Times(r float64) Price {
 // Same is whether two prices are the same in every part and tier.
 func (p Price) Same(q Price) bool {
 	return p.Input == q.Input && p.Output == q.Output && p.CacheRead == q.CacheRead && p.CacheWrite == q.CacheWrite &&
-		p.CacheWrite1h == q.CacheWrite1h && slices.Equal(p.Tiers, q.Tiers) && p.Peak == q.Peak
+		p.CacheWrite1h == q.CacheWrite1h && p.CacheWrite12h == q.CacheWrite12h && slices.Equal(p.Tiers, q.Tiers) && p.Peak == q.Peak
 }
 
 // At is the flat price a request whose input, cached and cache-written
@@ -479,10 +507,10 @@ func (p Price) Same(q Price) bool {
 // tier it is over, else the base price. OpenAI counts a request's input
 // with its cached tokens in it, and bills the whole request at the tier.
 func (p Price) At(prompt int) Price {
-	flat := Price{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, CacheWrite1h: p.CacheWrite1h, Peak: p.Peak}
+	flat := Price{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, CacheWrite1h: p.CacheWrite1h, CacheWrite12h: p.CacheWrite12h, Peak: p.Peak}
 	for _, t := range p.Tiers {
 		if prompt > t.Above {
-			flat = Price{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CacheWrite1h: t.CacheWrite1h, Peak: p.Peak}
+			flat = Price{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CacheWrite1h: t.CacheWrite1h, CacheWrite12h: t.CacheWrite12h, Peak: p.Peak}
 		}
 	}
 	return flat
@@ -497,22 +525,37 @@ func (p Price) OneHour() float64 {
 	return p.CacheWrite
 }
 
+// TwelveHour is what a 12-hour cache write costs at this flat price: the
+// price given, else the 30-minute one (a GPT model's is given,
+// TwelveHourFor).
+func (p Price) TwelveHour() float64 {
+	if p.CacheWrite12h > 0 {
+		return p.CacheWrite12h
+	}
+	return p.CacheWrite
+}
+
 // Cost of a call at this price, every cache write a 5-minute one.
 // Reasoning tokens are billed as output by every vendor, and are already
 // inside the output count.
 func (p Price) Cost(input, output, cacheRead, cacheWrite int) float64 {
-	return p.CostSplit(input, output, cacheRead, cacheWrite, 0)
+	return p.CostSplit(input, output, cacheRead, cacheWrite, 0, 0)
 }
 
 // CostSplit is Cost where cacheWrite1h of the cacheWrite tokens were
-// written for an hour, billed at that price, and the rest for 5 minutes.
+// written for an hour, billed at that price, and cacheWrite12h — of the
+// writes left after those — for twelve hours, billed at that price (#9784):
+// each bucket at its price, the rest of the writes for 5 minutes. A bucket
+// never over the writes left for it: a record's counts are cut to the
+// aggregate's.
 // The whole call is billed at the tier its input reaches.
-func (p Price) CostSplit(input, output, cacheRead, cacheWrite, cacheWrite1h int) float64 {
+func (p Price) CostSplit(input, output, cacheRead, cacheWrite, cacheWrite1h, cacheWrite12h int) float64 {
 	cacheWrite1h = min(max(cacheWrite1h, 0), max(cacheWrite, 0))
+	cacheWrite12h = min(max(cacheWrite12h, 0), max(cacheWrite-cacheWrite1h, 0))
 	f := p.At(input + cacheRead + cacheWrite)
 	return (float64(input)*f.Input + float64(output)*f.Output +
-		float64(cacheRead)*f.CacheRead + float64(cacheWrite-cacheWrite1h)*f.CacheWrite +
-		float64(cacheWrite1h)*f.OneHour()) / 1e6
+		float64(cacheRead)*f.CacheRead + float64(cacheWrite-cacheWrite1h-cacheWrite12h)*f.CacheWrite +
+		float64(cacheWrite1h)*f.OneHour() + float64(cacheWrite12h)*f.TwelveHour()) / 1e6
 }
 
 type mdProvider struct {
@@ -938,6 +981,7 @@ func loadGen() (map[string]mdProvider, int) {
 								canonical[bareID(x.Canonical)] = true
 							}
 							OneHourFor(id, x.Cost)
+							TwelveHourFor(id, x.Cost)
 							vote(bareID(id), id, pid, x)
 						}
 					}
@@ -1247,14 +1291,18 @@ func TierPrice(std Price, model, tier string, at time.Time) (Price, bool) {
 				}
 				return mode / base
 			}
-			at := Price{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Peak: std.Peak}
+			at := Price{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, CacheWrite12h: c.CacheWrite12h, Peak: std.Peak}
 			if at.CacheWrite1h == 0 {
 				at.CacheWrite1h = std.CacheWrite1h * ratio(c.CacheWrite, std.CacheWrite)
+			}
+			if at.CacheWrite12h == 0 {
+				at.CacheWrite12h = std.CacheWrite12h * ratio(c.CacheWrite, std.CacheWrite)
 			}
 			for _, t := range std.Tiers {
 				at.Tiers = append(at.Tiers, Tier{Above: t.Above, Input: t.Input * ratio(c.Input, std.Input), Output: t.Output * ratio(c.Output, std.Output),
 					CacheRead: t.CacheRead * ratio(c.CacheRead, std.CacheRead), CacheWrite: t.CacheWrite * ratio(c.CacheWrite, std.CacheWrite),
-					CacheWrite1h: t.CacheWrite1h * ratio(c.CacheWrite, std.CacheWrite)})
+					CacheWrite1h:  t.CacheWrite1h * ratio(c.CacheWrite, std.CacheWrite),
+					CacheWrite12h: t.CacheWrite12h * ratio(c.CacheWrite, std.CacheWrite)})
 			}
 			return at, true
 		}

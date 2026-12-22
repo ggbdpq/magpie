@@ -2273,6 +2273,14 @@ type rUsage struct {
 		CachedTokens int `json:"cached_tokens"`
 		// what was written to the cache, which Codex reads too (#589)
 		CacheWriteTokens int `json:"cache_write_tokens"`
+		// the writes by their TTL, which OpenAI's Responses API says when it
+		// wrote any: a write kept twelve hours bills at 2.5× input where a
+		// 30-minute one is 1.25× (#9784). The aggregate beside it counts
+		// them both; the 30-minute ones ride it.
+		CacheWriteTokensDetails struct {
+			TTL30m int `json:"ttl_30m_tokens"`
+			TTL12h int `json:"ttl_12h_tokens"`
+		} `json:"cache_write_tokens_details"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -2291,11 +2299,14 @@ type rUsage struct {
 }
 
 // usage: input_tokens is the whole prompt, what was read from the cache and
-// what was written to it among it.
+// what was written to it among it. Of the writes, those the reply said were
+// kept twelve hours are kept apart (CacheWrite12h): they bill at another
+// price than the 30-minute ones (#9784).
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
 	out := Usage{Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
-		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens, Counted: quotaModel(u.Quota)}
+		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens, Counted: quotaModel(u.Quota),
+		CacheWrite12h: max(d.CacheWriteTokensDetails.TTL12h, 0)}
 	if md := u.MagpieDeferred; md != nil && md.InputTokens+md.OutputTokens > 0 {
 		out.Deferred = &Usage{Input: max(md.InputTokens-md.CachedTokens-md.CacheWriteTokens, 0), Output: md.OutputTokens,
 			CacheRead: md.CachedTokens, CacheWrite: md.CacheWriteTokens}

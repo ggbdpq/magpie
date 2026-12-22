@@ -625,6 +625,7 @@ func anyModelPrice(ref string, rest []string) error {
 	if len(rest) == 0 {
 		if pr, ok := statedPrice(settings.Load().ModelPrices, key); ok {
 			catalog.OneHourFor(strings.TrimPrefix(key, settings.AnyProvider), &pr)
+			catalog.TwelveHourFor(strings.TrimPrefix(key, settings.AnyProvider), &pr)
 			fmt.Println(bold.Render(perMillion(pr)), muted.Render("· "+key))
 			for _, l := range priceDetail(pr) {
 				fmt.Println(faint.Render(l))

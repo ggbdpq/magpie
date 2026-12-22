@@ -88,6 +88,12 @@ type Record struct {
 	// kept has none: all its writes are counted as 5-minute ones, as they
 	// were.
 	CacheWrite1h int `json:"cache_write_1h,omitempty"`
+	// CacheWrite12h is how many of CacheWrite were written to be kept for
+	// twelve hours (OpenAI's Responses TTL, billed at 2.5× input where 30
+	// minutes' is 1.25×; #9784); the rest were for 30 minutes. A record from
+	// before it was kept has none: all its writes are counted as 30-minute
+	// ones, as they were.
+	CacheWrite12h int `json:"cache_write_12h,omitempty"`
 	// CacheUnknown: the vendor counted no cache tokens for this call (a
 	// plugin's magpie_cache_unknown: Kiro caches but tells only credits),
 	// so its CacheRead of 0 is not a miss. A hit rate leaves its prompt
@@ -619,7 +625,7 @@ func (r Record) CostAt(p catalog.Price) float64 {
 	if r.OwnCost != nil {
 		return *r.OwnCost // a reported call's own cost (#1874)
 	}
-	return p.In(r.Time).CostSplit(r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h)
+	return p.In(r.Time).CostSplit(r.Input, r.Output, r.CacheRead, r.CacheWrite, r.CacheWrite1h, r.CacheWrite12h)
 }
 
 // Totals is a sum of calls.
@@ -642,6 +648,8 @@ type Totals struct {
 	CacheWrite int `json:"cache_write"`
 	// CacheWrite1h is how many of CacheWrite were 1-hour writes
 	CacheWrite1h int `json:"cache_write_1h,omitempty"`
+	// CacheWrite12h is how many of CacheWrite were 12-hour writes
+	CacheWrite12h int `json:"cache_write_12h,omitempty"`
 	// CacheUnknown is how many of the prompt's tokens (Input, CacheRead
 	// and CacheWrite) were of calls whose vendor counted no cache
 	// (Record.CacheUnknown), CacheUnknownCalls how many calls they were:
@@ -1027,6 +1035,7 @@ func (t *Totals) addFrom(row Row, price *catalog.Price) {
 	t.CacheRead += r.CacheRead
 	t.CacheWrite += r.CacheWrite
 	t.CacheWrite1h += r.CacheWrite1h
+	t.CacheWrite12h += r.CacheWrite12h
 	t.countCache(r)
 	t.Reasoning += r.Reasoning
 	t.addBytes(&r)

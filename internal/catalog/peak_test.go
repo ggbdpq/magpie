@@ -134,11 +134,11 @@ func TestPriceIn(t *testing.T) {
 		if got := other.In(tm); !got.Same(other) {
 			t.Errorf("%v: %+v, want %+v", tm, got, other)
 		}
-		if a, b := other.In(tm).CostSplit(1000, 1000, 1000, 1000, 0), other.CostSplit(1000, 1000, 1000, 1000, 0); a != b {
+		if a, b := other.In(tm).CostSplit(1000, 1000, 1000, 1000, 0, 0), other.CostSplit(1000, 1000, 1000, 1000, 0, 0); a != b {
 			t.Errorf("%v: cost %v, want %v", tm, a, b)
 		}
 	}
-	if a, b := flash.In(peak).CostSplit(1e6, 1e6, 0, 0, 0), flash.In(off).CostSplit(1e6, 1e6, 0, 0, 0); a != 2*b {
+	if a, b := flash.In(peak).CostSplit(1e6, 1e6, 0, 0, 0, 0), flash.In(off).CostSplit(1e6, 1e6, 0, 0, 0, 0); a != 2*b {
 		t.Errorf("peak cost %v, off-peak %v: want twice", a, b)
 	}
 }

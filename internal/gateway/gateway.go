@@ -13426,7 +13426,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	// a Chat reply that said nothing and never gave a finish_reason — or only
 	// reasoned with counted usage and stopped cleanly (#7446) — is empty too,
 	// as streamTranslated has it (28b8244d4)
-	if (empty || repliesCounted(actual) && uncounted(col.res.Usage) || cutVoidAt(actual) && col.res.Stop == "" || chatThoughtEmpty(actual, tail.thought, tail.hasUsage, col.res.Stop)) && !saidAnything(col.res.Parts) && answersNothing(col.res.Stop) {
+	if (empty || repliesCounted(actual) && uncounted(col.res.Usage) || cutVoidAt(actual) && col.res.Stop == "" || chatThoughtEmpty(actual, tail.thought, tail.hasUsage, col.res.Stop) || responsesThoughtEmpty(actual, spent)) && !saidAnything(col.res.Parts) && answersNothing(col.res.Stop) {
 		msg := emptyReplyFailed(p.Name, col.res.Usage)
 		return writeError(w, from, 502, msg), msg
 	}
@@ -13490,7 +13490,9 @@ func emptyReplyFailed(name string, u Usage) string {
 // no usage, and the agent's run stopped mid-task (#667). Gemini CLI takes
 // such a stream for an invalid one and asks again. Claude ending a turn
 // with nothing after a tool's result is its answer, so no other
-// protocol's is.
+// protocol's is; a Responses one that counted tokens and gave no output
+// stays whole too (#2086). One that reasoned and said nothing is
+// responsesThoughtEmpty's.
 func emptyFails(proto provider.Protocol) bool {
 	return proto == provider.CodeAssist || proto == provider.Gemini
 }
@@ -13530,6 +13532,20 @@ func answersNothing(stop string) bool {
 // reply. Replies that reasoned without counting usage stay #6712's rule.
 func chatThoughtEmpty(proto provider.Protocol, thought, hasUsage bool, stop string) bool {
 	return proto == provider.Chat && thought && hasUsage && endsEmptyChat(stop) && answersNothing(stop)
+}
+
+// responsesThoughtEmpty tells whether a Responses reply that reasoned,
+// counted its tokens and stopped cleanly yet said nothing is an empty
+// reply (#6407): a turn that ended on reasoning alone went to a Chat
+// client as content:"" with finish_reason "stop", HTTP 200, and the
+// client asked the whole turn again, the same prompt billed each time,
+// until it gave up ("Sorry, no response was returned"). The reasoned Chat
+// reply that stops cleanly is one too (chatThoughtEmpty, #7446); reasoned
+// is the caller's `spent`, a reasoning event spent some of the reply's
+// tokens, and the caller has already said nothing was. A reply with no
+// output at all keeps #2086's rule: counted and still whole.
+func responsesThoughtEmpty(proto provider.Protocol, reasoned bool) bool {
+	return proto == provider.Responses && reasoned
 }
 
 // cutVoidTokens is a short probe's worth of output tokens. A reply capped

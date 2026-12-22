@@ -57,6 +57,19 @@ func emptyRetries(w http.ResponseWriter, ctx context.Context) int {
 	return streamRetries
 }
 
+// theHoldLetsItGo tells whether the hold fails this try's empty reply over
+// by itself: a routing group's next member stands behind it (emptyFails)
+// and the agent has had none of the reply, not even its reasoning (spoke),
+// so the hold's empty end (eventEmptyEnd) ends the try for the group's
+// next member, asked of each member once (#6712, #7446). Asked again here,
+// the guard would have the upstream twice for one member's turn. A group's
+// last member's reply ends as it came, and a lone provider's goes on to
+// the guard (#6407).
+func theHoldLetsItGo(w http.ResponseWriter, ctx context.Context) bool {
+	h, ok := w.(*holdWriter)
+	return ok && !h.spoke && inGroupTry(ctx)
+}
+
 // emptyAccounts is how many accounts of one model may answer a request
 // with a reply that said nothing before the rest of its accounts aren't
 // asked: the same conversation ends empty on whichever account it is sent
@@ -852,7 +865,8 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			if held != nil {
 				held()
 			}
-			if (empty || counts && uncounted(this) || voids && stop == "" || chatThoughtEmpty(actual, tail.thought, tail.hasUsage, stop)) && !said && answersNothing(stop) {
+			if (empty || counts && uncounted(this) || voids && stop == "" || chatThoughtEmpty(actual, tail.thought, tail.hasUsage, stop)) && !said && answersNothing(stop) ||
+				responsesThoughtEmpty(actual, spent) && !said && answersNothing(stop) && !theHoldLetsItGo(w, r.Context()) {
 				if empties < emptyRetries(w, r.Context()) && r.Context().Err() == nil && !p.PassesErrors() {
 					// asked again here first, for the agent to have the
 					// answer rather than the error: Gemini on a long

@@ -2199,11 +2199,18 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		remote.Plugins = &kept
 	}
 	merged := remote
-	// the server's file as the last sync left it, for joining providers
-	// changed on both sides
+	// the server's file as the last sync left it, for joining providers or
+	// settings changed on both sides
 	base, joinable := backup.Bundle{}, false
+	var joinParts []string
 	if !first && L["providers"] != R["providers"] && L["providers"] != st.Local["providers"] && R["providers"] != st.Remote["providers"] {
-		base, joinable = lastSeen(c, st, prev)
+		joinParts = append(joinParts, "providers")
+	}
+	if !first && L["settings"] != R["settings"] && L["settings"] != st.Local["settings"] && R["settings"] != st.Remote["settings"] {
+		joinParts = append(joinParts, "settings")
+	}
+	if len(joinParts) > 0 {
+		base, joinable = lastSeen(c, st, prev, joinParts...)
 	}
 	var bringIn, here, there []string
 	for _, p := range c.parts() {
@@ -2281,6 +2288,25 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 			keepServersOwn(&merged, remote, keep, p)
 			if j.fromThere {
 				remote = withProvidersOf(remote, merged)
+				bringIn = append(bringIn, p)
+			}
+			if j.lostHere {
+				here = append(here, p)
+			}
+			if j.lostThere {
+				there = append(there, p)
+			}
+		case lc && rc && p == "settings" && !again && joinable:
+			// both: joined key by key against the server's file as the
+			// last sync left it, each side's change kept, the newer
+			// change over the older when both touched one key (#8844: a
+			// key absent on one machine is not a deletion — a false
+			// default is left out of settings.json) (join.go)
+			j := joinSettings(base, local, remote, changed(p, c.Keys).After(remote.Created))
+			take(&merged, j.mix, p)
+			keepServersOwn(&merged, remote, keep, p)
+			if j.fromThere {
+				remote = withSettingsOf(remote, merged)
 				bringIn = append(bringIn, p)
 			}
 			if j.lostHere {

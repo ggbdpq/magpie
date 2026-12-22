@@ -272,14 +272,20 @@ func sameJSON(a, b any) bool {
 // lastSeen is the server's file as the last sync left it: what a part
 // changed on both sides is joined against. False when it isn't kept, or
 // isn't the file the state's hashes are of (a blind write went over it).
-func lastSeen(c Config, st *state, prev map[string]bool) (backup.Bundle, bool) {
+func lastSeen(c Config, st *state, prev map[string]bool, parts ...string) (backup.Bundle, bool) {
 	data := cached(st.Sum)
 	if data == nil || st.Remote == nil {
 		return backup.Bundle{}, false
 	}
 	b, err := backup.Open(data, c.Passphrase)
-	if err != nil || hashesOwn(b, prev)["providers"] != st.Remote["providers"] {
+	if err != nil {
 		return backup.Bundle{}, false
+	}
+	h := hashesOwn(b, prev)
+	for _, p := range parts {
+		if h[p] != st.Remote[p] {
+			return backup.Bundle{}, false
+		}
 	}
 	return b, true
 }
@@ -292,4 +298,202 @@ func withProvidersOf(b, from backup.Bundle) backup.Bundle {
 	b.AutoGroups = from.AutoGroups
 	b.ProvidersKeys, b.Keys = from.ProvidersKeys, b.Keys || providersKeys(from)
 	return b
+}
+
+// withSettingsOf is b with from's settings part, keys marker included:
+// what a join brings in here.
+func withSettingsOf(b, from backup.Bundle) backup.Bundle {
+	b.Settings, b.GatewayKeys, b.AccountGroups = from.Settings, from.GatewayKeys, from.AccountGroups
+	b.SettingsKeys = from.SettingsKeys
+	b.Keys = b.Keys || from.Keys || (from.SettingsKeys != nil && *from.SettingsKeys)
+	return b
+}
+
+// settingsCredentials are the settings.json keys a bundle sent without its
+// keys never carries (backup.Collect strips them): a side that sent none
+// cannot have changed them, so its missing ones are no deletion and no
+// value there — the keyed side's stand, as take keeps the server's for
+// such an upload. A keyed side's absent one is a clearing, and goes to
+// the others as one.
+var settingsCredentials = map[string]bool{
+	"lanKey": true, "lanKeyId": true, "githubToken": true, "barkKey": true,
+	"telegramToken": true, "telegramChat": true, "discordWebhook": true,
+	"pushoverToken": true, "pushoverUser": true,
+	"dingtalkWebhook": true, "dingtalkSecret": true,
+}
+
+// joinSettings joins the settings part changed on both sides key by key
+// against the server's file as the last sync left it (base), as providers
+// are joined item by item (#8844): a key one side alone changed is that
+// side's, one both changed the newer side's, and one neither changed
+// stands. Absence counts as a change only against a base that had the
+// key: a false default is left out of settings.json, so a machine that
+// never turned a switch on does not delete one turned on elsewhere, while
+// its explicit return to the default still goes to the others as the
+// deletion it is. The named key store and the account groups are not keys
+// of their own: the newer side's go whole, as they always did. When a
+// side holds no settings of its own, or its keys can't be read as them,
+// the settings go whole to the newer side, as without a base.
+func joinSettings(base, local, remote backup.Bundle, newer bool) joined {
+	j := joined{mix: local}
+	lk := local.Keys || (local.SettingsKeys != nil && *local.SettingsKeys)
+	rk := remote.Keys || (remote.SettingsKeys != nil && *remote.SettingsKeys)
+	// the named key store and the account groups go whole with the part's
+	// newer side
+	if newer {
+		j.mix.GatewayKeys, j.mix.AccountGroups = local.GatewayKeys, local.AccountGroups
+	} else {
+		if !sameJSON(local.GatewayKeys, remote.GatewayKeys) || !sameJSON(local.AccountGroups, remote.AccountGroups) {
+			j.fromThere = true
+		}
+		j.mix.GatewayKeys, j.mix.AccountGroups = remote.GatewayKeys, remote.AccountGroups
+	}
+	whole := func() {
+		if !newer {
+			if remote.Settings != nil && !sameJSON(local.Settings, remote.Settings) {
+				j.fromThere = true
+			}
+			j.mix.Settings = remote.Settings
+		}
+	}
+	if local.Settings == nil || remote.Settings == nil {
+		whole()
+		return j
+	}
+	bm := map[string]json.RawMessage{}
+	if base.Settings != nil {
+		bm, _ = settingsKeys(*base.Settings)
+	}
+	lm, lok := settingsKeys(*local.Settings)
+	rm, rok := settingsKeys(*remote.Settings)
+	if !lok || !rok {
+		whole()
+		return j
+	}
+	// the collector's headers are credentials of the endpoint they were
+	// sent with: a side sent without keys is read without them, its
+	// endpoint alone
+	nb, nl, nr := bm, lm, rm
+	if !lk || !rk {
+		nb, nl, nr = otelWithoutHeaders(bm), otelWithoutHeaders(lm), otelWithoutHeaders(rm)
+	}
+	out := make(map[string]json.RawMessage, len(lm)+len(rm))
+	seen := map[string]bool{}
+	for _, m := range []map[string]json.RawMessage{bm, lm, rm} {
+		for k := range m {
+			seen[k] = true
+		}
+	}
+	for k := range seen {
+		lv, lhas := lm[k] // absent: no value and no say
+		rv, rhas := rm[k]
+		var lc, rc bool
+		switch {
+		case k == "otel" && (!lk || !rk):
+			lc, rc = settingsKeyChanged(nb, nl, k), settingsKeyChanged(nb, nr, k)
+		case settingsCredentials[k]:
+			// a side sent without its keys cannot have changed its
+			// credentials: its missing ones are no deletion there
+			lc, rc = lk && settingsKeyChanged(bm, lm, k), rk && settingsKeyChanged(bm, rm, k)
+		default:
+			lc, rc = settingsKeyChanged(bm, lm, k), settingsKeyChanged(bm, rm, k)
+		}
+		fromThere := false
+		switch {
+		case lc && rc && lhas == rhas && (!lhas || bytes.Equal(lv, rv)):
+			if lhas { // both changed to the same: take it once
+				out[k] = lv
+			}
+		case lc && rc && newer:
+			if lhas {
+				out[k] = lv
+			}
+			j.lostThere = true
+		case lc && rc:
+			if rhas {
+				out[k] = rv
+			}
+			j.lostHere = true
+			fromThere = true
+		case rc:
+			if rhas {
+				out[k] = rv
+			}
+			fromThere = true
+		case settingsCredentials[k] && !lk && rk:
+			// this side sent no credentials: the other side's stand
+			if rhas {
+				out[k] = rv
+			}
+			fromThere = true
+		default:
+			if lhas {
+				out[k] = lv
+			}
+		}
+		if fromThere && (lhas != rhas || lhas && !bytes.Equal(lv, rv)) {
+			j.fromThere = true
+		}
+	}
+	data, err := json.Marshal(out)
+	if err == nil {
+		var s settings.Settings
+		if err = json.Unmarshal(data, &s); err == nil {
+			j.mix.Settings = &s
+			return j
+		}
+	}
+	// the joined keys don't read back as settings: the newer side's go
+	// whole, as without a base
+	whole()
+	return j
+}
+
+// settingsKeys is s as its JSON keys: what joining the settings part key
+// by key compares. False when they can't be had.
+func settingsKeys(s settings.Settings) (map[string]json.RawMessage, bool) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, false
+	}
+	m := map[string]json.RawMessage{}
+	if json.Unmarshal(data, &m) != nil {
+		return nil, false
+	}
+	return m, true
+}
+
+// settingsKeyChanged is whether m's value of a settings.json key differs
+// from the base's, absence counted: a key gone is a change when the base
+// had it, never on its own.
+func settingsKeyChanged(bm, m map[string]json.RawMessage, k string) bool {
+	bv, bok := bm[k]
+	mv, mok := m[k]
+	if bok != mok {
+		return true
+	}
+	return bok && !bytes.Equal(bv, mv)
+}
+
+// otelWithoutHeaders is m with the collector's headers taken out of its
+// otel key, its fields read as keys to compare by: what a bundle sent
+// without its keys says of the collector, its endpoint alone — the
+// headers' key goes with the server it was sent to (take's).
+func otelWithoutHeaders(m map[string]json.RawMessage) map[string]json.RawMessage {
+	v, ok := m["otel"]
+	if !ok {
+		return m
+	}
+	var o map[string]json.RawMessage
+	if json.Unmarshal(v, &o) != nil {
+		return m
+	}
+	delete(o, "headers")
+	w, err := json.Marshal(o)
+	if err != nil {
+		return m
+	}
+	out := maps.Clone(m)
+	out["otel"] = w
+	return out
 }

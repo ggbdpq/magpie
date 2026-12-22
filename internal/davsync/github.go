@@ -69,6 +69,13 @@ func commitAs(c Config) (map[string]string, error) {
 // largest body seen accepted.
 const githubPart = 16 << 20
 
+// githubSlowWrite is how long a write may take before a 401 from it is
+// checked against the token. GitHub drops an upload still in flight after
+// about a minute and answers 401 Bad credentials to the body it dropped
+// (issue 11025): on an uplink slower than a 16 MiB part per minute every
+// part fails, and the error reads as a dead token.
+var githubSlowWrite = time.Minute
+
 // githubSplit names a backup sent in parts. Its file at the backup's path
 // is a short list of the parts, each a blob in a folder beside it, all in
 // the one commit; the list's own blob SHA is the version, and it names
@@ -238,6 +245,34 @@ func githubError(res *http.Response) error {
 		return errors.New("GitHub could not find the repository or branch (HTTP 404): check the name and the token's repository access")
 	}
 	return fmt.Errorf("GitHub sync: HTTP %d: %s", res.StatusCode, e.Message)
+}
+
+// tokenWorks answers whether the sync token still opens the repository, by
+// the same cheap read prepare makes. A token GitHub has expired or revoked
+// answers 401 here too; an upload it dropped (issue 11025) leaves the
+// token working. It sends directly, without prepare, so a failure's
+// attribution never moves the sync's state.
+func (g *github) tokenWorks(ctx context.Context) bool {
+	res, err := g.send(ctx, http.MethodGet, "", nil, "application/vnd.github+json", "")
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
+// writeError judges a failed write that sent a body of size and took to
+// send. A 401 a long upload earned is checked against the token: GitHub
+// answers 401 Bad credentials to an upload it dropped after about a minute
+// (issue 11025), and a token that still opens the repository is not the
+// problem, the uplink is too slow for the part. A fast 401, and a token
+// the repository refuses, keep the token error.
+func (g *github) writeError(ctx context.Context, res *http.Response, took time.Duration, size int) error {
+	if res.StatusCode == http.StatusUnauthorized && took >= githubSlowWrite && g.tokenWorks(ctx) {
+		return fmt.Errorf("GitHub dropped the upload after %s (HTTP 401): the uplink is too slow for a %.1f MiB part, and the sync token itself still works",
+			took.Round(time.Second), float64(size)/(1<<20))
+	}
+	return githubError(res)
 }
 
 // prepare distinguishes a missing file from an inaccessible repository or
@@ -576,10 +611,11 @@ func (g *github) gitCommit(ctx context.Context, name string, writes []githubWrit
 			SHA string `json:"sha"`
 		}
 		in := map[string]string{"content": base64.StdEncoding.EncodeToString(w.data), "encoding": "base64"}
+		start := time.Now()
 		if res, err := g.githubJSON(ctx, http.MethodPost, "git/blobs", in, &out); err != nil {
 			return version{}, err
 		} else if res != nil {
-			return version{}, githubError(res)
+			return version{}, g.writeError(ctx, res, time.Since(start), len(w.data))
 		}
 		if out.SHA != w.sha {
 			return version{}, errors.New("GitHub stored a different blob than the one sent")
@@ -768,6 +804,7 @@ func (g *github) contents(ctx context.Context, name string, data []byte, sha str
 	if err != nil {
 		return version{}, err
 	}
+	start := time.Now()
 	res, err := g.send(ctx, method, "contents/"+g.at(name), body, "application/vnd.github+json", "")
 	if err != nil {
 		return version{}, err
@@ -792,6 +829,9 @@ func (g *github) contents(ctx context.Context, name string, data []byte, sha str
 		res.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
+		if method == http.MethodPut {
+			return version{}, g.writeError(ctx, res, time.Since(start), len(data))
+		}
 		return version{}, githubError(res)
 	}
 	var out struct{ Content *githubContent }

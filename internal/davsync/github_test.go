@@ -50,6 +50,18 @@ type githubFixture struct {
 	// with 422 "Sorry, your input was too large to process" (Discord),
 	// and took a 19 MB file's Contents PUT (about 25 MB of body).
 	blobLimit int
+	// uploadDrop, when set, is what an upload (a blob POST, a contents
+	// PUT) answers after uploadDelay: GitHub drops an upload still in
+	// flight and answers 401 Bad credentials to the body it dropped
+	// (issue 11025).
+	uploadDrop  int
+	uploadDelay time.Duration
+	// repoGet counts GET /repos/alice/private; repoRefuse, when set, is
+	// what it answers from the repoRefuseAfter+1-th on: a token revoked
+	// while a part is still uploading.
+	repoGet         int
+	repoRefuse      int
+	repoRefuseAfter int
 	// biggestBlob is the largest blob a POST sent.
 	biggestBlob int
 	// beforeRef runs, under the lock, before a ref update is judged: a
@@ -210,6 +222,11 @@ func (f *githubFixture) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	base := "/repos/alice/private"
 	if r.URL.Path == base {
+		f.repoGet++
+		if f.repoRefuse != 0 && f.repoGet > f.repoRefuseAfter {
+			fail(f.repoRefuse, "Bad credentials")
+			return
+		}
 		send(200, map[string]any{"default_branch": f.defaultBranch, "private": !f.public})
 		return
 	}
@@ -330,6 +347,13 @@ func (f *githubFixture) serve(w http.ResponseWriter, r *http.Request) {
 		send(200, map[string]any{"content": nil})
 		return
 	}
+	if r.Method == http.MethodPut && f.uploadDelay != 0 {
+		time.Sleep(f.uploadDelay)
+	}
+	if r.Method == http.MethodPut && f.uploadDrop != 0 {
+		fail(f.uploadDrop, "Bad credentials")
+		return
+	}
 	b, err := base64.StdEncoding.DecodeString(in.Content)
 	if err != nil || r.Method != http.MethodPut {
 		fail(422, "Invalid content")
@@ -366,6 +390,13 @@ func (f *githubFixture) serveGit(w http.ResponseWriter, r *http.Request, base st
 	}
 	switch {
 	case rest == "blobs" && r.Method == http.MethodPost:
+		if f.uploadDelay != 0 {
+			time.Sleep(f.uploadDelay)
+		}
+		if f.uploadDrop != 0 {
+			fail(f.uploadDrop, "Bad credentials")
+			return true
+		}
 		var in struct{ Content, Encoding string }
 		json.NewDecoder(r.Body).Decode(&in)
 		b, err := base64.StdEncoding.DecodeString(in.Content)

@@ -13177,6 +13177,14 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		request.Advisor = advisorNamed(r, request.Advisor)
 	}
 	upstream := provider.UpstreamNameIn(wiresOf(r.Context()), p.ID, model)
+	// magpie's advisor goes deferred only where the upstream loads
+	// deferred blocks, a Claude model's Messages (#9906): a vendor's
+	// Messages endpoint takes the request and never loads it, so the model
+	// was never offered the advisor and never called it (#11163). There it
+	// goes as a regular tool, as every other API's build has it.
+	if request.advisorDeferred && !anthropicModel.MatchString(upstream) {
+		request.advisorDeferred = false
+	}
 	if request.WebSearch && !magpieSearches(r.Context(), p) {
 		// an API on which the provider searches by itself comes first;
 		// without one, its model is given magpie's search. A searcher

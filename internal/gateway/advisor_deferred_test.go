@@ -322,3 +322,52 @@ func TestInlineDefinitionsReachOtherAPIs(t *testing.T) {
 		}
 	}
 }
+
+// A vendor's Messages endpoint takes a deferred tool and never loads it: it
+// answers 200 and offers the model nothing, so magpie's advisor, carried
+// deferred from Claude Code's own (#9906), was never offered and never
+// called — before #9906 the turn was flattened and the advisor went as a
+// regular tool, as every other API's build still has it. On a vendor's
+// Messages upstream it goes as a regular tool again, while the rest of
+// Claude Code's markup still goes as sent (#11163).
+func TestAdvisorRunHereFlattenedForVendorMessages(t *testing.T) {
+	fresh(t)
+	u, url := newBillingUpstream(t)
+	for _, p := range []provider.Provider{
+		{ID: "vendor", Name: "Vendor", Key: "k", Anthropic: url, Models: []string{"glm-5.4"}},
+		{ID: "other", Name: "Other", Key: "k", Anthropic: url, Models: []string{"claude-opus-5-5"}},
+	} {
+		if err := provider.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, after := advisorLoadTurns(t, "vendor/glm-5.4", "other/claude-opus-5-5")
+	claudeCodeSends(t, after)
+	b := u.last(t)
+	// run by magpie: its own advisor tool, none of Anthropic's
+	for _, tl := range gjson.Get(b, "tools").Array() {
+		if strings.HasPrefix(tl.Get("type").String(), "advisor_") {
+			t.Fatalf("the advisor went to the vendor, not run by magpie: %s", tl.Raw)
+		}
+	}
+	if !gjson.Get(b, `tools.#(name=="advisor")`).Exists() {
+		t.Fatalf("no advisor tool of magpie's: %s", gjson.Get(b, "tools").Raw)
+	}
+	// deferred, the vendor never loads it and the model is never offered
+	// the advisor
+	if gjson.Get(b, `tools.#(name=="advisor").defer_loading`).Bool() {
+		t.Fatalf("magpie's advisor went deferred to a vendor's Messages endpoint: %s", gjson.Get(b, "tools").Raw)
+	}
+	// the rest of Claude Code's markup still goes as sent (#9906)
+	for _, c := range []struct{ what, path string }{
+		{"WebFetch deferred", `tools.#(name=="WebFetch").defer_loading`},
+		{"the DeferredToolPlaceholder", `tools.#(name=="DeferredToolPlaceholder").defer_loading`},
+	} {
+		if !gjson.Get(b, c.path).Bool() {
+			t.Errorf("%s: missing from %s", c.what, gjson.Get(b, "tools").Raw)
+		}
+	}
+	if !strings.Contains(b, `{"type":"tool_reference","tool_name":"WebFetch"}`) || strings.Contains(b, toolLoadedText("WebFetch")) {
+		t.Errorf("ToolSearch's tool_reference not as sent: %s", gjson.Get(b, "messages").Raw)
+	}
+}

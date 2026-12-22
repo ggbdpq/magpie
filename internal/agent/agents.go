@@ -1225,12 +1225,60 @@ func piModelJSON(m catalog.Model, gw string, native bool) map[string]any {
 // until Pi gave up (我只会玩单机 on Discord). A model on Responses only as
 // the user picked it for the provider (Claude, GLM) isn't: its custom
 // tool would be translated back into the same function anyway.
+//
+// A model pi-ai's catalog has verified to take developer or system
+// messages after the conversation has started is told
+// supportsMidConvoSystemMessages as well, as that catalog tells it. With
+// the flag off Pi replays every system message into the leading one, so
+// a section an extension adds on one turn and omits on the next changes
+// that message under reasoning items already returned, and OpenAI drops
+// every one of them with prefix_mismatch — 23 items on one turn, cache
+// reads 151,308 tokens to 0 (#11047). With it on the update goes in
+// conversation order and the leading message, the cached prefix, holds.
+// A model pi-ai hasn't verified keeps the replay: one that turns a
+// mid-conversation developer message away would fail the turn instead.
 func piResponsesCompat(m catalog.Model) map[string]any {
 	c := map[string]any{"supportsStrictMode": true}
 	if slices.Contains(m.APIs, string(provider.Responses)) {
 		c["supportsOpenAIGrammarTools"] = true
+		if slices.Contains(piMidConvoSystemMessages, piBareModelID(m.ID)) {
+			c["supportsMidConvoSystemMessages"] = true
+		}
 	}
 	return c
+}
+
+// piMidConvoSystemMessages are the models pi-ai's catalog says take
+// developer or system messages after the conversation has started
+// (catalog/families/openai.ts, OPENAI_MID_CONVO_MODEL_IDS): one of
+// piResponsesCompat's flags. A model past the list, and one pi-ai adds
+// to it later, keeps the replay until the list says it.
+var piMidConvoSystemMessages = []string{
+	"gpt-5.4",
+	"gpt-5.4-mini",
+	"gpt-5.4-pro",
+	"gpt-5.5",
+	"gpt-5.6-luna",
+	"gpt-5.6-sol",
+	"gpt-5.6-terra",
+	"gpt-6-astra",
+	"gpt-6-luna",
+	"gpt-6-sol",
+	"gpt-6.1-sol",
+	"gpt-6.1-terra",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+	"gpt-6.3-astra",
+}
+
+// piBareModelID is an id without the maker prefix magpie's catalog ids
+// carry (a ChatGPT account's gpt is codex/gpt-6.3-astra): the bare id
+// piMidConvoSystemMessages names.
+func piBareModelID(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		return id[i+1:]
+	}
+	return id
 }
 
 // piModelOn is piModelJSON for a provider block whose api the user picked

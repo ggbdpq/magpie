@@ -578,6 +578,29 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 			in["agent"].(map[string]any)["base"] = bf.path
 			in["base"] = bf.parsed()
 		}
+		// what the agent's file holds under the merge key now, as its
+		// agent may have written members inside an entry since (#11168:
+		// CodeArts keeps its reasoning effort at a model's options, and
+		// the entry connect rebuilds took it out, since the stash holds
+		// only what magpie wrote over first). connect may carry forward
+		// of a still-listed entry what its agent owns; magpie still
+		// decides which models are in, and one that left goes with its
+		// entry. One merge key only: with more, whose entries these are
+		// would be a guess. None where the file can't be read (gjson
+		// reads on into a file cut short, and one that doesn't parse is
+		// unknown, never its first half's value; edit.SetJSON refuses
+		// such a file, so the sync fails and says why), or the key holds
+		// no object.
+		if len(d.Merge) == 1 {
+			if b, err := edit.Read(f.path); err == nil && (len(b) == 0 || json.Valid(jsonc.ToJSON(b))) {
+				if raw, ok := f.raw(d.Merge[0]); ok {
+					var cur map[string]any
+					if json.Unmarshal([]byte(raw), &cur) == nil && len(cur) > 0 {
+						in["currentModels"] = cur
+					}
+				}
+			}
+		}
 		if !only || ref != "" {
 			in["model"] = model
 		}

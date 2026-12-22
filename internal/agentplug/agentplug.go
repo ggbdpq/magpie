@@ -68,6 +68,12 @@
 // merge names keys whose object connect returns only magpie's members of:
 // each member is written on its own beside the user's, and taken out
 // again when magpie steps out (agy's customModelsConfig.customModels).
+// With one merge key, connect's input also has currentModels, the entries
+// that key holds in the agent's file now: a member the agent wrote inside
+// one since (CodeArts' reasoning effort at a model's options, #11168) is
+// the agent's, and connect may carry it forward into the entry it
+// rebuilds for a model still listed, while magpie still decides which
+// models are in and one that left goes with its entry.
 // effort: true gives its row a field for how hard magpie's models reason,
 // which the gateway asks its requests for (an agent with no setting of
 // its own for it). wsl: true, for an agent that takes a built-in's place

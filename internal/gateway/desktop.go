@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -740,7 +742,14 @@ func loadPicked() {
 	if desktopPicked.from == path {
 		return
 	}
-	b, _ := os.ReadFile(path)
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// the read failed for another reason: none of it is kept, so the
+		// next request reads the file again and, once a temporary failure
+		// clears, the pick comes back instead of the first one listed
+		// staying on until a restart
+		return
+	}
 	desktopPicked.model, desktopPicked.from, desktopPicked.at = strings.TrimSpace(string(b)), path, time.Time{}
 	if fi, err := os.Stat(path); err == nil {
 		desktopPicked.at = fi.ModTime()

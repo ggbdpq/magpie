@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -110,8 +112,13 @@ func scienceTurn(asked string, body []byte) string {
 	sciencePicked.Lock()
 	defer sciencePicked.Unlock()
 	if path := sciencePickedPath(); sciencePicked.from != path {
-		b, _ := os.ReadFile(path)
-		sciencePicked.model, sciencePicked.from = strings.TrimSpace(string(b)), path
+		if b, err := os.ReadFile(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+			sciencePicked.model, sciencePicked.from = strings.TrimSpace(string(b)), path
+		}
+		// a read failed for another reason: none of it is kept, so the
+		// next request reads the file again and, once a temporary failure
+		// clears, the pick comes back instead of the first one listed
+		// staying on until a restart
 	}
 	picked := sciencePicked.model
 	// only a Claude id of its own: an alias from its picker that names no

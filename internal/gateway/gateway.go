@@ -15010,8 +15010,10 @@ func unforced(req *Request) *Request {
 
 // effortLevelsNamed is an error that lists the reasoning levels a model
 // takes, as one refusing "none" does: Command Code's `expected one of
-// "low"|"medium"|"high"|"xhigh"|"max"`.
-var effortLevelsNamed = lazyre.New(`(?i)\blow\b\W+(?:medium|high)\b`)
+// "low"|"medium"|"high"|"xhigh"|"max"`, or a Qwen4 LAN naming them
+// strongest first (`('xhigh', 'high', 'low', 'off')`, #11051), "low"
+// next to a medium or high in either order.
+var effortLevelsNamed = lazyre.New(`(?i)\blow\b\W+(?:medium|high)\b|\b(?:medium|high)\b\W+\blow\b`)
 
 // streamEffortRefused is a held stream's refusal of this off level, not an
 // account failure that happens to name the same levels. Some relays name

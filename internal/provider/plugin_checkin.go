@@ -86,7 +86,7 @@ var pluginCheckinProviders = func() []pluginCheckinProvider {
 		for _, l := range pluginLogins(pp) {
 			acct := l.acct.Key
 			id := pp.ID
-			p.accounts = append(p.accounts, pluginCheckinAcct{User: l.User, On: l.On, key: pluginCheckinKey(id, acct), legacy: pluginCheckinLegacyKey(id, l.acct), card: card,
+			p.accounts = append(p.accounts, pluginCheckinAcct{User: l.User, On: checkinOn(l.Login), key: pluginCheckinKey(id, acct), legacy: pluginCheckinLegacyKey(id, l.acct), card: card,
 				do: func(round context.Context) WorkBuddyCheckin {
 					ctx, cancel := withCheckinBudget(round)
 					defer cancel()

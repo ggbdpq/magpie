@@ -294,7 +294,7 @@ func miniMaxSiteAccounts(site string, pp plugin.Provider) []miniMaxAccount {
 		if uid == "" {
 			uid = str(auths[key]["uid"])
 		}
-		out = append(out, miniMaxAccount{User: l.User, On: l.On, site: site, uid: uid, card: card,
+		out = append(out, miniMaxAccount{User: l.User, On: checkinOn(l.Login), site: site, uid: uid, card: card,
 			via: func(req *http.Request) (*http.Response, error) {
 				h := map[string]string{}
 				for k, vs := range req.Header {

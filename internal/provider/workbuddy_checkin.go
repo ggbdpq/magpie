@@ -652,7 +652,11 @@ func wbPluginAccounts(pp plugin.Provider) []wbAccount {
 	var out []wbAccount
 	for _, l := range pluginLogins(pp) {
 		key := l.acct.Key
-		out = append(out, wbAccount{Login: l.Login, site: wbCN, card: card, creds: wbCreds{UID: str(auths[key]["uid"])},
+		// stopped for a while is still checked in (#9817): the copy, so the
+		// shared sign-in is left as it is
+		lg := l.Login
+		lg.On = checkinOn(lg)
+		out = append(out, wbAccount{Login: lg, site: wbCN, card: card, creds: wbCreds{UID: str(auths[key]["uid"])},
 			via: func(req *http.Request) (*http.Response, error) {
 				h := map[string]string{}
 				for k, vs := range req.Header {

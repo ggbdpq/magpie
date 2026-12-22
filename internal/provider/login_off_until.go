@@ -92,6 +92,13 @@ func offUntilOf(l savedLogin, on bool) *time.Time {
 	return offUntilAt(l.OffUntil)
 }
 
+// checkinOn says whether a daily check-in reaches an account: in use, or
+// stopped for a while (its OffUntil set): it is used again by itself
+// (KeepTimedOffWoken), so its check-in keeps asking for it meanwhile
+// (#9817). Off with no time waits to be turned on again: the user turned
+// it off, and its check-in stays off.
+func checkinOn(l Login) bool { return l.On || l.OffUntil != nil }
+
 // SetLoginOffFor takes an account out of use until the time until, as
 // SetLoginOn(false) does: then it is used again by itself.
 func SetLoginOffFor(agent, user string, until time.Time) error {

@@ -242,7 +242,7 @@ func traeCheckinAccounts() []traeAccount {
 	var out []traeAccount
 	for _, l := range pluginLogins(pp) {
 		key := l.acct.Key
-		out = append(out, traeAccount{User: l.User, On: l.On, uid: str(auths[key]["uid"]), card: card,
+		out = append(out, traeAccount{User: l.User, On: checkinOn(l.Login), uid: str(auths[key]["uid"]), card: card,
 			via: func(req *http.Request) (*http.Response, error) {
 				h := map[string]string{}
 				for k, vs := range req.Header {

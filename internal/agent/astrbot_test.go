@@ -484,3 +484,56 @@ func TestAstrBotSaysAudio(t *testing.T) {
 		}
 	}
 }
+
+// The copy of AstrBot's file is taken by reading the file again, after the
+// read put validated. When that second read fails — AstrBot, or anything
+// else, has the file away in the moment between magpie's two reads of it —
+// magpie stops: it connects nothing, lays no copy down, and the copy it
+// keeps stands, not written over with nothing.
+func TestAstrBotKeepsItsCopyWhenTheFileCantBeReadAgain(t *testing.T) {
+	home, path := astrbotHome(t, astrbotConfig)
+	a := astrbot(home)
+	// only the copy's own read fails: AstrBot's file itself stays readable,
+	// as it is for the reads put validated
+	unreadable := func() {
+		t.Cleanup(func() { astrbotReRead = os.ReadFile })
+		astrbotReRead = func(string) ([]byte, error) { return nil, os.ErrPermission }
+	}
+
+	// a first connect with the file unreadable a second time lays no copy
+	// down and connects nothing
+	unreadable()
+	err := a.Pick("model", "magpie/kimi/k2")
+	if bk, e := os.ReadFile(path + ".before-magpie"); e == nil {
+		t.Fatalf("a copy was laid down without AstrBot's file's bytes:\n%.40q", bk)
+	}
+	if err == nil || !strings.Contains(err.Error(), "read again") {
+		t.Fatalf("the connect went on with AstrBot's file unreadable for its copy: %v", err)
+	}
+
+	// with the file readable again the copy is taken as it is, and it
+	// stands when the file goes unreadable a second time on the next
+	// connect: the connect stops, and neither the copy nor AstrBot's file
+	// is touched
+	astrbotReRead = os.ReadFile
+	if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	if bk, e := os.ReadFile(path + ".before-magpie"); e != nil || !bytes.Equal(bk, []byte(astrbotConfig)) {
+		t.Fatalf("the copy taken: %v\n%.40q", e, bk)
+	}
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	unreadable()
+	err = a.Pick("model", "magpie/kimi/k2")
+	if got, e := os.ReadFile(path); e != nil || !bytes.Equal(got, []byte(astrbotConfig)) {
+		t.Fatalf("AstrBot's file changed on a connect that stopped: %v\n%.40q", e, got)
+	}
+	if bk, e := os.ReadFile(path + ".before-magpie"); e != nil || !bytes.Equal(bk, []byte(astrbotConfig)) {
+		t.Fatalf("the copy magpie kept was written over: %v\n%.40q", e, bk)
+	}
+	if err == nil || !strings.Contains(err.Error(), "read again") {
+		t.Fatalf("the connect went on with AstrBot's file unreadable for its copy: %v", err)
+	}
+}

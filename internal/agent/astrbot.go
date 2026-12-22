@@ -82,6 +82,12 @@ const (
 // astrbotBOM is the byte order mark AstrBot writes its config with.
 var astrbotBOM = []byte("\xef\xbb\xbf")
 
+// astrbotReRead is the copy's read of AstrBot's file, taken again after the
+// read put validated: what goes to cmd_config.json.before-magpie must be
+// the file as it lies on disk then. The tests fail this read to hold magpie
+// to the copy it keeps when the file can't be read a second time.
+var astrbotReRead = os.ReadFile
+
 // astrbotRoot is the folder AstrBot keeps data/ in: ASTRBOT_ROOT, else the
 // desktop app's ~/.astrbot, else a folder `astrbot init` was run in that
 // magpie can know of — the home itself (a .astrbot file there), or ~/astrbot
@@ -229,7 +235,10 @@ func astrbotAt(at place) *Agent {
 			return fmt.Errorf("this AstrBot keeps no provider_sources in %s: update AstrBot to 4.10 or later, start it once, then connect it", path)
 		}
 		if !wired() {
-			b, _ := os.ReadFile(path)
+			b, err := astrbotReRead(path)
+			if err != nil {
+				return fmt.Errorf("AstrBot's %s couldn't be read again for its copy: %w", path, err)
+			}
 			if err := os.WriteFile(backup, b, 0o600); err != nil {
 				return err
 			}

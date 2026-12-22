@@ -40,6 +40,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,7 +92,14 @@ func clineIn(at place) *Agent {
 		}
 		if !stateOnMagpie() {
 			k, _ := edit.GetJSON(secrets, "openAiApiKey")
-			stash(map[string]string{key + "state": clineSnapshot(state), key + "secret": k, key + "stated": "1"})
+			// a state magpie can't read in passing is an error, not an
+			// empty snapshot: restore would take the extension's model
+			// with it (#11140)
+			snap, err := clineSnapshot(state)
+			if err != nil {
+				return err
+			}
+			stash(map[string]string{key + "state": snap, key + "secret": k, key + "stated": "1"})
 		}
 		// the model info a pick leaves is the old model's; magpie's is in
 		// models.json
@@ -336,19 +344,34 @@ func clineEffort(raw string) string {
 var clineStateKeys = []string{"actModeApiProvider", "planModeApiProvider", "actModeOpenAiModelId", "planModeOpenAiModelId",
 	"actModeOpenAiModelInfo", "planModeOpenAiModelInfo", "openAiBaseUrl", "openAiHeaders"}
 
-// clineSnapshot is what path has of clineStateKeys, as a JSON object.
-func clineSnapshot(path string) string {
+// clineSnapshot is what path has of clineStateKeys, as a JSON object. A
+// file that can't be read or parsed is an error, not an empty snapshot:
+// restore takes a snapshot's missing keys out of the state, and an empty
+// snapshot read in passing would take the model the extension had there
+// with it (#11140).
+func clineSnapshot(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
 	var all map[string]json.RawMessage
-	b, _ := os.ReadFile(path)
-	json.Unmarshal(b, &all)
+	if err := json.Unmarshal(b, &all); err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	if all == nil {
+		return "", fmt.Errorf("%s: not a JSON object", path)
+	}
 	m := map[string]json.RawMessage{}
 	for _, k := range clineStateKeys {
 		if v, ok := all[k]; ok {
 			m[k] = v
 		}
 	}
-	b, _ = json.Marshal(m)
-	return string(b)
+	b, err = json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // clineRestore sets path's clineStateKeys back to a snapshot, removing

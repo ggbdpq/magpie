@@ -262,3 +262,111 @@ func TestClineKeepsTheUsersSettings(t *testing.T) {
 	}
 	check("pick")
 }
+
+// A state file magpie can't read at the pick must not go into the stash as
+// an empty snapshot: restore takes a snapshot's missing keys out of the
+// extension's state, so an empty one read in passing takes the model the
+// user had there with it when magpie steps out.
+func TestClineKeepsTheStateWhenTheSnapshotReadFails(t *testing.T) {
+	const userState = `{"actModeApiProvider":"anthropic","planModeApiProvider":"anthropic","actModeOpenAiModelId":"mine","openAiBaseUrl":"https://x/v1","telemetrySetting":"disabled"}`
+	var want map[string]any
+	if err := json.Unmarshal([]byte(userState), &want); err != nil {
+		t.Fatal(err)
+	}
+	// run picks magpie's model on a Cline whose state file can't be read in
+	// passing, then steps out with the file reading again
+	run := func(t *testing.T, unread func(path string)) {
+		t.Helper()
+		home := syncHome(t)
+		t.Setenv("CLINE_DIR", "")
+		t.Setenv("CLINE_DATA_DIR", "")
+		data := filepath.Join(home, ".cline", "data")
+		statePath, secretsPath := filepath.Join(data, "globalState.json"), filepath.Join(data, "secrets.json")
+		path := filepath.Join(data, "settings", "providers.json")
+		mpath := filepath.Join(data, "settings", "models.json")
+		writeFile(t, path, `{"version":1,"lastUsedProvider":"anthropic","modes":{},"providers":{"anthropic":{"settings":{"provider":"anthropic","apiKey":"sk-a","model":"claude-opus-5"},"updatedAt":"2026-09-01T00:00:00.000Z","tokenSource":"manual"}}}`)
+		writeFile(t, mpath, `{"version":1,"providers":{}}`)
+		writeFile(t, statePath, userState)
+		writeFile(t, secretsPath, `{"openAiApiKey":"sk-o","anthropicApiKey":"sk-a"}`)
+		unread(statePath)
+		// the state can't be read at the pick: the pick says so instead of
+		// stashing an empty snapshot of it
+		if err := cline(home).Field("model").Set("magpie/relay/glm-4.6"); err == nil {
+			t.Fatal("the pick went through on a state file magpie can't read")
+		}
+		var st map[string]string
+		if err := json.Unmarshal([]byte(readFile(stashPath())), &st); err != nil {
+			t.Fatal(err)
+		}
+		key := "cline:" + path + ":"
+		if st[key+"state"] != "" || st[key+"stated"] != "" {
+			t.Fatalf("an empty snapshot of the state went into the stash: %v", st)
+		}
+		// the read back, then off magpie: the state is the user's, key and all
+		if err := os.Chmod(statePath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, statePath, userState)
+		if err := cline(home).Field("model").Set(""); err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(readFile(statePath)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("stepping out took the user's state along:\n got %v\nwant %v", got, want)
+		}
+	}
+	t.Run("unparseable", func(t *testing.T) {
+		run(t, func(path string) { writeFile(t, path, "{") })
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Getuid() == 0 {
+			t.Skip("the mode can't take the read away here")
+		}
+		run(t, func(path string) {
+			if err := os.Chmod(path, 0o000); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
+// A state file that reads fine and holds none of the keys is empty for
+// real: what magpie wrote there goes when it steps out, and nothing of the
+// user's was there to lose.
+func TestClineClearsAnEmptyObjectState(t *testing.T) {
+	home := syncHome(t)
+	t.Setenv("CLINE_DIR", "")
+	t.Setenv("CLINE_DATA_DIR", "")
+	data := filepath.Join(home, ".cline", "data")
+	statePath, secretsPath := filepath.Join(data, "globalState.json"), filepath.Join(data, "secrets.json")
+	path := filepath.Join(data, "settings", "providers.json")
+	mpath := filepath.Join(data, "settings", "models.json")
+	writeFile(t, path, `{"version":1,"lastUsedProvider":"anthropic","modes":{},"providers":{"anthropic":{"settings":{"provider":"anthropic","apiKey":"sk-a","model":"claude-opus-5"},"updatedAt":"2026-09-01T00:00:00.000Z","tokenSource":"manual"}}}`)
+	writeFile(t, mpath, `{"version":1,"providers":{}}`)
+	writeFile(t, statePath, `{}`)
+	writeFile(t, secretsPath, `{"openAiApiKey":"sk-o"}`)
+	f := cline(home).Field("model")
+	if err := f.Set("magpie/relay/glm-4.6"); err != nil {
+		t.Fatal(err)
+	}
+	var on map[string]any
+	if err := json.Unmarshal([]byte(readFile(statePath)), &on); err != nil {
+		t.Fatal(err)
+	}
+	if on["actModeApiProvider"] != "openai" || on["actModeOpenAiModelId"] != "relay/glm-4.6" {
+		t.Fatalf("on magpie: %v", on)
+	}
+	if err := f.Set(""); err != nil {
+		t.Fatal(err)
+	}
+	var off map[string]any
+	if err := json.Unmarshal([]byte(readFile(statePath)), &off); err != nil {
+		t.Fatal(err)
+	}
+	if len(off) != 0 {
+		t.Fatalf("a state empty for real clears: %v", off)
+	}
+}

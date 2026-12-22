@@ -234,6 +234,11 @@ func UpdatePlugins(names []string) (*Result, error) {
 				all.Changed = append(all.Changed, a)
 			}
 		}
+		for _, a := range res.Removed {
+			if !slices.Contains(all.Removed, a) {
+				all.Removed = append(all.Removed, a)
+			}
+		}
 		all.Problems = append(all.Problems, res.Problems...)
 		all.Skipped = append(all.Skipped, res.Skipped...)
 		if res.Backup != "" {

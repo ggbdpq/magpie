@@ -374,7 +374,7 @@ func libraryCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	if unused != "" && len(res.Changed) == 0 && len(res.Problems) == 0 {
+	if unused != "" && len(res.Changed) == 0 && len(res.Removed) == 0 && len(res.Problems) == 0 {
 		// a server added with no agents= is given to none, which isn't
 		// every agent having it already
 		fmt.Println(green.Render("✓"), unused, "is in the library, given to no agent yet")
@@ -539,12 +539,19 @@ func libraryAgents(s, kind string) ([]string, error) {
 }
 
 func printLibraryResult(res *library.Result, assigned bool) {
-	if assigned && len(res.Changed) == 0 && len(library.Failed(res.Problems)) == 0 {
+	if assigned && len(res.Changed) == 0 && len(res.Removed) == 0 && len(library.Failed(res.Problems)) == 0 {
 		fmt.Println(green.Render("✓"), "agent selection saved in the library")
-	} else if len(res.Changed) == 0 {
+	} else if len(res.Changed) == 0 && len(res.Removed) == 0 {
 		fmt.Println(green.Render("✓"), "every agent already has it")
 	} else {
-		fmt.Println(green.Render("✓"), "written into", strings.Join(res.Changed, ", "))
+		if len(res.Changed) > 0 {
+			fmt.Println(green.Render("✓"), "written into", strings.Join(res.Changed, ", "))
+		}
+		// an agent the library's entry was taken out of had its files move
+		// too, and that is no write: said for what it is (#9559)
+		if len(res.Removed) > 0 {
+			fmt.Println(green.Render("✓"), "removed from", strings.Join(res.Removed, ", "))
+		}
 	}
 	for _, p := range res.Problems {
 		printProblem(p)
@@ -1268,6 +1275,11 @@ func mergeResults(a, b *library.Result) *library.Result {
 	for _, c := range b.Changed {
 		if !slices.Contains(a.Changed, c) {
 			a.Changed = append(a.Changed, c)
+		}
+	}
+	for _, c := range b.Removed {
+		if !slices.Contains(a.Removed, c) {
+			a.Removed = append(a.Removed, c)
 		}
 	}
 	a.Problems = append(a.Problems, b.Problems...)

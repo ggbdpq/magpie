@@ -346,12 +346,18 @@ func fetchPlugins(in []*CarriedPlugin, res *Result) {
 				return nil
 			}); err == nil {
 				r.Changed = append(r.Changed, t.Changed...)
+				r.Removed = append(r.Removed, t.Removed...)
 				r.Problems = append(r.Problems, t.Problems...)
 			}
 		}
 		for _, a := range r.Changed {
 			if !slices.Contains(res.Changed, a) {
 				res.Changed = append(res.Changed, a)
+			}
+		}
+		for _, a := range r.Removed {
+			if !slices.Contains(res.Removed, a) {
+				res.Removed = append(res.Removed, a)
 			}
 		}
 		res.Problems = append(res.Problems, r.Problems...)

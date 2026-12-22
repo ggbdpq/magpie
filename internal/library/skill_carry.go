@@ -106,6 +106,11 @@ func fetchSkills(names []string, res *Result) {
 			res.Changed = append(res.Changed, a)
 		}
 	}
+	for _, a := range r.Removed {
+		if !slices.Contains(res.Removed, a) {
+			res.Removed = append(res.Removed, a)
+		}
+	}
 	res.Problems = append(res.Problems, r.Problems...)
 }
 

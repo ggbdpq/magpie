@@ -16,7 +16,11 @@ import (
 
 // Result is what a change did to the agents.
 type Result struct {
-	Changed  []string  `json:"changed"`  // agents whose files were written
+	Changed []string `json:"changed"` // agents whose files were written
+	// Removed are the agents an entry magpie had given them was taken out
+	// of: their files moved too, and that is no write, which the CLI said
+	// it was (#9559)
+	Removed  []string  `json:"removed,omitempty"`
 	Problems []Problem `json:"problems"` // what couldn't be written, and why
 	Backup   string    `json:"backup,omitempty"`
 	// Missing are the servers and skills (mcp:<name>, skill:<name>) a
@@ -106,6 +110,14 @@ func Failed(ps []Problem) []Problem {
 func (r *Result) changed(agent string) {
 	if !slices.Contains(r.Changed, agent) {
 		r.Changed = append(r.Changed, agent)
+	}
+}
+
+// removed records an agent whose files moved because an entry was taken
+// out of them, not because one was written there (#9559).
+func (r *Result) removed(agent string) {
+	if !slices.Contains(r.Removed, agent) {
+		r.Removed = append(r.Removed, agent)
 	}
 }
 

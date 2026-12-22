@@ -299,7 +299,9 @@ func (l *Library) syncDesktopSkills(t *Target, res *Result) {
 				continue
 			}
 			drop = append(drop, name)
-			res.changed(id)
+			// the skill the agent no longer receives is taken out of its
+			// folder: files moved, but nothing was written there (#9559)
+			res.removed(id)
 		}
 		for _, s := range l.Skills {
 			if !s.gives(id) {

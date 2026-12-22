@@ -1006,7 +1006,13 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 				mine = append(mine, name)
 				continue
 			}
-			res.changed(id)
+			// the agent that still has the skill gets it at the path it
+			// names now, a write; one unticked has the old entry taken out
+			if wanted(s) {
+				res.changed(id)
+			} else {
+				res.removed(id)
+			}
 		}
 		if l.blocked(p) {
 			mine = append(mine, name)
@@ -1021,7 +1027,9 @@ func (l *Library) syncSkills(t *Target, res *Result, all []*Target) {
 			continue
 		}
 		l.dropOld(p, name)
-		res.changed(id)
+		// the skill the agent no longer receives is taken out of its
+		// folder: files moved, but nothing was written there (#9559)
+		res.removed(id)
 	}
 	for _, s := range l.Skills {
 		if !s.gives(id) && !alsoOwn(s) {

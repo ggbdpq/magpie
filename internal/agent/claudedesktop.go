@@ -50,6 +50,7 @@ import (
 	"github.com/yetone/magpie/internal/desktopiso"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -1348,7 +1349,13 @@ func desktopOff(p desktopPaths) error {
 		}
 	}
 	// the profile goes, and what is in it is kept for the next on: the
-	// settings the user made in it are theirs (#2035)
+	// settings the user made in it are theirs (#2035). One that can't be
+	// read, or read as an object, is kept aside first (lastgood): what it
+	// holds is unknown, never nothing, and off doesn't make its loss
+	// final (#11138).
+	if err := lastgood.KeepUnparsed(p.prof, desktopObjectBytes); err != nil {
+		return err
+	}
 	if b, err := os.ReadFile(p.prof); err == nil && desktopObjectBytes(b) && !desktopEmpty(b) {
 		stash(map[string]string{desktopProfile + k: string(b)})
 	}

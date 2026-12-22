@@ -59,12 +59,19 @@ var quotaMisses struct {
 func quotaMissesPath() string { return filepath.Join(filepath.Dir(Path()), "quota-misses.json") }
 
 // heldQuotaMisses is the stretches of the file at quotaMissesPath, read
-// the first time; called under quotaHistMu.
+// the first time; called under quotaHistMu. It gives nil while the file is
+// there and couldn't be read: its stretches are unknown, not none, and
+// must not be written over; the next call reads it again.
 func heldQuotaMisses() map[string][]QuotaMiss {
 	c := &quotaMisses
 	if path := quotaMissesPath(); c.path != path || c.m == nil {
 		c.path, c.m, c.saved, c.broken = path, map[string][]QuotaMiss{}, map[string]time.Time{}, false
-		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &c.m) != nil {
+		b, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			c.m = nil
+			return nil
+		}
+		if err == nil && json.Unmarshal(b, &c.m) != nil {
 			c.m, c.broken = map[string][]QuotaMiss{}, true
 		}
 		if c.m == nil {
@@ -136,7 +143,9 @@ func noteQuotaMisses(qs []SubscriptionQuota, now time.Time) {
 			continue
 		}
 		if m == nil {
-			m = heldQuotaMisses()
+			if m = heldQuotaMisses(); m == nil {
+				return // what the file holds is unknown, not none
+			}
 		}
 		key := quotaHistKey(q.Provider, q.User)
 		ms := m[key]
@@ -172,6 +181,9 @@ func sameMissAt(a, b *time.Time) bool {
 // writeQuotaMisses prunes what is past quotaHistKept and writes the file.
 func writeQuotaMisses(now time.Time) {
 	c := &quotaMisses
+	if c.m == nil {
+		return // the file couldn't be read
+	}
 	cut := now.Add(-quotaHistKept)
 	for key, ms := range c.m {
 		i := 0

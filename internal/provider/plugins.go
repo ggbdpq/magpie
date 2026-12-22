@@ -1161,7 +1161,21 @@ const ShapeRefusedHeader = "X-Magpie-Shape-Refused"
 // no zero-data-retention upstream"). Read so, ChatGPT's "Audio input is not
 // supported by this model." left three accounts a day as lacking
 // gpt-6.3-astra, and Codex was told every account was at its cap.
-var ModelUnserved = lazyre.New(`(?i)model.{0,80}(not (supported|accessible|available|found|enabled|allowed|exists?)|unsupported\b|does ?n[o']t exist|may not exist or you may not have access|unknown\b|invalid\b)|agy bridge: model [a-z0-9._:/-]+ is unavailable to this agy account|can only be used with token pass models|not_found_error.{0,40}"model: |(no such|unknown|invalid|unsupported) model|model_not_found|invalid_model|has no provider supported|model has no [a-z -]{1,40} upstream|deployment[ _]?not[ _]?found|deployment.{0,60}does ?n[o']t exist|模型.{0,12}(不存在|不支持|无权|未开通|不认识|无法识别)|(不认识|无法识别).{0,12}模型`)
+// And a vendor that paused the model itself, openminds's 400 for
+// gpt-6.3-astra, both languages in the one body: "gpt-6.3-astra 已暂停使
+// 用，恢复时间另行通知。…… gpt-6.3-astra is paused until further notice;
+// please use gpt-6-astra." (#11124) — matched by no list, so the group
+// ended at its first member and every later request asked the paused seat
+// again. 模型.{0,12}已暂停 joins the 模型.{0,12} family already there, and
+// an id-adjacent 已暂停使用 / "is paused" — a model id, then the pause,
+// nothing between them but a space — takes the vendor's own wording,
+// which names the id. The subject an id-like word takes: "subscription is
+// paused" matches, the seat paused whatever rests, and the group must not
+// end there; a body naming billing words beside the pause stays with the
+// account (the gateway's quotaWords). A paused account said in Chinese
+// ("该账号已暂停使用") matches nothing: 账号 is no id, and the account,
+// not the model, is what paused.
+var ModelUnserved = lazyre.New(`(?i)model.{0,80}(not (supported|accessible|available|found|enabled|allowed|exists?)|unsupported\b|does ?n[o']t exist|may not exist or you may not have access|unknown\b|invalid\b)|agy bridge: model [a-z0-9._:/-]+ is unavailable to this agy account|can only be used with token pass models|not_found_error.{0,40}"model: |(no such|unknown|invalid|unsupported) model|model_not_found|invalid_model|has no provider supported|model has no [a-z -]{1,40} upstream|deployment[ _]?not[ _]?found|deployment.{0,60}does ?n[o']t exist|模型.{0,12}(不存在|不支持|无权|未开通|不认识|无法识别)|(不认识|无法识别).{0,12}模型|模型.{0,12}已暂停|[a-z0-9][\w.\-/:]{0,79}\s*已暂停使用|[a-z0-9][\w.\-/:]{0,79}\s+is paused\b`)
 
 // signInWords are words of a refusal about the sign-in itself, which a
 // model named beside them doesn't make the model's: "model gpt-x: invalid

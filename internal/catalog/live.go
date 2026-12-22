@@ -1221,6 +1221,18 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 			// list was named separately
 			ins = Kinds(r.Modalities.Flat)
 		}
+		if ins == nil && outs == nil && r.Architecture != nil {
+			// OpenRouter's architecture block, where the row named no
+			// modalities of its own (#9691)
+			if a, ok := r.Architecture.(map[string]any); ok {
+				ins, outs = Kinds(strs(a["input_modalities"])), Kinds(strs(a["output_modalities"]))
+			}
+		}
+		if ins == nil && r.InputTypes != nil {
+			// a vendor's input kinds by another name, read as the
+			// modalities are (#9691)
+			ins = Kinds(strs(r.InputTypes))
+		}
 		// a model the list says makes videos: another magpie's kind, or,
 		// where the list marks no kind, Ark's domain "VideoGeneration" or
 		// an output of video without text (doubao-seedance-*, wan2-1-*),
@@ -1357,8 +1369,21 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 		}
 		if n, ok := positiveTokens(r.Output); ok {
 			m.Output = n
+		} else if n, ok := positiveTokens(nested(r.TopProvider, "max_completion_tokens")); ok {
+			// OpenRouter's word on the longest reply, where the row's top
+			// level named none (#9691)
+			m.Output = n
+		} else if n, ok := positiveTokens(nested(nested(r.Capabilities, "limits"), "max_output_tokens")); ok {
+			// another panel's word on the same, under capabilities (#9691)
+			m.Output = n
 		}
 		m.Efforts = levelsOf(r.Levels)
+		if len(m.Efforts) == 0 {
+			// a vendor that lists its reasoning efforts in its reasoning
+			// block instead (OpenRouter's supported_efforts), the same
+			// shapes read (#9691)
+			m.Efforts = levelsOf(nested(r.Reasoning, "supported_efforts"))
+		}
 		m.LlamaCpp = r.OwnedBy == "llamacpp"
 		if SyntheticAPI(url) {
 			syntheticFacts(&m, r)
@@ -1384,6 +1409,11 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 		kimiFacts(&m, r)
 		if images, ok := r.SupportsImages.(bool); ok && m.ImageInput == nil {
 			m.ImageInput, m.Images = &images, images
+		}
+		if v, ok := nested(r.Capabilities, "vision").(bool); ok && m.ImageInput == nil {
+			// a panel's vision flag, where no input kinds were listed
+			// (#9691)
+			m.ImageInput, m.Images = &v, v
 		}
 		m.Free = m.Free || goFree(r.Go)
 		m.Via = slices.Clip(r.Via)
@@ -1493,6 +1523,23 @@ type liveModel struct {
 	Native []string `json:"native_endpoints"`
 	Output any      `json:"max_output_tokens"`
 	Levels any      `json:"supported_reasoning_levels"`
+	// what OpenRouter's provider list says of a model in its nested
+	// blocks, where the row's top level says none of it (#9691):
+	// top_provider's max_completion_tokens is the longest reply (its
+	// context_length is the input window, which the row's own
+	// context_length already tells and is not read again),
+	// capabilities.limits' max_output_tokens is another shape of the
+	// same, and capabilities.vision is an image input flag. any, as an
+	// odd value mustn't lose the whole list
+	TopProvider  any `json:"top_provider"`
+	Capabilities any `json:"capabilities"`
+	// what OpenRouter's provider list says of a model's media in its
+	// architecture block ({"input_modalities": […], "output_modalities":
+	// […]}), and what another panel lists as input_types, where the row
+	// named no modalities of its own. any, as an odd value mustn't lose
+	// the whole list
+	Architecture any `json:"architecture"`
+	InputTypes   any `json:"input_types"`
 	// another magpie's name for the model with its provider there after
 	// it, and "image", "video" or "decision" for its other models
 	Label string `json:"magpie_label"`
@@ -1604,7 +1651,8 @@ func goFree(raw json.RawMessage) bool {
 
 // kimiFacts reads what Kimi Code's model list says of a model's thinking
 // and tools into m, from its flat fields or their nested forms
-// (reasoning.type, reasoning.effort.default, tools.dynamic_load).
+// (reasoning.type, reasoning.effort.default, reasoning.default_effort,
+// tools.dynamic_load).
 func kimiFacts(m *Model, r liveModel) {
 	field := func(v any, keys ...string) any {
 		for _, k := range keys {
@@ -1630,6 +1678,9 @@ func kimiFacts(m *Model, r liveModel) {
 		m.DefaultEffort = d
 	} else if d, _ := field(r.Reasoning, "effort", "default").(string); d != "" {
 		m.DefaultEffort = d
+	} else if d, _ := field(r.Reasoning, "default_effort").(string); d != "" {
+		// OpenRouter's word on the effort a model thinks at unasked (#9691)
+		m.DefaultEffort = d
 	}
 }
 
@@ -1642,6 +1693,21 @@ func positiveTokens(v any) (int, bool) {
 		return 0, false
 	}
 	return int(n), true
+}
+
+// nested is v's value at keys, one object level at a time
+// ({"top_provider": {"max_completion_tokens": …}}), nil when v isn't an
+// object holding them; a vendor's odd nested value then reads as absent
+// rather than losing the rest of the list (#9691).
+func nested(v any, keys ...string) any {
+	for _, k := range keys {
+		o, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = o[k]
+	}
+	return v
 }
 
 // codexFacts reads what a Codex catalog entry says of its model into m:

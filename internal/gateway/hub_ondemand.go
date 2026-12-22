@@ -20,7 +20,9 @@ import (
 // Claude Code, Codex (supports_search_tool, codexcat.go), Pi, whose MCP
 // extension lists a server's tools only when they are searched for, Droid,
 // which defers every MCP tool to its ToolSearch, and omp, which mounts
-// them as xd:// devices named in a catalog, fx, and Antigravity and agy, which
+// them as xd:// devices named in a catalog, fx, Hermes, which defers every
+// MCP tool behind its own tool_search (broven, #10053), and Antigravity and
+// agy, which
 // list an MCP tool by name only and read its schema file when it is called
 // for. Any other agent sends every
 // tool it is given, with its whole inputSchema, on every request, and so
@@ -60,6 +62,10 @@ const hubOnDemandOver = 10
 // enable_lazy_load and SplitEnabledToolsByEagerLazy; a server marks a tool
 // always loaded with `_meta` "antigravity/alwaysLoad"). Given find_tools in
 // their place it searched twice (izhidigua on X, 11-19).
+// Hermes (1.0) defers every MCP tool behind its own tool_search
+// (tools.tool_search enabled by default): of the hub's 328 tools it sent
+// no schema eagerly. Given find_tools in their place it deferred those too,
+// and its model searched twice to reach one tool (broven, #10053).
 // The Library's Tools on demand row names them from HubFindsItself, so its
 // words can't leave one out again (they named four of the six, 11-18).
 // Cindy isn't one (T_t__biu on X, #7873, Cindy 0.1.146): the only runtime
@@ -73,7 +79,7 @@ const hubOnDemandOver = 10
 // name gets the fallback entry, with no supports_search_tool, so Cindy's
 // Codex sends every tool whole on every request. find_tools and call_tool
 // are what keep those requests small.
-var hubSearchers = []string{"claude", "claude-desktop", "codex", "pi", "droid", "omp", "fx", "agy", "antigravity"}
+var hubSearchers = []string{"claude", "claude-desktop", "codex", "pi", "droid", "omp", "fx", "agy", "antigravity", "hermes"}
 
 var hubSearchesItself = func() map[string]bool {
 	m := map[string]bool{}

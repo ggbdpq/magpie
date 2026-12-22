@@ -355,8 +355,40 @@ func TestHubProfileSearchesAsItsAgent(t *testing.T) {
 		}
 	}
 	// a profile of an agent that sends every tool keeps them on demand
-	if !hubOnDemand("hermes#work", n, false) {
-		t.Error("hermes#work given every tool whole")
+	// (cindy isn't a searcher, TestCindyGetsToolsOnDemand; hermes is one
+	// now, TestHermesGetsEveryToolWhole)
+	if !hubOnDemand("cindy#work", n, false) {
+		t.Error("cindy#work given every tool whole")
+	}
+}
+
+// broven (#10053): Hermes Agent defers every MCP tool behind its own
+// tool_search (tools.tool_search enabled by default): of the hub's 328
+// tools it sent no schema eagerly. Given find_tools in their place it
+// deferred those too, and its model searched twice to reach one tool
+// (tool_search, find_tools, call_tool). So hermes is given every tool
+// whole, as omp and fx are, a profile and a WSL distro too.
+func TestHermesGetsEveryToolWhole(t *testing.T) {
+	fresh(t)
+	n := hubOnDemandOver + 2
+	ids := []string{"hermes", "hermes#work", "hermes@wsl:Ubuntu", "hermes#work~1a2b3c4d5e6f"}
+	tools := map[string][]HubTool{}
+	for _, id := range ids {
+		tools[id] = manyHubTools(n)
+	}
+	withHub(t, &fakeHub{on: true, tools: tools})
+	h := lanGuard(New().Handler())
+	for _, id := range ids {
+		if hubOnDemand(id, n, false) {
+			t.Errorf("%s given its %d tools on demand", id, n)
+		}
+		got := listedNames(t, readMCP(t, hubPost(h, url.PathEscape(id), here, toolsList)))
+		if slices.Contains(got, hubFindTool) || slices.Contains(got, hubCallTool) || !slices.Contains(got, "github__create_issue") {
+			t.Errorf("hub/%s listed %v", id, got)
+		}
+	}
+	if !slices.Contains(HubFindsItself(), "hermes") {
+		t.Fatal("hermes searches its MCP tools itself but is not named")
 	}
 }
 

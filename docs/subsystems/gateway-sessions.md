@@ -670,7 +670,13 @@ tab kept its count (handy on Discord). Restore takes those entries out
 Implementation: [`internal/sessions/gateway_delete.go`](../../internal/sessions/gateway_delete.go),
 `Restore` in [`internal/sessions/manage.go`](../../internal/sessions/manage.go), and
 [`internal/gui/sessions_manage.go`](../../internal/gui/sessions_manage.go).
-An agent whose sessions magpie cannot delete (OpenCode, Cline, Kimi, Hermes:
+OpenCode, with its CLI installed, deletes permanently through the CLI.
+A row from `session_v2` needs a verified OpenCode 2 CLI, even if OpenCode 1
+is first on PATH. The desktop app and Rune on Windows may supply it.
+If no matching CLI is found, permanent deletion stops before saving calls
+or hiding the row (#11009). If magpie cannot find the opencode command at
+all, OpenCode still offers only Forget, as below.
+An agent whose sessions magpie cannot delete (Cline, Kimi, Hermes:
 rows in the agent's own database or store) and whose command is found nowhere
 (`cliGone`: not on PATH, in a user's tool folders or, on Windows, on the
 registry's PATH, as `proc.FindTool` and the Agents page look) is forgettable (_SekiBetu_ on X): its rows get Delete, which

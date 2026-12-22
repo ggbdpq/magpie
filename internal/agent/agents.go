@@ -47,6 +47,7 @@ func init() {
 		}
 		return names
 	}
+	sessions.OpenCode2CLI = openCode2CLI
 	// the Sessions page reads the sessions of the agents in WSL distros
 	sessions.WSLHomes = wslHomes
 	sessions.WSLRunning = WSLRunning

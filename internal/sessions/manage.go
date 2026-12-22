@@ -571,6 +571,14 @@ func DeleteSeen(agent, id string, seen func(key string) bool) (Trashed, error) {
 	if !safeID.MatchString(id) {
 		return Trashed{}, errors.New("no such session")
 	}
+	// Version probes may start a process. Keep them out of both session locks.
+	var bin, bin2 string
+	if agent == "opencode" {
+		bin = findOpenCodeBin()
+		if bin != "" && OpenCode2CLI != nil {
+			bin2 = OpenCode2CLI(bin)
+		}
+	}
 	storeMu.Lock()
 	defer storeMu.Unlock()
 	mu.Lock()
@@ -607,7 +615,7 @@ func DeleteSeen(agent, id string, seen func(key string) bool) (Trashed, error) {
 		return Trashed{}, errors.New("this session is read only")
 	}
 	if agent == "opencode" {
-		return deleteOpenCode(id, fs, s, seen)
+		return deleteOpenCode(id, fs, s, seen, bin, bin2)
 	}
 	paths := sessionPaths(agent, id, fs)
 	// the copies of its conversation go with it: they were listed as

@@ -267,3 +267,37 @@ func TestOpenCodeDesktopOnLinux(t *testing.T) {
 		t.Fatal("an entry whose program is gone taken for the app")
 	}
 }
+
+func TestOpenCodeDeleteV2CLI(t *testing.T) {
+	home, apps := openCodeDesktopMac(t)
+	judgeFor(t, "windows")
+	linuxAppOS = "windows"
+	t.Setenv("APPDATA", home)
+	old := runVersion
+	t.Cleanup(func() { runVersion = old })
+	bins := map[string]string{}
+	runVersion = func(path string) string { return bins[path] }
+	install := func(path, version string) string {
+		writeTestFile(t, path, "MZ", 0o755)
+		bins[path] = version
+		return path
+	}
+	legacy := install(filepath.Join(home, "opencode.cmd"), "1.19.6")
+	check := func(path, want string) {
+		t.Helper()
+		if got := openCode2CLI(path); got != want {
+			t.Fatalf("CLI for session_v2 with %q on PATH = %q, want %q", path, got, want)
+		}
+	}
+	check(legacy, "")
+	desktop := install(filepath.Join(apps, "ai.opencode.desktop", "resources", "opencode-cli.exe"), "opencode v2.5.0")
+	check(legacy, desktop)
+	dir := filepath.Join(home, "rune-opencode.stable", "cli")
+	install(filepath.Join(dir, "2.6.5-x64-old", "opencode-cli.exe"), "opencode v2.6.5")
+	rune := install(filepath.Join(dir, "2.6.6-x64-current", "opencode-cli.exe"), "opencode v2.6.6")
+	install(filepath.Join(dir, "unrelated", "opencode-cli.exe"), "")
+	check(legacy, rune)
+	check(desktop, desktop)
+	install(filepath.Join(dir, "2.7.0-x64-bad", "opencode-cli.exe"), "")
+	check(legacy, desktop)
+}

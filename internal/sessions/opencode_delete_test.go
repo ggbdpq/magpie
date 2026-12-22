@@ -150,3 +150,19 @@ func readAllCallsForTest(agent string) []Call {
 	}
 	return slices.Clip(out)
 }
+
+func TestOpenCodeDeleteV2NeverUsesLegacyCLI(t *testing.T) {
+	data, _ := setupMore(t)
+	ocMakeV2(t, filepath.Join(data, "opencode", "opencode.db"))
+	t.Cleanup(ForceCLIGone())
+	stubOpenCodeDelete(t, func(_ context.Context, bin, id string) error {
+		t.Fatalf("sent session_v2 %q to unverified CLI %q", id, bin)
+		return nil
+	})
+	if _, err := Delete("opencode", ocMain); err == nil || !strings.Contains(err.Error(), "OpenCode 2") {
+		t.Fatalf("no compatible CLI: %v", err)
+	}
+	if got := keptSources(); len(got) != 0 {
+		t.Fatalf("kept calls for an undeleted session: %v", got)
+	}
+}

@@ -98,6 +98,50 @@ func openCodeDesktopCLIDirs() []string {
 	return dirs
 }
 
+// openCode2CLI finds a CLI that can delete a session_v2 row. Rune can
+// update its CLI separately from the app, in a versioned folder (#11009).
+// Check the program itself: the first opencode on PATH may still be 1.x.
+func openCode2CLI(bin string) string {
+	isTwo := func(path string) bool {
+		v, ok := openCodeVersionParts(installedVersion(path))
+		return ok && v[0] == 2
+	}
+	if isTwo(bin) {
+		return bin
+	}
+	name := "opencode-cli"
+	if linuxAppOS == "windows" {
+		name += ".exe"
+		if roaming := os.Getenv("APPDATA"); filepath.IsAbs(roaming) {
+			dir := filepath.Join(roaming, "rune-opencode.stable", "cli")
+			if builds, err := os.ReadDir(dir); err == nil {
+				// Rune names a build <version>-<arch>-<hash>. Only probe
+				// its newest release, not every old copy left after updates.
+				var best, version string
+				for _, build := range builds {
+					v, tail, _ := strings.Cut(build.Name(), "-")
+					arch, hash, _ := strings.Cut(tail, "-")
+					if !build.IsDir() || hash == "" || arch != "x64" && arch != "arm64" {
+						continue
+					}
+					if n, ok := openCodeVersionParts(v); ok && n[0] == 2 && (best == "" || Newer(v, version)) {
+						best, version = filepath.Join(dir, build.Name(), name), v
+					}
+				}
+				if best != "" && isTwo(best) {
+					return best
+				}
+			}
+		}
+	}
+	for _, d := range openCodeDesktopCLIDirs() {
+		if path := filepath.Join(d, name); isTwo(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 // openCodeVersionReads counts the version files OpenCodeDesktopCLIVersion
 // tried, for a test.
 var openCodeVersionReads syncatomic.Int64

@@ -122,6 +122,22 @@ func traceLineFiles() []file {
 			}
 		}
 	}
+	// The distros' stores are traced as this computer's are (#4038): the
+	// follower listed host paths only, so a session magpie served in WSL
+	// had no trace to group its Langfuse spans under, though Sessions and
+	// Usage read the same stores there. These are the traced agents among
+	// wslAgents' (the others have no trace adapter, and no store exists for
+	// the traced agents missing here). omp's subagents' artifacts stay out
+	// as the host roots' do; a stopped distro's files stay out, as opening
+	// one would start it; and a path already named above is not listed
+	// twice.
+	for _, f := range wslFiles("claude", "codex", "pi", "omp") {
+		if f.cold || f.agent == "omp" && !f.main || seen[f.path] {
+			continue
+		}
+		seen[f.path] = true
+		files = append(files, f)
+	}
 	return allowed(append(files, geminiTraceFiles()...))
 }
 

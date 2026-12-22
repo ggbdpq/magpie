@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/edit"
 )
 
@@ -46,6 +47,7 @@ func piAPIsKept(at place, path string, v any) {
 	ms, _ := block["models"].([]map[string]any)
 	var file struct {
 		API    *string                      `json:"api"`
+		Compat json.RawMessage              `json:"compat"`
 		Models []map[string]json.RawMessage `json:"models"`
 	}
 	raw, inFile := edit.GetJSON(path, "providers."+magpieID)
@@ -86,6 +88,7 @@ func piAPIsKept(at place, path string, v any) {
 	}
 	want(piProviderAPI, w)
 	provAPI, _ := block["api"].(string)
+	midOff := gjson.GetBytes(file.Compat, piMidConvoFlag).Type == gjson.False
 
 	// each model's
 	for _, e := range ms {
@@ -98,6 +101,19 @@ func piAPIsKept(at place, path string, v any) {
 		var fAPI string
 		if ok && f["api"] != nil && json.Unmarshal(f["api"], &fAPI) != nil {
 			ok = false
+		}
+		// We only ever add true (#11047), so false is the user's, even
+		// through a change of protocol. Leave a provider opt-out on the
+		// provider: copying it down would outlive the choice.
+		c, _ := e["compat"].(map[string]any)
+		if gjson.GetBytes(f["compat"], piMidConvoFlag).Type == gjson.False {
+			if c == nil {
+				c = map[string]any{}
+				e["compat"] = c
+			}
+			c[piMidConvoFlag] = false
+		} else if midOff {
+			delete(c, piMidConvoFlag)
 		}
 		// an api the file lacks is magpie's: an older magpie's file, or one
 		// taken out by hand, which leaves the model on the provider's

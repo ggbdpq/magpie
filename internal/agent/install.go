@@ -429,12 +429,14 @@ var cliShared = map[string]bool{"codex": true, "claude": true, "gemini": true, "
 // it — and nothing else that reads the folder is either (cliHeld): no
 // desktop app of its (DeepSeek Harness Desktop, star on Discord), no
 // editor extension, no IDE. That is an uninstall that left ~/.dsh (#843),
-// ~/.claude (#2177) or ~/.hermes/config.yaml (#2173) behind. The Agents
-// page shows it as gone, with none of its settings, and Install another
-// agent offers it again where magpie knows how. Only for an agent that is
-// its CLI: one magpie knows an install command for, or cliOnly; never one
-// detected its own way (detect), but for Goose, whose is its folder or its
-// program.
+// ~/.claude (#2177), ~/.hermes/config.yaml (#2173), or a shared folder
+// holding the CLI's own runtime files with none of its readers here
+// (#10409: ~/.copilot's config.json, session-store.db and logs, the
+// plugins having written there as well). The Agents page shows it as
+// gone, with none of its settings, and Install another agent offers it
+// again where magpie knows how. Only for an agent that is its CLI: one
+// magpie knows an install command for, or cliOnly; never one detected its
+// own way (detect), but for Goose, whose is its folder or its program.
 func (a *Agent) CLIMissing() bool {
 	if a.WSL != "" || a.Plugin != "" || a.Bin == "" || a.detect != nil && a.ID != "goose" {
 		return false
@@ -443,7 +445,15 @@ func (a *Agent) CLIMissing() bool {
 		return false
 	}
 	if !a.Detected() {
-		return false
+		// a shared folder the vendor's other app makes (#1495) is a
+		// leftover too when every reader of it is told (sharedApp) and
+		// none is here (SharedRead): #10409's ~/.copilot, with the CLI's
+		// own config.json, session-store.db and logs, and nothing reading
+		// it. One whose readers can't all be told — the Cursor editor's
+		// ~/.cursor, with no sharedApp of its own — never is.
+		if sh, _ := a.SharedHereAnswer(); !sh || a.sharedApp == nil || a.SharedRead() {
+			return false
+		}
 	}
 	held, known := a.cliHeld()
 	return known && !held

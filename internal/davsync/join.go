@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -27,8 +28,12 @@ import (
 //     side edited the server's if it changed there (a list fetched there
 //     too), else this computer's;
 //   - a routing group, search API, saved proxy or plugin changed on one
-//     side only is that side's, removed included; one changed on both
-//     goes by the part's time, as the whole part did;
+//     side only is that side's, removed included; one changed on both is
+//     joined field by field against the base, so a member added there and
+//     a rate limit set here stand together (#8769): a field one side left
+//     as the base has is the other side's, a field both changed goes by
+//     the part's time, as the whole item did; what doesn't read as the
+//     same shape on all three sides still goes by it whole;
 //   - the orders are joined the same way, whole, and the icons are both
 //     sides'.
 //
@@ -175,8 +180,8 @@ func joinItems[T any](b, l, r []T, id func(T) string, pick func(b, l, r *T) (*T,
 }
 
 // joinChanged is joinItems for items with no edit time: one changed on one
-// side only is that side's, one changed on both this computer's when
-// newer, else the server's.
+// side only is that side's, one changed on both joined field by field
+// (merged), and whole by the part's time where the fields don't read.
 func joinChanged[T any](b, l, r []T, id func(T) string, newer bool, j *joined) []T {
 	same := func(x, y T) bool { return sameJSON(x, y) }
 	return joinItems(b, l, r, id, func(bp, lp, rp *T) (*T, bool) {
@@ -188,11 +193,126 @@ func joinChanged[T any](b, l, r []T, id func(T) string, newer bool, j *joined) [
 			return rp, true
 		case !differs(lp, rp, same):
 			return lp, false
-		case newer:
+		}
+		if m, ok := merged(bp, lp, rp, newer); ok {
+			return &m, true
+		}
+		if newer {
 			return lp, false
 		}
 		return rp, true
 	}, &j.fromThere)
+}
+
+// merged joins an item changed on both sides field by field, against the
+// base: a field one side left as the base has is the other side's, a
+// field both changed the newer side's, one neither changed as it is
+// (#8769: a member added there and a rate limit set here stand together).
+// It says false when the item isn't there on all three sides or its
+// fields don't read as the same shape, and the caller keeps the whole
+// item by the part's time then: a merge that can't read its fields says
+// nothing, it never empties one.
+func merged[T any](b, l, r *T, newer bool) (out T, ok bool) {
+	if b == nil || l == nil || r == nil {
+		return out, false
+	}
+	m, ok := mergedJSON(*b, *l, *r, newer)
+	if !ok {
+		return out, false
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return out, false
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return out, false
+	}
+	return out, true
+}
+
+// mergedJSON is mergedVal over the three items' JSON, numbers kept as
+// they were written. False when one of the three doesn't read as JSON.
+func mergedJSON(b, l, r any, newer bool) (any, bool) {
+	read := func(x any) (any, bool) {
+		data, err := json.Marshal(x)
+		if err != nil {
+			return nil, false
+		}
+		var v any
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.UseNumber()
+		if err := d.Decode(&v); err != nil {
+			return nil, false
+		}
+		return v, true
+	}
+	bv, bok := read(b)
+	lv, lok := read(l)
+	rv, rok := read(r)
+	if !bok || !lok || !rok {
+		return nil, false
+	}
+	return mergedVal(bv, lv, rv, newer), true
+}
+
+// mergedVal is the three values joined: a value one side left as the base
+// has is the other side's, a value both changed the newer side's, a value
+// neither changed as it is. An object joins field by field, a list or a
+// word, a number or a true/false changes whole.
+func mergedVal(b, l, r any, newer bool) any {
+	switch {
+	case sameVal(l, r):
+		return l
+	case sameVal(l, b):
+		return r
+	case sameVal(r, b):
+		return l
+	}
+	bo, bObj := b.(map[string]any)
+	lo, lObj := l.(map[string]any)
+	ro, rObj := r.(map[string]any)
+	if !bObj || !lObj || !rObj {
+		if newer {
+			return l
+		}
+		return r
+	}
+	keys := make(map[string]bool, len(bo)+len(lo)+len(ro))
+	for k := range bo {
+		keys[k] = true
+	}
+	for k := range lo {
+		keys[k] = true
+	}
+	for k := range ro {
+		keys[k] = true
+	}
+	out := make(map[string]any, len(keys))
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		bv := bo[k]
+		lv, inL := lo[k]
+		rv, inR := ro[k]
+		switch {
+		case inL && inR:
+			out[k] = mergedVal(bv, lv, rv, newer)
+		case inL:
+			if _, was := bo[k]; !was || !sameVal(lv, bv) && newer {
+				out[k] = lv // added here, or changed here and both changed
+			}
+			// was there and the server's copy dropped it, unchanged here:
+			// it stays dropped
+		case inR:
+			if _, was := bo[k]; !was || !sameVal(rv, bv) && !newer {
+				out[k] = rv // added there, or changed there and both changed
+			}
+		}
+	}
+	return out
+}
+
+// sameVal is whether two read values are the same.
+func sameVal(a, b any) bool {
+	return reflect.DeepEqual(a, b)
 }
 
 // joinPtr is joinChanged for a list that may be missing (nil).
@@ -229,7 +349,8 @@ func joinWhole(b, l, r []string, newer bool, j *joined) []string {
 
 // joinAutoGroups is joinWhole for the choices about found groups. None
 // on a side is a magpie before them, which says nothing: the other
-// side's stand.
+// side's stand. Both changed, they join field by field (merged), the
+// newer side's whole when the fields don't read.
 func joinAutoGroups(b, l, r *provider.AutoGroupChoices, newer bool, j *joined) *provider.AutoGroupChoices {
 	switch {
 	case r == nil:
@@ -239,7 +360,17 @@ func joinAutoGroups(b, l, r *provider.AutoGroupChoices, newer bool, j *joined) *
 		return r
 	case sameJSON(*l, *r) || b != nil && sameJSON(*b, *r):
 		return l
-	case b != nil && sameJSON(*b, *l), !newer:
+	case b != nil && sameJSON(*b, *l):
+		j.fromThere = true
+		return r
+	}
+	if m, ok := merged(b, l, r, newer); ok {
+		if !sameJSON(m, *l) {
+			j.fromThere = true
+		}
+		return &m
+	}
+	if !newer {
 		j.fromThere = true
 		return r
 	}

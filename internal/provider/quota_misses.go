@@ -59,20 +59,26 @@ var quotaMisses struct {
 func quotaMissesPath() string { return filepath.Join(filepath.Dir(Path()), "quota-misses.json") }
 
 // heldQuotaMisses is the stretches of the file at quotaMissesPath, read
-// the first time; called under quotaHistMu.
+// the first time; called under quotaHistMu. It gives nil while the file is
+// there and couldn't be read: its stretches are unknown, not none, and
+// must not be written over; the next call reads it again.
 func heldQuotaMisses() map[string][]QuotaMiss {
 	c := &quotaMisses
 	if path := quotaMissesPath(); c.path != path || c.m == nil {
 		c.path, c.m, c.saved, c.broken = path, map[string][]QuotaMiss{}, map[string]time.Time{}, false
-		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &c.m) != nil {
-			c.m, c.broken = map[string][]QuotaMiss{}, true
-		}
-		if c.m == nil {
-			c.m = map[string][]QuotaMiss{}
-		}
-		for key, ms := range c.m {
-			if n := len(ms); n > 0 {
-				c.saved[key] = ms[n-1].To
+		if b, err := os.ReadFile(path); err != nil && !os.IsNotExist(err) {
+			c.path, c.m = "", nil // the file is there and couldn't be read; read again next time
+		} else if err == nil {
+			if json.Unmarshal(b, &c.m) != nil {
+				c.m, c.broken = map[string][]QuotaMiss{}, true
+			}
+			if c.m == nil {
+				c.m = map[string][]QuotaMiss{}
+			}
+			for key, ms := range c.m {
+				if n := len(ms); n > 0 {
+					c.saved[key] = ms[n-1].To
+				}
 			}
 		}
 	}
@@ -125,7 +131,9 @@ func noteQuotaMisses(qs []SubscriptionQuota, now time.Time) {
 			continue
 		}
 		if m == nil {
-			m = heldQuotaMisses()
+			if m = heldQuotaMisses(); m == nil {
+				return // the file couldn't be read: its stretches are unknown, not none
+			}
 		}
 		key := quotaHistKey(q.Provider, q.User)
 		ms := m[key]
@@ -161,6 +169,9 @@ func sameMissAt(a, b *time.Time) bool {
 // writeQuotaMisses prunes what is past quotaHistKept and writes the file.
 func writeQuotaMisses(now time.Time) {
 	c := &quotaMisses
+	if c.m == nil {
+		return // the file couldn't be read: what it holds is unknown, not none
+	}
 	cut := now.Add(-quotaHistKept)
 	for key, ms := range c.m {
 		i := 0

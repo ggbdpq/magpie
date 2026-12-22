@@ -142,13 +142,29 @@ func (h quotaHist) monthStarts() {
 	}
 }
 
+// quotaHistReadFail is the path whose history file couldn't be read the
+// last time it was read, while the file was there (not the missing file a
+// cold start starts with, which is no history as it should be): a history
+// read as empty then must not be written over the file, or what it held
+// would be lost. Under quotaHistMu, like the reads and writes it guards;
+// cleared by the file's next read.
+var quotaHistReadFail string
+
 // readQuotaHist is the history file's read; tests count the reads.
 var readQuotaHist = func() quotaHist {
-	if b, err := os.ReadFile(quotaHistPath()); err == nil {
-		h, _ := parseQuotaHist(b)
-		return h
+	path := quotaHistPath()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			quotaHistReadFail = "" // nothing there to lose
+		} else {
+			quotaHistReadFail = path // the file is there and couldn't be read: remember it
+		}
+		return quotaHist{}
 	}
-	return quotaHist{}
+	quotaHistReadFail = ""
+	h, _ := parseQuotaHist(b)
+	return h
 }
 
 func writeQuotaHist(h quotaHist) {
@@ -157,6 +173,14 @@ func writeQuotaHist(h quotaHist) {
 		return
 	}
 	path := quotaHistPath()
+	// A history read as empty because the file couldn't be read (not the
+	// missing file a cold start starts with, which reads as empty as it
+	// should) must not be written over the file it failed to read: what
+	// the file held is unknown, and would be lost. The write waits for a
+	// reading that gets the file.
+	if quotaHistReadFail == path {
+		return
+	}
 	// parseQuotaHist reads a file that doesn't parse as no history: it is
 	// kept aside before it is written over, and not written over when it
 	// can't be. What this process wrote last parsed, and is still there.
@@ -325,7 +349,12 @@ func flushQuotaHistLocked() {
 		return
 	}
 	if h := w.h; h != nil {
-		if fi, err := os.Stat(w.path); err == nil && !sameQuotaHistFile(w.base, fi) {
+		// The waiting history is merged into what the file holds when
+		// another process wrote it since, and also when a read of it
+		// failed while it was there (the merge may have been read as
+		// empty over it): its read is tried again, and what it holds
+		// joins what waits.
+		if fi, err := os.Stat(w.path); err == nil && (!sameQuotaHistFile(w.base, fi) || quotaHistReadFail == w.path) {
 			on := readQuotaHist()
 			mergeQuotaHist(on, h)
 			h = on

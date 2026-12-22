@@ -83,6 +83,13 @@ var balanceHistMu sync.Mutex
 
 func balanceHistPath() string { return filepath.Join(filepath.Dir(Path()), "balance-history.json") }
 
+// balanceHistReadFail is the path whose file couldn't be read the last
+// time it was read, while the file was there (not the missing file a cold
+// start starts with): a history read as empty then must not be written
+// over the file, or what it held would be lost. Under balanceHistMu, like
+// the reads and writes it guards; cleared by the file's next read.
+var balanceHistReadFail string
+
 // balanceHistShared is the file as last parsed, while it is unchanged
 // (filememo), or as magpie last wrote it while the file is that one
 // (balanceHistOurs): every usage read gives each balance its trend from
@@ -99,9 +106,18 @@ func balanceHistShared() balanceHist {
 		}
 		return h, nil
 	})
-	if err != nil || h == nil {
+	if err != nil {
+		if os.IsNotExist(err) {
+			balanceHistReadFail = "" // nothing there to lose
+		} else {
+			balanceHistReadFail = path // the file is there and couldn't be read: remember it
+		}
 		return balanceHist{}
 	}
+	if h == nil {
+		return balanceHist{}
+	}
+	balanceHistReadFail = ""
 	return h
 }
 
@@ -174,6 +190,14 @@ func writeBalanceHist(h balanceHist) {
 		return
 	}
 	path := balanceHistPath()
+	// A history read as empty because the file couldn't be read (not the
+	// missing file a cold start starts with, which reads as empty as it
+	// should) must not be written over the file it failed to read: what
+	// the file held is unknown, and would be lost. The write waits for a
+	// reading that gets the file.
+	if balanceHistReadFail == path {
+		return
+	}
 	// readBalanceHist reads a file that doesn't parse as no history: it is
 	// kept aside before it is written over, and not written over when it
 	// can't be. The file magpie wrote last parses.

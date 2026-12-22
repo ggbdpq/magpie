@@ -171,6 +171,49 @@ func TestCLIMissingHermes(t *testing.T) {
 	}
 }
 
+// #10409: Copilot CLI uninstalled, ~/.copilot left with the CLI's own
+// runtime files (config.json, session-store.db, logs/) and magpie's
+// mcp-config.json: the plugins write there too, so no sign in the folder is
+// seen (dirShared, #1495), and with none of the apps that read it here the
+// CLI is gone, as Hermes' config.yaml alone is. VS Code's reading the folder
+// keeps it.
+func TestCLIMissingCopilotLeftovers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("PATH", t.TempDir())
+	judgeOffWindows(t)
+	noApps(t)
+	dir := filepath.Join(home, ".copilot")
+	writeT(t, filepath.Join(dir, "config.json"), "{}\n")
+	writeT(t, filepath.Join(dir, "session-store.db"), "\x00\x01")
+	mkdirT(t, filepath.Join(dir, "logs"))
+	writeT(t, filepath.Join(dir, "mcp-config.json"), `{"mcpServers":{}}`)
+	a := copilot(home, filepath.Join(home, ".config"))
+	if a.Detected() {
+		t.Fatal("the CLI's runtime leftovers made Copilot CLI detected")
+	}
+	if !a.CLIMissing() {
+		t.Fatal("Copilot CLI's leftovers with nothing reading ~/.copilot not taken for gone")
+	}
+	// VS Code reads ~/.copilot with no Copilot CLI: no leftover
+	var user string
+	switch runtime.GOOS {
+	case "darwin":
+		user = filepath.Join(home, "Library", "Application Support", "Code", "User")
+	case "windows":
+		user = filepath.Join(home, "AppData", "Roaming", "Code", "User")
+	default:
+		user = filepath.Join(home, ".config", "Code", "User")
+	}
+	mkdirT(t, user)
+	a = copilot(home, filepath.Join(home, ".config"))
+	if a.CLIMissing() {
+		t.Fatal("Copilot CLI's leftovers taken for gone while VS Code reads ~/.copilot")
+	}
+}
+
 // An agent whose folder isn't only its CLI's is gone only when nothing
 // else that reads it is here: an editor's extension, a desktop app, an
 // IDE whose agents bring their own program. Never one magpie can't tell

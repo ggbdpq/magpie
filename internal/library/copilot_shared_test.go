@@ -165,6 +165,37 @@ func TestCopilotCLIGoneVSCodeKeepsTheRow(t *testing.T) {
 	copilotRow(t, h)
 }
 
+// #10409: Copilot CLI uninstalled, ~/.copilot left with the CLI's own
+// runtime files (config.json, session-store.db, logs/) and magpie's
+// mcp-config.json, and no app reading the folder: no target of the
+// Library's, and the row is gone, listed only for what magpie gave it.
+func TestCopilotRuntimeLeftoversAreNoTarget(t *testing.T) {
+	h := sandbox(t)
+	ok(t)(SaveServer("", Server{Name: "fs", Transport: "stdio", Command: "npx", Args: []string{"-y", "@mcp/fs"}, Agents: []string{"copilot"}}))
+	os.Remove(filepath.Join(h, "bin", "copilot"))
+	os.Remove(filepath.Join(h, "bin", "copilot.exe"))
+	os.Remove(filepath.Join(h, ".copilot", "settings.json"))
+	write(t, filepath.Join(h, ".copilot", "config.json"), "{}\n")
+	write(t, filepath.Join(h, ".copilot", "session-store.db"), "\x00\x01")
+	if err := os.MkdirAll(filepath.Join(h, ".copilot", "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if c := targetByID("copilot"); c != nil {
+		t.Fatalf("a leftover ~/.copilot with nothing reading it is a target: %+v", c)
+	}
+	v, err := Read(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(v.Agents, func(a AgentView) bool { return a.ID == "copilot" })
+	if i < 0 {
+		t.Fatal("copilot, holding magpie's server, missing from the Library's view")
+	}
+	if !v.Agents[i].Gone || !slices.Contains(v.Agents[i].Holds, "mcp") {
+		t.Errorf("copilot's leftover row: gone %v, holds %v", v.Agents[i].Gone, v.Agents[i].Holds)
+	}
+}
+
 func TestCopilotInstructionsFollowCopilotHome(t *testing.T) {
 	h := sandbox(t)
 	noCopilotCLI(t, h)

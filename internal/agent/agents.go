@@ -1351,6 +1351,14 @@ func piModelOn(m catalog.Model, gw string, native bool, on string) map[string]an
 		if provider.GroupHasNative(m.ID, provider.Anthropic) {
 			e["promptCache"] = map[string]any{"short": 300}
 		}
+	} else if native && api == "anthropic-messages" && provider.IsGroupRef(m.ID) &&
+		slices.Equal(m.APIs, []string{string(provider.Anthropic)}) {
+		// a group on Messages whose every member relays it as it is
+		// (piGroupAPI's word, or the row's pick on such a group): the
+		// request goes as it is, its Claude members keeping Anthropic's own
+		// cache lifetimes, as a Claude member's entry does — where the Chat
+		// path's translation marked the request ephemeral (#5037)
+		e["promptCache"] = map[string]any{"short": 300, "long": 3600}
 	}
 	return e
 }

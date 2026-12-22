@@ -570,6 +570,17 @@ func entryAPIs(agent string, e provider.Entry, members func(string) []provider.M
 	if api := provider.GroupAPI(members(e.ID)); api != "" {
 		return []string{string(api)}, false
 	}
+	if agent == "pi" {
+		// Pi asks each model on the API its provider serves natively
+		// (piModelJSON): a group whose every member takes Anthropic's
+		// Messages as it is goes there too, where the provider's Chat
+		// Completions would have translated what Messages relays (#10063).
+		// The gateway's own asking stays on GroupAPI's word (#5037), the
+		// member picked per request there; the entry asks the group whole.
+		if api := piGroupAPI(members(e.ID)); api != "" {
+			return []string{string(api)}, false
+		}
+	}
 	if isDshList(agent) {
 		// dsh has a route per API, so a group every member of which is
 		// best on Messages or Gemini's goes on that route, as each member
@@ -577,6 +588,34 @@ func entryAPIs(agent string, e provider.Entry, members func(string) []provider.M
 		return dshGroupAPIs(members(e.ID))
 	}
 	return nil, false
+}
+
+// piGroupAPI is the API Pi's models.json asks a routing group on, "" for
+// magpie's provider's openai-completions. It is Anthropic's Messages where
+// every member takes a Messages request as it is and one is best there
+// (Provider.Native) or set to it (Provider.ModelAPI, magpie model api) —
+// Chat would translate what Messages relays (#10063). A member set to
+// another API, or one Messages doesn't reach, keeps the group on Chat: the
+// entry follows the members, as each member alone follows its provider.
+func piGroupAPI(ms []provider.Member) provider.Protocol {
+	best := false
+	for _, m := range ms {
+		if api, ok := m.Provider.ModelAPI(m.Model); ok {
+			if api != provider.Anthropic {
+				return ""
+			}
+			best = true
+			continue
+		}
+		if m.Provider.Native(m.Model) != provider.Anthropic {
+			return ""
+		}
+		best = true
+	}
+	if best {
+		return provider.Anthropic
+	}
+	return ""
 }
 
 // apisSet is catalog.Model.APIsSet for e: the API the user set its model

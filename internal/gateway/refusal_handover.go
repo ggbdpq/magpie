@@ -44,6 +44,13 @@ type refusalHandover struct {
 	// it is held meanwhile, sent once it is read as none
 	canned     cannedRead
 	cannedHeld []byte
+
+	// holdsRefusal says a refusal read here is the agent's: the request
+	// asks no candidate again (refusalAsksAgain, RefusalRetries 0), so it
+	// goes as it came, as a refusal held with nothing said would have
+	// (handBack), and only a reply that ends with nothing in it is handed
+	// over (emptyEnded, #11120)
+	holdsRefusal bool
 }
 
 // errHandedOver is what a try's writes get once its refusal was handed to
@@ -109,6 +116,14 @@ func (h *holdWriter) passOver(b []byte) {
 				o.pending = p[end:]
 				continue
 			case cannedWhole:
+				if o.holdsRefusal {
+					// no candidate is asked again (holdsRefusal): the
+					// filter's line goes as it came, and fails the try as
+					// the refusal it is
+					o.spoke = true
+					h.refused, h.failure, h.failMsg = true, refusedStatus, cannedNote(o.canned.said())
+					break
+				}
 				o.pending, o.cannedHeld = nil, nil
 				h.handOver(refusedStatus, cannedNote(o.canned.said()), true)
 				return
@@ -120,6 +135,15 @@ func (h *holdWriter) passOver(b []byte) {
 		}
 		switch kind {
 		case eventRefusal, eventRefusalError:
+			if o.holdsRefusal {
+				// no candidate is asked again (holdsRefusal): the refusal
+				// is the agent's, as one held with nothing said is
+				// (handBack), so it goes as it came and fails the try as
+				// that refusal would have
+				o.spoke = true
+				h.refused, h.failure, h.failMsg = true, status, msg
+				break
+			}
 			o.pending = nil
 			h.handOver(status, msg, true)
 			return
@@ -190,9 +214,10 @@ func (h *holdWriter) out(b []byte) {
 // has gone by, for the agent to be left holding beside the next member's.
 // An Anthropic or Responses client's stream is numbered, and what of it
 // has gone by untracked would number the next one's blocks wrong; its
-// refusal goes as it came, as before.
+// refusal goes as it came, as before. Not where no candidate is asked
+// again anyway (holdsRefusal): the refusal is the agent's there.
 func (h *holdWriter) handsOff() bool {
-	return h.passing && h.over != nil && h.over.proto == provider.Chat && !h.calls
+	return h.passing && h.over != nil && h.over.proto == provider.Chat && !h.calls && !h.over.holdsRefusal
 }
 
 // handOffAfter ends a passing try at the vendor's finish code saying the

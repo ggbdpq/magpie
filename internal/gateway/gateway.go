@@ -5574,14 +5574,27 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// the last of a strict conversation's own isn't, for a refusal,
 		// while Strict left others out (strictLeft)
 		refusedLast := last && len(strictLeft) == 0
+		// a refusal the request asks of nobody again (RefusalRetries 0) of
+		// a Claude or GPT model, whose reasoning is otherwise held for it
+		noAsk := !refusalAsksAgain(refusals+1) && refusesAfterThinking(c.model) &&
+			!deepseekAfterThinking(c.model) && !geminiAfterThinking(c.model)
 		if !pass && handsOver(streams, refusedLast || noRetell && len(otherThanClaudeAccounts(cands[i+1:])) == 0, wantWhole || reviewed, from, refusals) {
 			// reasoning that went through as it came, and a refusal after
 			// it with nothing yet said: the next candidate answers in the
 			// same stream (refusalHandover; yhwangl on X)
 			hw.over = &refusalHandover{proto: from, seq: -1}
+		} else if noAsk && !pass && hw.emptyFails && streams && !wantWhole && !reviewed &&
+			(from == provider.Chat || from == provider.Anthropic || from == provider.Responses) {
+			// no refusal is asked of the next candidate (RefusalRetries 0),
+			// so the reasoning is held for one that never comes (#11120):
+			// it goes as it comes, and what the hold still reads is only a
+			// reply that ends with nothing in it, which goes to the next
+			// member still (emptyEnded, #7446); a refusal here is the
+			// agent's, as one held with nothing said would have been
+			hw.over = &refusalHandover{proto: from, seq: -1, holdsRefusal: true}
 		}
 		// the reasoning's hold, above, once the handover is known
-		hw.thinkingShown = !s.holdsThinking(c, hw.over != nil) || refusedLast
+		hw.thinkingShown = !s.holdsThinking(c, hw.over != nil) || refusedLast || noAsk
 		report := cacheReport
 		if c.p.Account == nil || c.p.Account.Agent != "claude" {
 			report = nil

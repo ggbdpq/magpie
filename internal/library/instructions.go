@@ -1130,8 +1130,15 @@ func (l *Library) twinExtrasToDrop(c InstructionsChange) ([]string, error) {
 		if err := checkAgent(id); err != nil {
 			return nil, err
 		}
-		if ep := extraPath(id); edit.IsLink(ep) || edit.IsHardLink(ep) {
+		ep := extraPath(id)
+		if edit.IsLink(ep) || edit.IsHardLink(ep) {
 			return nil, fmt.Errorf("%s is a link: magpie leaves it as it is rather than overwriting or emptying what it points to", ep)
+		}
+		// an extra that can't be read is unknown, not empty: taken for
+		// empty, clearing the row would take a twin's own text out for
+		// what it may hold (#5709). The change is refused instead.
+		if err := unreadable(ep); err != nil {
+			return nil, fmt.Errorf("%s can't be read: %w. What it holds is unknown, not empty, so nothing was changed", ep, err)
 		}
 		if all == nil {
 			all = Targets()

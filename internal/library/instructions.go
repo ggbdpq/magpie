@@ -1502,6 +1502,9 @@ func SyncLinked() (*Result, error) {
 // process did, and the copy an update left finishing its requests went
 // on writing the agents' files beside the new one (#4938).
 func KeepLinked(ctx context.Context, interval time.Duration) {
+	// a worktree made or removed beside a project follows it at once
+	// (trees_watch.go), not at this loop's next tick (#6007)
+	go watchProjectTrees(ctx)
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for ctx.Err() == nil {

@@ -31,6 +31,10 @@ type watcher struct {
 	closed bool
 	seen   func(string) // a followed file changed
 	tell   func()       // after the changes a wake-up found, or the watch lost
+
+	// a folder watched for its own entries' changes (FollowDirs) is told
+	// of each: kqueue names no entry, only the folder they were in
+	tellDir func(string)
 }
 
 // fileID is what tells a file's change: another file put in its place, or
@@ -49,15 +53,16 @@ const (
 	goneNotes = unix.NOTE_DELETE | unix.NOTE_RENAME | unix.NOTE_REVOKE
 )
 
-// watchDirs is a watcher of dirs telling of ours, or the folder it
-// couldn't watch ("" for none: no watcher) and why.
-func watchDirs(dirs, ours map[string]bool, seen func(string), tell func()) (*watcher, string, error) {
+// watchDirs is a watcher of dirs telling of ours — or, with tellDir, of
+// each of dirs' own entries' changes — or the folder it couldn't watch
+// ("" for none: no watcher) and why.
+func watchDirs(dirs, ours map[string]bool, seen func(string), tell func(), tellDir func(string)) (*watcher, string, error) {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return nil, "", err
 	}
 	unix.CloseOnExec(kq)
-	w := &watcher{kq: kq, dirs: map[int]string{}, files: map[int]string{}, fdOf: map[string]int{}, was: map[string]fileID{}, ofDir: map[string][]string{}, seen: seen, tell: tell}
+	w := &watcher{kq: kq, dirs: map[int]string{}, files: map[int]string{}, fdOf: map[string]int{}, was: map[string]fileID{}, ofDir: map[string][]string{}, seen: seen, tell: tell, tellDir: tellDir}
 	// the stop's wake-up (run)
 	if err := w.register(0, unix.EVFILT_USER, 0); err != nil {
 		w.Close()
@@ -147,7 +152,7 @@ func (w *watcher) run(ctx context.Context) {
 		}
 		if err != nil {
 			log.Printf("filememo: watching for changes: %v", err)
-			w.tell()
+			w.told("")
 			return
 		}
 		changed := false
@@ -161,7 +166,7 @@ func (w *watcher) run(ctx context.Context) {
 					// the folder itself went: what is in its place is
 					// looked for every few seconds from here
 					log.Printf("filememo: %s went while watched", d)
-					w.tell()
+					w.told(d)
 					return
 				}
 				for _, p := range w.ofDir[d] {
@@ -169,6 +174,12 @@ func (w *watcher) run(ctx context.Context) {
 						w.seen(p)
 						changed = true
 					}
+				}
+				// a folder watched for its own entries says so itself
+				// (FollowDirs): an entry made, put in its place or
+				// removed there
+				if w.tellDir != nil && e.Fflags&unix.NOTE_WRITE != 0 {
+					w.told(d)
 				}
 				continue
 			}
@@ -187,6 +198,16 @@ func (w *watcher) run(ctx context.Context) {
 			w.tell()
 		}
 	}
+}
+
+// told says the watch's caller of a change in dir, or of the watch lost
+// (""), the way it asked to be told.
+func (w *watcher) told(dir string) {
+	if w.tellDir != nil {
+		w.tellDir(dir)
+		return
+	}
+	w.tell()
 }
 
 // stop wakes run to see its ctx ended.

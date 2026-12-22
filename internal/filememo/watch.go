@@ -77,6 +77,48 @@ func Follow(ctx context.Context, changed func(), paths ...string) error {
 	return follow(ctx, paths, func(string) {}, changed, func() {})
 }
 
+// FollowDirs calls changed at once when another process makes a change in
+// one of dirs — an entry made, put in its place, or removed there — until
+// ctx ends, for a loop that keeps folders another process fills: a
+// repository's worktrees, made and removed by git beside the projects
+// (library.keepProjectTrees). changed has the folder that changed, or ""
+// when the watch can't go on or a watched folder went, for the caller to
+// look, and FollowDirs returns then; it returns at once, with why, when a
+// folder can't be watched or dirs has none. A caller still looks by itself
+// now and then: a change can be lost (the queue overflowed).
+func FollowDirs(ctx context.Context, changed func(dir string), dirs ...string) error {
+	if len(dirs) == 0 {
+		return errors.New("no folders to watch")
+	}
+	set := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		set[filepath.Clean(d)] = true
+	}
+	var w *watcher
+	for try := 1; ; try++ {
+		var d string
+		var err error
+		w, d, err = watchDirs(set, nil, func(string) {}, nil, changed)
+		if err == nil {
+			break
+		}
+		if d == "" {
+			return fmt.Errorf("can't watch for changes: %w", err)
+		}
+		if !errors.Is(err, fs.ErrNotExist) || try >= watchTries {
+			return fmt.Errorf("can't watch %s for changes: %w", d, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(watchRetry):
+		}
+	}
+	defer w.Close()
+	w.run(ctx)
+	return nil
+}
+
 // follow watches the folders of paths, telling seen of each followed
 // file that changed and then tell, from once begun has been called until
 // ctx ends or the watch can't go on.
@@ -92,7 +134,7 @@ func follow(ctx context.Context, paths []string, seen func(string), tell, begun 
 	for try := 1; ; try++ {
 		var d string
 		var err error
-		w, d, err = watchDirs(dirs, ours, seen, tell)
+		w, d, err = watchDirs(dirs, ours, seen, tell, nil)
 		if err == nil {
 			break
 		}

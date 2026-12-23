@@ -199,6 +199,18 @@ export function send(tabId, method, params = {}, sid) {
       const t = tabs.get(tabId);
       if (t) t.attached = false;
     }
+    // Chrome refuses a command in a tab it won't debug: a frame from
+    // another extension has come onto the page (a password manager's menu
+    // that appears as an input takes focus), or the page is one it
+    // shields. The attach hears the same when the tab is taken; here the
+    // command is, so the caller hears PAGE_BLOCKED rather than the bare
+    // line, which reads like the page's own failure and sends the agent
+    // trying again in a tab Chrome keeps refusing. A session that merely
+    // went (Detached while handling command) is left as it was: the tab
+    // takes an attach again, and the caller sees the unknown outcome it
+    // would have.
+    if (/chrome:\/\/|chrome-extension:\/\/|Cannot access|Cannot attach/i.test(m))
+      throw fault("PAGE_BLOCKED", `${why(m)} (${m.slice(0, 200)})`);
     throw new Error(m.replace(/^\{"code":-?\d+,"message":"(.*)"\}$/, "$1"));
   });
 }

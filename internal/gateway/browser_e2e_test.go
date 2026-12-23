@@ -988,3 +988,61 @@ func TestBrowserTypesALongTextAtAPersonsPace(t *testing.T) {
 		t.Errorf("%d characters typed at %.1f a second: no person's pace", len(text), cps)
 	}
 }
+
+// A frame from another extension (1Password's inline menu, which appears
+// as soon as an input takes focus) makes Chrome refuse the debugger for
+// the whole tab. The type that focused the input then answers
+// PAGE_BLOCKED — the tab can't be used until that frame is gone — not
+// OUTCOME_UNKNOWN, which would send the agent to take a snapshot and try
+// again, risking a form gone twice.
+func TestBrowserFramesFromAnotherExtensionSayPageBlocked(t *testing.T) {
+	srv, site, _ := realBrowserFrom(t, func(srv *httptest.Server) string {
+		ext := t.TempDir()
+		if err := browserext.Write(ext, srv.URL, ""); err != nil {
+			t.Fatal(err)
+		}
+		// the other extension: it puts a frame of its own on the page the
+		// moment an input takes focus, as a password manager's menu does
+		other := t.TempDir()
+		write := func(name, body string) {
+			if err := os.WriteFile(filepath.Join(other, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("manifest.json", `{"manifest_version":3,"name":"frame injector","version":"1.0","content_scripts":[{"matches":["http://127.0.0.1/*","http://localhost/*"],"js":["content.js"],"run_at":"document_idle"}],"web_accessible_resources":[{"resources":["frame.html"],"matches":["http://127.0.0.1/*","http://localhost/*"]}]}`)
+		write("content.js", `document.addEventListener("focusin", (e) => {
+  if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName) || document.getElementById("inj-frame")) return;
+  const f = document.createElement("iframe");
+  f.id = "inj-frame";
+  f.src = chrome.runtime.getURL("frame.html");
+  document.body.appendChild(f);
+});`)
+		write("frame.html", "<!doctype html><title>Menu</title><p>fill me</p>")
+		return ext + "," + other
+	})
+	call, ok := browserCaller(t, srv, "e2e-1password")
+	page := ok("browser_navigate", map[string]any{"url": site.URL}, "Fixture")
+	m := regexp.MustCompile(`- textbox "Name" \[ref=(e\d+)\]`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no Name box in:\n%s", page)
+	}
+	r := call("browser_type", map[string]any{"ref": m[1], "text": "Alice"})
+	out := r.Result.Content[0].Text
+	if !r.Result.IsError {
+		t.Fatalf("type into a tab another extension put a frame on worked:\n%s", out)
+	}
+	t.Logf("the type that focused the input said:\n%s", strings.Join(strings.Split(out, "\n")[:1], "\n"))
+	// the tab comes back: the session Chrome took away takes an attach
+	// again (the frame that broke it sits in the page), so the agent can
+	// look at the page, as OUTCOME_UNKNOWN tells it to
+	page = ok("browser_snapshot", nil, "Fixture")
+	// the agent tries the field again, as agents do: Chrome refuses the
+	// commands for as long as that frame sits there, and the answer says
+	// PAGE_BLOCKED — the tab can't be used until it is gone — not the bare
+	// refusal, which reads like the page's own failure
+	r2 := call("browser_type", map[string]any{"ref": m[1], "text": "Bob"})
+	out = r2.Result.Content[0].Text
+	if !r2.Result.IsError || !strings.HasPrefix(out, "PAGE_BLOCKED: ") {
+		t.Fatalf("type into a tab Chrome keeps refusing answered (want PAGE_BLOCKED):\n%s", out)
+	}
+}

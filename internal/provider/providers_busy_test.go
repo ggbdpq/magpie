@@ -78,8 +78,12 @@ func TestProvidersChangeRefusedWhileAnotherMagpieHolds(t *testing.T) {
 	if !errors.As(err, &busy) {
 		t.Fatalf("a change while another magpie held providers.json answered %v", err)
 	}
-	if took := time.Since(start); took < 600*time.Millisecond {
-		t.Errorf("refused after %v: not after a try and one more", took)
+	// the wait ran out and the try once more was refused. A file whose
+	// last wait ran out is waited less the next time (stuckWait): the
+	// holder is taken to hold it still, so the second try doesn't wait
+	// the whole wait again — the refusal says it tried, then gives up.
+	if took := time.Since(start); took < 300*time.Millisecond {
+		t.Errorf("refused after %v: not even one try's wait", took)
 	}
 	// on Windows the holder's lock keeps its pid from being read
 	if busy.Pid != holder.Process.Pid && !(runtime.GOOS == "windows" && busy.Pid == 0) {

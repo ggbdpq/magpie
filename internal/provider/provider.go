@@ -2107,6 +2107,8 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *listing)
 	if p.PickedFrom, asked = listedWith(*p, was, account, picked, now); !asked {
 		return false, false, nil
 	}
+	p.Delisted = delistedWith(*p, was)
+	p.DelistedAt = delistedAtWith(*p, was)
 	p.ByHand = byHandWith(*p, was)
 	if was != nil {
 		if p.Was == nil {
@@ -2182,9 +2184,20 @@ func editRecord(id string, made bool, change func(q *Provider) (bool, error)) er
 		f.Providers = append(f.Providers, Provider{ID: id})
 		i = len(f.Providers) - 1
 	}
+	// its keys' plan and balance cards are read again in full when this
+	// changed them, as Save does (an edited provider's balances are): not
+	// merged into the ones read before, merged by a card's refresh, a
+	// provider's one card stayed beside its keys' once it had a second
+	// key, and a key removed, switched off or given a new value kept its
+	// card (smartodoapp on X)
+	hadCards := keyCardsSaved(f.Providers[i])
 	changed, err := change(&f.Providers[i])
 	if err != nil || !changed {
 		return err
+	}
+	if !slices.Equal(hadCards, keyCardsSaved(f.Providers[i])) {
+		forgetPlanQuotas()
+		ForgetBalances()
 	}
 	return store(f)
 }

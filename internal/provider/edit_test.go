@@ -85,7 +85,7 @@ func TestEditOfAnAccountKeepsWhatWasSetMeanwhile(t *testing.T) {
 		t.Errorf("the name given meanwhile was written over: %+v", s.AccountNames)
 	}
 	if s, _ := AccountCapsOf("codex", "me@example.com").Of("5 hours"); s != 70 {
-		t.Errorf("the cap set meanwhile was written over: %d%%", s)
+		t.Errorf("the cap set meanwhile was written over: %v%%", s)
 	}
 }
 

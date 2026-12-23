@@ -179,6 +179,21 @@ func (p Provider) ListedAPIs(model string) []Protocol {
 			return out
 		}
 	}
+	// AI Studio's OpenAI-compatible endpoint refuses a Gemini image model's
+	// answer now: "Image generation is not yet supported on the
+	// chat.completions endpoint for this model. Please use … the native
+	// Gemini API" (#11135). Its models are the Gemini API's list again
+	// (AIStudioPair), and a draw of one is asked there (the gateway's
+	// viaFor), so a Gemini image model — named for one (catalog.DrawsID:
+	// gemini-2.5-flash-image, gemini-nano-banana-2.1) or the user's word
+	// (ModelKind) — is served on the Gemini base an AI Studio key fills in
+	// (aiStudioNative), at the same place with the same key. One whose
+	// Gemini base is another vendor's, and one whose Gemini URL the user
+	// cleared, are left to speak for themselves.
+	if p.Account == nil && !p.IsRemoteMagpie() && !p.IsVertex() && googleDecides(p.Gemini) && geminiNamed(model) &&
+		(p.ModelKind(model) == KindImage || catalog.DrawsID(model)) {
+		return []Protocol{Gemini}
+	}
 	// Model Studio's Anthropic-compatible Messages API serves the models
 	// Alibaba deploys itself (kimi-k3.1-pro, glm-5.4), never those it
 	// forwards to their own vendor, named vendor/model (kimi/kimi-k3.1-pro,

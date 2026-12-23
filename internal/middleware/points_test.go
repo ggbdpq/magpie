@@ -120,6 +120,46 @@ func TestStrategiesServedWhileOn(t *testing.T) {
 	}
 }
 
+// A strategy may say its order stands as it gives it: exact, true, on an
+// object strategy registers it with routes.Strategy.Exact, and the gateway
+// then tries the order it gave, no fit sort over it (routes.Apply's check
+// and the order itself unchanged). A function strategy, an object that
+// doesn't say it, and one whose exact isn't true are not exact (#7941: a
+// strategy that has weighed the seats itself had no way to say so, and a
+// fit sort went over its order).
+func TestStrategySaysItsOrderStands(t *testing.T) {
+	e := file(t, `export const strategies = {
+		said: { exact: true, order: (p, s) => s.map((_, i) => i) },
+		unsaid: { order: (p, s) => s.map((_, i) => i) },
+		fn: (p, s) => s.map((_, i) => i),
+		words: { exact: "yes", order: (p, s) => s.map((_, i) => i) },
+	};`)
+	def := file(t, `export default { strategies: { dsaid: { exact: true, order: (p, s) => s.map((_, i) => i) } } };`)
+	use(t, e, def)
+	serve(t)
+	for _, say := range []struct {
+		name  string
+		exact bool
+	}{
+		{"x/said", true},
+		{"x/unsaid", false},
+		{"x/fn", false},
+		{"x/words", false},
+		{"x/dsaid", true},
+	} {
+		s, ok := routes.Find(say.name)
+		if !ok {
+			t.Fatalf("%s isn't served", say.name)
+		}
+		if s.Exact != say.exact {
+			t.Fatalf("%s: Exact %v, want %v", say.name, s.Exact, say.exact)
+		}
+	}
+	if got := order(t, "x/said", 3); !slices.Equal(got, []int{0, 1, 2}) {
+		t.Fatal("said:", got)
+	}
+}
+
 // A module turned off here (the Plugins page) is no longer served at once,
 // without waiting for the look for other processes' writes, which is
 // seconds apart (#3185).

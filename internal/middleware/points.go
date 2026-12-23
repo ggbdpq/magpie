@@ -67,6 +67,10 @@ var strategyName = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 type strat struct {
 	name string
 	h    moejs.Hook
+	// exact is its word that its order stands as it gives it
+	// (routes.Strategy.Exact): no fit sort runs over it. A strategy that
+	// has weighed the seats itself has had no way to say so (#7941)
+	exact bool
 }
 
 // points is the runtime a module's strategies and onUsage share, one call
@@ -92,7 +96,7 @@ func (m *mw) discover(in *inst) error {
 		if !ok {
 			return fmt.Errorf("strategy %q is neither a function nor an object with an order function", n)
 		}
-		m.strats = append(m.strats, strat{n, h})
+		m.strats = append(m.strats, strat{n, h, in.exact(n)})
 	}
 	if len(m.strats) == 0 && !m.hasUse {
 		return nil
@@ -156,6 +160,41 @@ func (in *inst) member(n string) (moejs.Hook, bool) {
 		}
 	}
 	return moejs.Hook{}, false
+}
+
+// exact is whether strategy n says its order stands as it gives it:
+// strategies.n.exact, true, a word an object strategy may say beside its
+// order (a function strategy has none), read where discover reads the
+// strategies: a named export, or default's member. Anything else it may
+// say there is not the word: the fit sort stays on (routes.Strategy.Exact).
+func (in *inst) exact(n string) bool {
+	v, ok := in.rt.Export("strategies")
+	if !ok || v.IsUndefined() {
+		d, ok := in.rt.Export("default")
+		if !ok || !d.IsObject() {
+			return false
+		}
+		if v, _ = in.rt.Get(d, "strategies"); v.IsUndefined() {
+			return false
+		}
+	}
+	if !v.IsObject() {
+		return false
+	}
+	s, err := in.rt.Get(v, n)
+	if err != nil {
+		return false
+	}
+	e, err := in.rt.Get(s, "exact")
+	if err != nil || e.IsUndefined() {
+		return false
+	}
+	g, err := in.rt.ToGo(e)
+	if err != nil {
+		return false
+	}
+	b, ok := g.(bool)
+	return ok && b
 }
 
 // take holds the module's points runtime, waiting at most wait (forever
@@ -222,7 +261,9 @@ type seatJSON struct {
 
 var errBusy = errors.New("its runtime was busy past the time a strategy has")
 
-// strategy is s of m as the router's strategy point takes it.
+// strategy is s of m as the router's strategy point takes it. One that
+// said its order stands as it gives it (strategies.n.exact) is registered
+// Exact: the gateway tries its order as it gave it, no fit sort over it.
 func (m *mw) strategy(s strat) routes.Strategy {
 	return routes.Strategy{Order: func(pool string, seats []routes.Seat) []int {
 		order, err := m.order(s.h, pool, seats)
@@ -234,7 +275,7 @@ func (m *mw) strategy(s strat) routes.Strategy {
 			}
 		}
 		return order
-	}}
+	}, Exact: s.exact}
 }
 
 // order asks h for seats' order, checked to be a permutation of them.

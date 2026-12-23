@@ -361,7 +361,13 @@ func TestPolicyRefusalShapes(t *testing.T) {
 		`{"error":{"code":"content_filter","message":"The response was filtered","innererror":{"code":"ResponsibleAIPolicyViolation"}}}`:     true,
 		`{"error":{"code":"invalid_prompt","message":"Invalid prompt: your prompt was flagged as potentially violating our usage policy."}}`: true,
 		`{"error":{"code":"invalid_prompt","message":"Invalid prompt: missing field"}}`:                                                      false,
-		`{"error":{"type":"invalid_request_error","message":"max_tokens: too large"}}`:                                                       false,
+		// the ChatGPT backend's safety pause, its code alone, its code on
+		// the Responses error event's own, and its message alone of it
+		// (#7797)
+		`{"error":{"code":"misalignment_policy_violation","message":"This request was blocked by our safety systems. Reason: Potentially unintended activity."}}`:      true,
+		`{"type":"error","code":"misalignment_policy_violation","message":"This request was blocked by our safety systems. Reason: Potentially unintended activity."}`: true,
+		`{"error":{"message":"This request was blocked by our safety systems. Reason: Potentially unintended activity."}}`:                                             true,
+		`{"error":{"type":"invalid_request_error","message":"max_tokens: too large"}}`:                                                                                 false,
 		`not json`: false,
 	} {
 		if _, got := policyRefusal([]byte(body)); got != want {

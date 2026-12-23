@@ -5437,6 +5437,10 @@ var filterReasons = map[string]string{
 	// OpenAI's images API's code when its moderation refuses a prompt or
 	// an image: "Your request was rejected by the safety system" (#11111)
 	"moderation_blocked": "moderation_blocked",
+	// the ChatGPT backend's safety pause of a whole turn, which Codex shows
+	// as its own "Chat paused as a precaution", its stream failing with the
+	// code on a 200 (#7797)
+	"misalignment_policy_violation": "misalignment_policy_violation",
 	// Factory's usage policy check, a 403 whose code droid 0.245.0 tells
 	// apart from an account's 403 the same way (the Factory plugin keeps
 	// the code on the error it hands magpie): handed on as its 403, the
@@ -6041,14 +6045,15 @@ var flaggedWords = lazyre.New(`(?i)flagged|usage polic`)
 // "Your request was rejected by the safety system" and DALL·E's
 // content_policy_violation "Your request was rejected as a result of our
 // safety system", Azure's "Your task failed as a result of our safety
-// system", DashScope's DataInspectionFailed "Input data may contain
+// system", the ChatGPT backend's "This request was blocked by our safety
+// systems" (#7797), DashScope's DataInspectionFailed "Input data may contain
 // inappropriate content" and Ark's "the input text may contain sensitive
 // information" where a path kept no code, and a Chinese relay's
 // 内容审核未通过 / 图片审核不通过. Only words
 // that name the moderation refusing or the content as against a policy:
 // a 400 for a malformed request ("Invalid size", OpenAI's own `moderation`
 // parameter given a bad value) names neither, and still stops.
-var moderationWords = lazyre.New(`(?i)\bcontent[ _-]?moderation\b|\bmoderation[ _-]?(?:blocked|rejected|refused|failed|flagged)\b|\b(?:rejected|blocked|refused|flagged|filtered|failed) (?:by|as a result of|due to) (?:the |our )?(?:safety|moderation|content) (?:system|filters?|polic(?:y|ies))\b|\bcontent[ _-]?policy[ _-]?violation\b|\bmay contain (?:inappropriate content|sensitive information)\b|内容审核|审核(?:未|不)通过|(?:涉嫌|包含|含有)(?:违规|敏感)内容`)
+var moderationWords = lazyre.New(`(?i)\bcontent[ _-]?moderation\b|\bmoderation[ _-]?(?:blocked|rejected|refused|failed|flagged)\b|\b(?:rejected|blocked|refused|flagged|filtered|failed) (?:by|as a result of|due to) (?:the |our )?(?:safety|moderation|content) (?:systems?|filters?|polic(?:y|ies))\b|\bcontent[ _-]?policy[ _-]?violation\b|\bmay contain (?:inappropriate content|sensitive information)\b|内容审核|审核(?:未|不)通过|(?:涉嫌|包含|含有)(?:违规|敏感)内容`)
 
 // moderationAccountWords name an account or key beside moderation words:
 // a vendor suspending the account over what it moderated, or a review of

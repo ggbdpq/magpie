@@ -4648,6 +4648,17 @@ async function renderUpdateBadge() {
   if (u) updateLast = u, u.at = Date.now();
   const following = !!u && (u.updating || u.waiting && ["checking", "downloading"].includes(u.state));
   if (b.dataset.following && !following) { delete b.dataset.following; b.classList.remove("busy"); }
+  // the port died under a pull or a wait (Reexec's own, #7612): reload
+  // into whatever answers next, as the waitPoll's rejection already does
+  if (!u && (b.dataset.pulling || b.dataset.waiting)) {
+    b.classList.add("busy");
+    label.textContent = t("Restarting…");
+    return backAsNew(updateLast?.current || pageVersion);
+  }
+  // a restart's wait is tracked while it lasts, so the death of the port
+  // under one is seen above; a pull's own death is in dataset.pulling
+  if (u?.waiting) b.dataset.waiting = "1";
+  else delete b.dataset.waiting;
   // pulling: a click is downloading it again, and restarts once it's in
   const pulling = !!u && !!b.dataset.pulling && ["checking", "downloading", "ready"].includes(u.state);
   if (b.dataset.pulling && !pulling) {
@@ -4669,14 +4680,12 @@ async function renderUpdateBadge() {
     label.textContent = t("Updating…");
     // an answer means it didn't: the password prompt dismissed, the swap
     // failed, or a newer version is out and downloading first (dawnmarch7429)
-    const a = await api("update/install", installFrom()).catch(() => ({}));
-    if (!a) return backAsNew(u.current);
-    if (a) {
-      if (["checking", "downloading"].includes(a.state)) b.dataset.pulling = "1";
-      else b.classList.remove("busy");
-      if (a.waiting) b.dataset.armed = String(Date.now());
-      renderUpdateBadge();
-    }
+    const a = await api("update/install", installFrom()).catch(() => null);
+    if (!a) { label.textContent = t("Restarting…"); return backAsNew(u.current); }
+    if (["checking", "downloading"].includes(a.state)) b.dataset.pulling = "1";
+    else b.classList.remove("busy");
+    if (a.waiting) b.dataset.armed = String(Date.now());
+    renderUpdateBadge();
   };
   const pull = (how) => {
     b.dataset.pulling = how;
@@ -4790,13 +4799,19 @@ async function skipUpdate(v) {
 
 // backAsNew waits, in magpie web, for the version the page restarted into
 // to answer in its place, and reloads the page from it (#111).
+let backWaiting = false;
 async function backAsNew(was) {
-  if (!web) return;
+  if (!web || backWaiting) return;
+  backWaiting = true;
   for (let i = 0; i < 180; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     const u = await fetch("api/update").then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    if (u && u.current !== was) return location.reload();
+    if (u && u.current !== was) {
+      if (!reloadingAnew) { reloadingAnew = true; location.reload(); }
+      return;
+    }
   }
+  backWaiting = false;
 }
 
 // servedAnew reloads, once, a page another magpie version now answers for
@@ -21375,7 +21390,7 @@ async function renderUpdate(r, u) {
     if (servedAnew(u)) return;
     if (!u || !r.isConnected || seqOf(r) !== seq) return;
     if (early) updateSeq.set(r, seq + 1); // stops timers
-  } else if (!r.isConnected) return;
+  } else if (servedAnew(u) || !r.isConnected) return;
   updateLast = u, u.at ??= Date.now();
   const who = r.querySelector(".who"), val = r.querySelector(".val");
   const sub = who.querySelector(".sub") || who.appendChild(el("div", "sub"));
@@ -21447,8 +21462,16 @@ async function renderUpdate(r, u) {
       if (u.error) sub.classList.add("wraps");
       // back with an answer only when it didn't restart: a busy gateway
       // has the restart wait for it to be idle (#577)
+      let installing = false;
       const install = async (when) => {
-        const a = await api("update/install", { ...installFrom(), ...(when ? { when } : {}) }).catch(() => ({ state: "error" }));
+        if (installing) return;
+        installing = true;
+        const mine = seqOf(r) + 1;
+        updateSeq.set(r, mine);
+        dim();
+        if (when === "now") sub.textContent = t("Restarting…");
+        const a = await api("update/install", { ...installFrom(), ...(when ? { when } : {}) }).catch(() => (when === "cancel" ? {} : null));
+        if (!r.isConnected || seqOf(r) !== mine) return;
         if (a) return renderUpdate(r, a.current ? a : undefined);
         sub.textContent = t("Restarting…");
         backAsNew(u.current);

@@ -73,7 +73,12 @@
 // one since (CodeArts' reasoning effort at a model's options, #11168) is
 // the agent's, and connect may carry it forward into the entry it
 // rebuilds for a model still listed, while magpie still decides which
-// models are in and one that left goes with its entry.
+// models are in and one that left goes with its entry. currentModelsFrom
+// names another key path to read them from, for an agent whose entries an
+// agent adds to are written beside a merged key of its own (CodeArts'
+// bridge merges provider.magpie.options.headers for the user's headers,
+// and its model entries are a second object): that key's object is
+// currentModels, and merge's is untouched.
 // effort: true gives its row a field for how hard magpie's models reason,
 // which the gateway asks its requests for (an agent with no setting of
 // its own for it). wsl: true, for an agent that takes a built-in's place
@@ -206,6 +211,13 @@ type Desc struct {
 	// Merge are key paths whose object connect returns magpie's members
 	// of, each written beside the user's own (json only)
 	Merge []string `json:"merge"`
+	// CurrentModels is a key path whose object connect is given as
+	// currentModels, this file's entries there now, for a module whose
+	// entries an agent adds to inside them (a model's options): merge's
+	// one key serves unless the agent keeps its entries under another.
+	// Magpie still decides which entries are in, and one it no longer
+	// writes goes with its entry.
+	CurrentModels string `json:"currentModelsFrom"`
 	// Effort gives the agent's row magpie's effort field
 	Effort bool `json:"effort"`
 	// WSL has the agent in WSL distros too
@@ -694,6 +706,14 @@ func (d *Desc) check() error {
 			return fmt.Errorf("agent.merge %q is the model's own key", m)
 		}
 		d.Merge[i] = m
+	}
+	if d.CurrentModels = strings.TrimSpace(d.CurrentModels); d.CurrentModels != "" {
+		switch {
+		case d.Format != "json":
+			return errors.New("agent.currentModelsFrom is for a json agent.config")
+		case d.CurrentModels == d.Model:
+			return fmt.Errorf("agent.currentModelsFrom %q is the model's own key", d.CurrentModels)
+		}
 	}
 	for i, al := range d.Aliases {
 		al = strings.TrimSpace(al)

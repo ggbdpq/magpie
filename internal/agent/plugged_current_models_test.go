@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -103,5 +104,78 @@ export function connect({ gateway, models, currentModels }) {
 	after, _ := os.ReadFile(path)
 	if string(after) != string(b[:len(b)-4]) {
 		t.Fatalf("the file that doesn't parse was written over:\n%s", after)
+	}
+}
+
+// An agent that keeps entries a key other than its one merge key writes
+// says where they are with currentModelsFrom (CodeArts' bridge merges
+// provider.magpie.options.headers for the user's own headers, and its
+// model entries are written beside them, so merge's one key is not the
+// entries': #11168's currentModels would never reach it). connect is
+// given those entries as currentModels, and merge's own key is untouched.
+func TestPluggedCurrentModelsFromNamesAnotherKey(t *testing.T) {
+	home := pluggedHome(t, `
+export const agent = {
+  id: "modelmerge",
+  name: "Model Merge",
+  config: "~/.modelmerge/config.json",
+  merge: ["provider.magpie.headers"],
+  currentModelsFrom: "provider.magpie.models",
+};
+export function connect({ gateway, models, currentModels }) {
+  const entries = {};
+  for (const m of models) {
+    const e = { id: m.id, name: m.name };
+    const had = currentModels && currentModels[m.id];
+    if (had && had.options) e.options = had.options;
+    entries[m.id] = e;
+  }
+  return { "provider.magpie.v1": gateway.v1, "provider.magpie.headers": { "x-api-key": gateway.key }, "provider.magpie.models": entries };
+}`)
+	path := filepath.Join(home, ".modelmerge", "config.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(`{"theme":"dark"}`), 0o644)
+	effort := func() string {
+		v, _ := edit.GetJSON(path, "provider.magpie.models.deepseek/pro.options.reasoningEffort")
+		return v
+	}
+
+	a, err := Find("modelmerge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Field("provider").Set("magpie"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := edit.GetJSON(path, "provider.magpie.headers.x-api-key"); v != gateway.TokenFor("modelmerge") {
+		t.Fatalf("the merged key's member is not there:\n%s", readFile(path))
+	}
+	if err := edit.SetJSON(path, edit.KV{Path: "provider.magpie.models.deepseek/pro.options.reasoningEffort", Value: "high"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := provider.Save(provider.Provider{ID: "deepseek", Name: "DeepSeek", Chat: "https://api.deepseek.com/v1", Key: "k", Models: []string{"pro", "flash"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if effort() != "high" {
+		t.Fatalf("the effort was lost on catalog sync: %q\n%s", effort(), readFile(path))
+	}
+	if v, _ := edit.GetJSON(path, "provider.magpie.headers.x-api-key"); v != gateway.TokenFor("modelmerge") {
+		t.Fatalf("the merged key's member was lost on sync:\n%s", readFile(path))
+	}
+
+	// the entries connect is given come from that key alone: the file's
+	// own object under it, not the merged one's members
+	if err := edit.SetJSON(path, edit.KV{Path: "provider.magpie.headers.x-api-key", Value: "manual-fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if effort() != "high" {
+		t.Fatalf("the effort was lost on a sync after a manual header:\n%s", readFile(path))
 	}
 }

@@ -585,15 +585,20 @@ func plugged(at place, p *agentplug.Agent) *Agent {
 		// only what magpie wrote over first). connect may carry forward
 		// of a still-listed entry what its agent owns; magpie still
 		// decides which models are in, and one that left goes with its
-		// entry. One merge key only: with more, whose entries these are
-		// would be a guess. None where the file can't be read (gjson
-		// reads on into a file cut short, and one that doesn't parse is
-		// unknown, never its first half's value; edit.SetJSON refuses
-		// such a file, so the sync fails and says why), or the key holds
-		// no object.
-		if len(d.Merge) == 1 {
+		// entry. The key is the module's own currentModelsFrom when it
+		// names one, else its one merge key: with more than one and none
+		// named, whose entries these are would be a guess. None where the
+		// file can't be read (gjson reads on into a file cut short, and
+		// one that doesn't parse is unknown, never its first half's
+		// value; edit.SetJSON refuses such a file, so the sync fails and
+		// says why), or the key holds no object.
+		at := d.CurrentModels
+		if at == "" && len(d.Merge) == 1 {
+			at = d.Merge[0]
+		}
+		if at != "" {
 			if b, err := edit.Read(f.path); err == nil && (len(b) == 0 || json.Valid(jsonc.ToJSON(b))) {
-				if raw, ok := f.raw(d.Merge[0]); ok {
+				if raw, ok := f.raw(at); ok {
 					var cur map[string]any
 					if json.Unmarshal([]byte(raw), &cur) == nil && len(cur) > 0 {
 						in["currentModels"] = cur

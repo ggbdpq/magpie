@@ -734,7 +734,7 @@ func (d *Desc) checkSettings() error {
 	// the keys magpie writes itself, which no setting's path may be
 	taken := map[string][]string{}
 	cfg, base := strings.TrimSpace(d.Config), d.Base
-	taken[cfg] = append([]string{d.Model}, d.Merge...)
+	taken[cfg] = append([]string{d.Model, d.CurrentModels}, d.Merge...)
 	if st := d.Startup; st != nil {
 		taken[strings.TrimSpace(st.Config)] = append([]string{st.Model}, slices.Collect(maps.Keys(st.Keys))...)
 	}

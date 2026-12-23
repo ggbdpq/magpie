@@ -56,6 +56,8 @@ func TestSettingsRefused(t *testing.T) {
 		src("", `{ key: "a", label: "x", type: "toggle", path: "llm.model" }`):                                       "where magpie writes",
 		src("", `{ key: "a", label: "x", type: "toggle", path: "llm" }`):                                             "where magpie writes",
 		src(`, merge: ["mods"]`, `{ key: "a", label: "x", type: "toggle", path: "mods.x" }`):                         "where magpie writes",
+		src(`, currentModelsFrom: "entries"`, `{ key: "a", label: "x", type: "toggle", path: "entries" }`):           "where magpie writes",
+		src(`, currentModelsFrom: "entries"`, `{ key: "a", label: "x", type: "toggle", path: "entries.models.x" }`):  "where magpie writes",
 		src("", `{ key: "a", label: "x", type: "toggle" }, { key: "b", label: "y", type: "toggle", path: "a" }`):     `is "a"'s`,
 		src("", `{ key: "a", label: "x", type: "toggle", default: "yes" }`):                                          "true or false",
 		src("", `{ key: "a", label: "x", type: "choice", options: [{ value: "one" }] }`):                             "2 to 24 options",

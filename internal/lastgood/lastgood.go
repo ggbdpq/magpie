@@ -242,9 +242,12 @@ func (e *EditedError) Unwrap() error { return ErrEdited }
 // every byte zero, is an *EditedError and nothing is written; magpie's
 // own writes go through a renamed temp file, so a bad file it didn't
 // leave is someone's edit, and writing the last good generation and the
-// change over it lost that edit (sarosaka1023 on X). An empty or zeroed
-// one, which a crash leaves (#1505), is kept aside and written over as
-// Keep does.
+// change over it lost that edit (sarosaka1023 on X). A rewrite in place
+// by another tool reads the same way mid-write — not empty, not zeroed,
+// its first bytes already there — so one that isn't valid is waited on
+// first (settled), and the rewrite's own bytes, once it is done, are kept
+// like any valid file's (#5762). An empty or zeroed one, which a crash
+// leaves (#1505), is kept aside and written over as Keep does.
 func KeepEdited(path string, valid Valid, perm fs.FileMode) error {
 	b, err := steady.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -252,6 +255,16 @@ func KeepEdited(path string, valid Valid, perm fs.FileMode) error {
 	}
 	if err != nil {
 		return err
+	}
+	if !valid(b) {
+		var serr error
+		b, _, serr = settled(path, b, valid)
+		if errors.Is(serr, fs.ErrNotExist) {
+			return nil // gone under the wait: a file not there needs neither
+		}
+		if serr != nil {
+			return serr
+		}
 	}
 	if !valid(b) && Edited(b) {
 		return &EditedError{Path: path, Why: why(b)}

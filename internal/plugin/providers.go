@@ -216,7 +216,10 @@ type Provider struct {
 	// token once (auth.rotating): renewed, the old one is refused
 	// (invalid_grant). Two computers holding a copy would race to renew it
 	// and the loser is signed out for good, so its sign-ins are never
-	// carried by a backup or a sync (provider.CollectSignIns, #5583).
+	// carried by a backup or a sync (provider.CollectSignIns, #5583). A
+	// manual API key of the same provider (type "api") is carried: magpie
+	// never renews one (RenewAt renews an OAuth sign-in only), so nothing
+	// races (#7624).
 	Rotating bool `json:"rotating,omitempty"`
 	// UsageCmdOnly is the auth hook declaring that its usage hook takes
 	// usageCmdOnly (auth.usageCmdOnly): agy-cli then checks the agy it

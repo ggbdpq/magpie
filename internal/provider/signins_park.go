@@ -65,8 +65,10 @@ const TakenKept = 30 * 24 * time.Hour
 
 // Parkable are this computer's sign-ins a sync can't copy that it can
 // keep in the file for it: a rotating plugin's, not one taken from the
-// vendor's app here (Local: it renews only from that app), and not of a
-// subscription left out of sync here (except).
+// vendor's app here (Local: it renews only from that app), not of a
+// subscription left out of sync here (except), and not a manual API key
+// (type "api"): that one is carried as any sign-in (#7624), so a take
+// can't take it off the computer that keeps the set.
 func Parkable(except []string) (map[string]json.RawMessage, error) {
 	all, err := plugin.AuthEntries()
 	if err != nil {
@@ -76,7 +78,7 @@ func Parkable(except []string) (map[string]json.RawMessage, error) {
 	var got map[string]json.RawMessage
 	for k, raw := range all {
 		id := plugin.ProviderOf(k)
-		if !rotating[id] || out[id] || appBound(raw) {
+		if !rotating[id] || out[id] || appBound(raw) || plugin.AuthIsAPI(raw) {
 			continue
 		}
 		if got == nil {

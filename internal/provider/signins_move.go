@@ -18,8 +18,10 @@ type SignInsMove struct {
 // refresh token rotates, Stay) into s.Moved, all but those taken from the
 // vendor's app here (Local), which renew only from it: each read under its renewal
 // lock, which is held until Done, so nothing here renews one between the
-// file taking it and this computer letting it go. Called after
-// CollectSignIns, before the file is written.
+// file taking it and this computer letting it go. A manual API key is not
+// moved either: it rides the carried sign-ins (#7624), and the computer
+// that made the file keeps it. Called after CollectSignIns, before the
+// file is written.
 func MoveSignIns(s *SignIns) (*SignInsMove, error) {
 	if s == nil {
 		return nil, errors.New("no sign-ins to move")
@@ -32,8 +34,10 @@ func MoveSignIns(s *SignIns) (*SignInsMove, error) {
 	var keys []string
 	for k, raw := range all {
 		// one taken from the vendor's app here renews only from it: it
-		// stays (CollectSignIns named it in Local)
-		if rotating[plugin.ProviderOf(k)] && !appBound(raw) {
+		// stays (CollectSignIns named it in Local). A manual API key is
+		// carried, not moved: it is static, so nothing here lets it go
+		// (#7624)
+		if rotating[plugin.ProviderOf(k)] && !appBound(raw) && !plugin.AuthIsAPI(raw) {
 			keys = append(keys, k)
 		}
 	}

@@ -831,7 +831,7 @@ switch that anyone with the file and the passphrase can use those accounts.
   takes magpie's own copies only (`carried`): not an agent's own account
   (`own`), not one in an agent's own home (`Home`), not a hidden row, not a
   `plugin:` row, not a retired built-in. Codex's live auth.json goes as its
-  own record. Plugins' sign-ins come from [`plugin.CarriedAuth`](../../internal/plugin/carry.go).
+  own record. Plugins' sign-ins come from [`plugin.AuthEntries`](../../internal/plugin/carry.go).
   Each record has an id that names the account (agent, lower-case email and
   organisation; or the account key), its time of renewal and a hash; ids two
   rows share are left out on both sides, as no one can tell which is which.
@@ -844,7 +844,18 @@ switch that anyone with the file and the passphrase can use those accounts.
   out one an older file carried, so a sync neither sends nor takes one
   and a Restore writes none. Each computer signs in to them itself
   (`TestCollectSignInsLeavesARotatingSignInOut`,
-  `TestKnownRotatingSignInsStayWithNoPluginListed`). The file names them
+  `TestKnownRotatingSignInsStayWithNoPluginListed`). A manual API key of
+  such a provider (type "api" in plugin-auth.json) is carried still: a
+  static key the user signed in to by hand, which magpie never renews
+  (RenewAt renews an OAuth sign-in only), so there is no token the vendor
+  spends once in it and nothing to race (#7624). An entry that doesn't say
+  it is one stays out — what isn't known to be safe isn't carried
+  (`TestCollectSignInsCarriesARotatingProvidersAPIKey`,
+  `TestKnownRotatingProvidersAPIKeyIsCarriedWithNoPluginListed`,
+  `TestMergeSignInsCarriesARotatingProvidersAPIKey`,
+  `TestRestoreSignInsPutsARotatingProvidersAPIKeyIn`,
+  `TestMoveSignInsLeavesARotatingProvidersAPIKeyBe`,
+  `TestParkableLeavesARotatingProvidersAPIKeyBe`). The file names them
   (`SignIns.Stay`, id → the plugin's name), and both ends say so:
   Export's answer (`signInsStay`) and `magpie backup` list them, and
   `RestoreSignIns` lists those not signed in here (`SignInsResult.Stay`,
@@ -867,7 +878,11 @@ switch that anyone with the file and the passphrase can use those accounts.
   them in `SignIns.Moved` (not `Stay`), read under each account's renewal
   lock ([`plugin.StartMove`](../../internal/plugin/move.go), host.js
   `lockRenew`'s file, held and kept fresh until `Done`), so nothing renews
-  one between the read and the let-go. Only once the file is written does
+  one between the read and the let-go. A manual API key of a rotating
+  provider is neither moved nor let go: it rides the carried sign-ins
+  (#7624), so the computer that made the file keeps it
+  (`TestMoveSignInsLeavesARotatingProvidersAPIKeyBe`). Only once the file
+  is written does
   `Done(true)` list the tokens, as hashes, in `plugin-auth.moved.json`
   (a value another sign-in here shares is left off) and then remove the
   entries still as read; a seal or write that fails is `Done(false)`, which
@@ -899,7 +914,8 @@ switch that anyone with the file and the passphrase can use those accounts.
   (`Config.SignInsPark`, `sign-ins-park` in the CLI), this computer's
   own choice and never in the setup text. With it, the sync's file
   carries this computer's sign-ins of `Stay`'s kind (`provider.Parkable`:
-  rotating, not app-taken, not left out by `SignInsExcept`) in
+  rotating, not app-taken, not a manual API key — that one is carried as
+  any sign-in (#7624) — not left out by `SignInsExcept`) in
   `SignIns.Parked`, by computer id with its name and when the set last
   changed, sent again whenever one renews ([`park.go`](../../internal/davsync/park.go),
   [`signins_park.go`](../../internal/provider/signins_park.go)). Nothing

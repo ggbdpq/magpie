@@ -27,7 +27,10 @@ package provider
 //     signed in on the computer that signed in, and one carried by a
 //     backup or a sync made before the plugin said so is left out here.
 //     An export can move it instead (MoveSignIns, signins_move.go): the
-//     file takes it, and this computer lets it go.
+//     file takes it, and this computer lets it go. A manual API key of
+//     the same provider (type "api") is carried all the same: it is
+//     static, magpie never renews one, so there is no token the vendor
+//     spends once in it and nothing to race (#7624).
 
 import (
 	"bytes"
@@ -219,8 +222,8 @@ func (s *SignIns) records() map[string]signInRec {
 	if len(s.Plugins) > 0 {
 		rotating := rotatingPlugins()
 		for k, raw := range s.Plugins {
-			if rotating[plugin.ProviderOf(k)] {
-				continue // a refresh token the vendor spends once (#5583)
+			if !carriedPlugin(k, raw, rotating) {
+				continue // a refresh token the vendor spends once (#5583), a manual API key apart (#7624)
 			}
 			add(pluginRec(k, raw))
 		}
@@ -284,7 +287,9 @@ func subName(names map[string]string, id string) string { return cmp.Or(names[id
 // staying are the names of the subscriptions whose sign-ins s left where
 // it came from (Stay), and of those an older file carried and records
 // leaves out for rotating, that have no sign-in in here (plugin-auth.json's
-// entries): what is to be signed in to on this computer.
+// entries): what is to be signed in to on this computer. A manual API key
+// the file carries (#7624) signs its subscription in here, so it names
+// nothing.
 func (s *SignIns) staying(here map[string]json.RawMessage) []string {
 	if s == nil {
 		return nil
@@ -298,8 +303,8 @@ func (s *SignIns) staying(here map[string]json.RawMessage) []string {
 	if len(s.Plugins) > 0 {
 		rotating := rotatingPlugins()
 		var names map[string]string
-		for k := range s.Plugins {
-			if id := plugin.ProviderOf(k); rotating[id] && want[id] == "" {
+		for k, raw := range s.Plugins {
+			if id := plugin.ProviderOf(k); rotating[id] && !plugin.AuthIsAPI(raw) && want[id] == "" {
 				if names == nil {
 					names = pluginSubNames()
 				}
@@ -323,10 +328,11 @@ func (s *SignIns) staying(here map[string]json.RawMessage) []string {
 // rotatingPlugins are the ids of the plugins whose auth hook says their
 // refresh tokens rotate (Rotating): a sign-in of theirs is never carried,
 // so no computer holds a copy of a token the vendor lets be spent once
-// (#5583). Besides what a plugin says of its own, the community plugins
-// known to rotate (rotatesKnown) are never carried either: their auth
-// hooks said nothing of it when this landed, and the plugin host's list
-// may not be read yet when a sync runs at start.
+// (#5583), a manual API key of theirs apart (#7624, carriedPlugin). Besides
+// what a plugin says of its own, the community plugins known to rotate
+// (rotatesKnown) are never carried either: their auth hooks said nothing of
+// it when this landed, and the plugin host's list may not be read yet when
+// a sync runs at start.
 func rotatingPlugins() map[string]bool {
 	out := map[string]bool{}
 	for _, id := range rotatesKnown {
@@ -338,6 +344,18 @@ func rotatingPlugins() map[string]bool {
 		}
 	}
 	return out
+}
+
+// carriedPlugin is whether a plugin's sign-in entry goes with the sign-ins.
+// A rotating provider's is left out (#5583): the copy on a second computer
+// would race this one to renew the refresh token the vendor lets be spent
+// once — unless the entry is a manual API key (type "api", AuthIsAPI): a
+// static key the user signed in to by hand, which magpie never renews
+// (RenewAt renews an OAuth sign-in only), so carrying it races nothing
+// (#7624). An entry that doesn't say it is one stays out: what isn't known
+// to be safe isn't carried.
+func carriedPlugin(k string, raw json.RawMessage, rotating map[string]bool) bool {
+	return !rotating[plugin.ProviderOf(k)] || plugin.AuthIsAPI(raw)
 }
 
 // Hashes are s's sign-ins as their ids and the hashes of their
@@ -385,15 +403,17 @@ func CollectSignIns() (*SignIns, error) {
 	}
 	s := &SignIns{Plugins: pl}
 	// a plugin whose refresh token rotates is left out: its sign-in is one
-	// computer's alone, never a backup's or a sync's to copy (#5583)
+	// computer's alone, never a backup's or a sync's to copy (#5583) — a
+	// manual API key (type "api") of the same provider is carried still,
+	// magpie never renews one, so nothing races (#7624)
 	if len(s.Plugins) > 0 {
 		rotating := rotatingPlugins()
 		var names map[string]string
 		for k, raw := range s.Plugins {
-			id := plugin.ProviderOf(k)
-			if !rotating[id] {
+			if carriedPlugin(k, raw, rotating) {
 				continue
 			}
+			id := plugin.ProviderOf(k)
 			delete(s.Plugins, k)
 			if names == nil {
 				names = pluginSubNames()

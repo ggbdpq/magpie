@@ -402,9 +402,13 @@ func CatalogUsed(ms []catalog.Model, effort string, used []string) []byte {
 
 // CatalogUsedAudio is CatalogUsed for Codexes that do (audio) or may not
 // know "audio" as an input kind (TakesAudio), instead of the ones that read
-// this machine's catalogs (ReadersAudio).
+// this machine's catalogs (ReadersAudio). A local catalog's entries take
+// the installed CLI's exact text for a model both exact sources miss
+// (#11127), before a fallback's; the gateway's (EntriesAudio) serve a
+// remote client, whose CLI may be another version, and take none.
 func CatalogUsedAudio(ms []catalog.Model, effort string, used []string, audio bool) []byte {
 	entries := entriesAt(ms, 0, effort, audio)
+	alignLocalPrompts(ms, entries)
 	FitOwn(entries, used, OwnIn(ms))
 	out := struct {
 		Models []any `json:"models"`

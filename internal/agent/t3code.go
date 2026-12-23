@@ -441,6 +441,19 @@ var t3EffortLabels = map[string]string{"low": "Low", "medium": "Medium", "high":
 // T3's own Claude Haiku has, for a model that thinks at some level: T3 sets
 // Claude Code's alwaysThinkingEnabled by it, and Claude Code's requests with
 // thinking off ask the gateway with none. nil for a model with neither.
+//
+// Ultrathink and Ultracode are the two picks T3's own Claude models carry
+// past Max (#4601). T3's server compiles the main turn's model selection
+// against the instance's catalog, whose custom models take their picks from
+// what magpie writes here, so a custom model can carry both as its manifest
+// profiles do: Ultrathink is injected into the prompt as an "Ultrathink:"
+// prefix and never sent as an effort (promptInjectedValues), and Ultracode
+// is xhigh with T3's multi-agent workflow, which its server turns into a
+// switch of its own, keeping xhigh among the levels. Its manifest gives
+// Ultrathink to every Claude profile whose levels reach max and Ultracode
+// only where xhigh is a level of its own — opus-4-5 tops out at high, opus
+// and sonnet 4.6 skip xhigh — and neither to another vendor's model, so the
+// same terms ride on the levels of Claude Code's the model takes.
 func t3Capabilities(id string, efforts []string) map[string]any {
 	var descriptors []map[string]any
 	var options []map[string]any
@@ -457,7 +470,28 @@ func t3Capabilities(id string, efforts []string) map[string]any {
 			}
 		}
 		def["isDefault"] = true
-		descriptors = append(descriptors, map[string]any{"id": "effort", "label": "Reasoning", "type": "select", "options": options})
+		var injected, ultracode bool
+		if claudeName(id) != "" {
+			for _, o := range options {
+				switch o["id"] {
+				case "max":
+					injected = true
+				case "xhigh":
+					ultracode = true
+				}
+			}
+		}
+		if ultracode {
+			options = append(options, map[string]any{"id": "ultracode", "label": "Ultracode"})
+		}
+		if injected {
+			options = append(options, map[string]any{"id": "ultrathink", "label": "Ultrathink"})
+		}
+		effort := map[string]any{"id": "effort", "label": "Reasoning", "type": "select", "options": options}
+		if injected {
+			effort["promptInjectedValues"] = []string{"ultrathink"}
+		}
+		descriptors = append(descriptors, effort)
 	}
 	if slices.ContainsFunc(efforts, func(l string) bool { return l != "none" }) {
 		descriptors = append(descriptors, map[string]any{"id": "thinking", "label": "Thinking", "type": "boolean", "currentValue": true})

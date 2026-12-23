@@ -320,7 +320,7 @@ func TestT3CodeEfforts(t *testing.T) {
 	}{
 		{"codex/gpt-6", []string{"none", "minimal", "low", "medium", "high", "xhigh"}, []opt{{"low", false}, {"medium", true}, {"high", false}, {"xhigh", false}}, true},
 		{"ds/deepseek-v4", []string{"high", "max"}, []opt{{"high", true}, {"max", false}}, true},
-		{"claude/claude-opus-4-6", []string{"low", "medium", "high", "xhigh", "max"}, []opt{{"low", false}, {"medium", true}, {"high", false}, {"max", false}}, true},
+		{"claude/claude-opus-4-6", []string{"low", "medium", "high", "xhigh", "max"}, []opt{{"low", false}, {"medium", true}, {"high", false}, {"max", false}, {"ultrathink", false}}, true},
 		{"claude/claude-haiku-4-5", []string{"low", "medium", "high"}, nil, true},
 		{"glm/glm-4.6", []string{"none", "minimal"}, nil, true},
 		{"glm/glm-4.6", []string{"none"}, nil, false},
@@ -328,6 +328,65 @@ func TestT3CodeEfforts(t *testing.T) {
 	} {
 		if got, thinking := pick(c.id, c.efforts); !slices.Equal(got, c.want) || thinking != c.thinking {
 			t.Errorf("%s %v: %v thinking %v, want %v thinking %v", c.id, c.efforts, got, thinking, c.want, c.thinking)
+		}
+	}
+}
+
+// T3's own Claude models carry Ultrathink and Ultracode past Max (#4601), and
+// its server compiles the main turn's picks against the instance's catalog,
+// whose custom models take their picks from what magpie writes, so a custom
+// model carries both beside the levels as a manifest profile of T3's does:
+// Ultrathink injected into the prompt (promptInjectedValues), never sent as
+// an effort, and Ultracode only where xhigh is a level of its own. A Claude
+// whose levels stop short of max and another vendor's model get neither.
+func TestT3CodePseudoEfforts(t *testing.T) {
+	pick := func(id string, efforts []string) ([]string, []string) {
+		c := t3Capabilities(id, efforts)
+		if c == nil {
+			return nil, nil
+		}
+		raw, _ := json.Marshal(c)
+		var caps struct {
+			OptionDescriptors []struct {
+				ID                   string
+				Type                 string
+				Options              []struct{ ID string }
+				PromptInjectedValues []string
+			}
+		}
+		json.Unmarshal(raw, &caps)
+		var out, injected []string
+		for _, d := range caps.OptionDescriptors {
+			if d.ID == "effort" && d.Type == "select" {
+				for _, o := range d.Options {
+					out = append(out, o.ID)
+				}
+				injected = d.PromptInjectedValues
+			}
+		}
+		return out, injected
+	}
+	for _, c := range []struct {
+		id       string
+		efforts  []string
+		options  []string
+		injected []string
+	}{
+		// A newer Claude runs the levels of Claude Code's through max: both picks.
+		{"claude/claude-opus-5-5", []string{"low", "medium", "high", "xhigh", "max"},
+			[]string{"low", "medium", "high", "xhigh", "max", "ultracode", "ultrathink"}, []string{"ultrathink"}},
+		// Opus 4.6 skips xhigh: Ultrathink alone, as T3's own manifest lists it.
+		{"claude/claude-opus-4-6", []string{"low", "medium", "high", "max"},
+			[]string{"low", "medium", "high", "max", "ultrathink"}, []string{"ultrathink"}},
+		// Opus 4.5 tops out at high: neither, as T3's own manifest.
+		{"claude/claude-opus-4-5", []string{"low", "medium", "high"},
+			[]string{"low", "medium", "high"}, nil},
+		// Another vendor's model: neither, though its levels reach max.
+		{"codex/gpt-6.1", []string{"low", "medium", "high", "xhigh", "max"},
+			[]string{"low", "medium", "high", "xhigh", "max"}, nil},
+	} {
+		if got, injected := pick(c.id, c.efforts); !slices.Equal(got, c.options) || !slices.Equal(injected, c.injected) {
+			t.Errorf("%s %v: options %v injected %v, want %v and %v", c.id, c.efforts, got, injected, c.options, c.injected)
 		}
 	}
 }

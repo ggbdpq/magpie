@@ -7145,11 +7145,19 @@ var (
 )
 
 // bridgeNames is the caller's name of each of tools by the name the MCP
-// helper offers it under, for those that differ (bridgeToolName).
+// helper offers it under, for those that differ (bridgeToolName). A client
+// that resumed a conversation carrying the bridge's own declarations names
+// a tool both bare and under the helper name's prefix, and both map to one
+// alias: the bare declaration is the tool it can run, so it keeps the
+// alias's mapping and the prefixed one does not take it (#6169).
 func bridgeNames(tools []Tool) map[string]string {
+	declared := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		declared[t.Name] = true
+	}
 	names := map[string]string{}
 	for _, t := range tools {
-		if b := bridgeToolName(t.Name); b != t.Name {
+		if b := bridgeToolName(t.Name); b != t.Name && !declared[b] {
 			names[b] = t.Name
 		}
 	}

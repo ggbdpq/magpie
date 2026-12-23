@@ -206,3 +206,33 @@ func TestClaudeBridgeKeepsMagpieMCPNames(t *testing.T) {
 		t.Errorf("tool choice %q", got)
 	}
 }
+
+// #6169 (R-jed): resuming a conversation that carried the bridge's own tool
+// declarations has the client declare a tool both bare and under its
+// mcp__tools__ alias, and the helper offers one tool for both. bridgeNames
+// gave that alias's reverse mapping to the prefixed declaration, so a call
+// of the alias went to the client as "mcp__tools__Agent", which it cannot
+// run ("No such tool available: mcp__magpie__Agent. Its MCP server 'magpie'
+// is connected but does not offer this tool here."). The bare declaration is
+// the tool the client can run: it keeps the alias's mapping, whichever name
+// comes first; without a bare declaration the prefixed one is kept as is.
+func TestClaudeBridgeSharedAliasResolvesToBareName(t *testing.T) {
+	for _, declared := range [][]string{
+		{"Agent", "mcp__tools__Agent"},
+		{"mcp__tools__Agent", "Agent"},
+	} {
+		var tools []Tool
+		for _, n := range declared {
+			tools = append(tools, Tool{Name: n})
+		}
+		got := resolveBridgeTool(bridgeNames(tools), offeredTools(tools), "Agent")
+		if got != "Agent" {
+			t.Errorf("declaring %q, a call of the shared helper alias comes back as %q, want the bare %q the client can run", declared, got, "Agent")
+		}
+	}
+	tools := []Tool{{Name: "mcp__tools__vision__analyze_image"}}
+	got := resolveBridgeTool(bridgeNames(tools), offeredTools(tools), "vision__analyze_image")
+	if got != "mcp__tools__vision__analyze_image" {
+		t.Errorf("without a bare declaration, a call of the alias comes back as %q, want the prefixed tool the client offered", got)
+	}
+}

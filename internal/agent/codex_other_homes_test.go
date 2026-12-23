@@ -94,19 +94,38 @@ func TestCodexOtherHomesProviderCatalog(t *testing.T) {
 	writeFile(t, path, `{"models":[{"slug":"fake/m1","supports_reasoning_summaries":true},{"slug":"retired/m0"}]}`)
 	SyncCatalog()
 	got := readFile(path)
+	// retired/m0's entry here is only its slug — an entry Codex fails the
+	// whole catalog on — so it is not carried over, hidden or otherwise
 	if !strings.Contains(got, `"base_instructions"`) || !strings.Contains(got, `"default_reasoning_level": "low"`) || !strings.Contains(got, `"supports_reasoning_summaries": true`) || strings.Contains(got, "retired/m0") {
 		t.Fatalf("provider catalog was not refreshed with its own defaults: %s", got)
 	}
 	if readFile(filepath.Join(dir, "config.toml")) != config || readFile(filepath.Join(dir, "auth.json")) != "{\"leave\":true}" {
 		t.Fatal("provider settings or sign-in changed")
 	}
-	// A newly fetched vendor list reaches every connected home too.
+	// A newly fetched vendor list reaches every connected home too; the
+	// id a thread in this home still names is carried over hidden, as the
+	// main home's list is (#4864)
 	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m2"}}); err != nil {
 		t.Fatal(err)
 	}
 	SyncCatalog()
-	if got = readFile(path); !strings.Contains(got, "fake/m2") || strings.Contains(got, `"fake/m1"`) {
-		t.Fatalf("vendor change did not reach the other home: %s", got)
+	var sawM1, sawM2 bool
+	for _, m := range catalogSlugs(t, path) {
+		switch m.Slug {
+		case "fake/m1":
+			sawM1 = true
+			if m.Visibility != "hide" {
+				t.Errorf("a model the vendor no longer lists is still offered: %q", m.Visibility)
+			}
+		case "fake/m2":
+			sawM2 = true
+			if m.Visibility != "list" {
+				t.Errorf("the vendor's new model is not offered: %q", m.Visibility)
+			}
+		}
+	}
+	if !sawM1 || !sawM2 {
+		t.Errorf("the vendor change did not reach the other home, or the id a thread there names went: fake/m1 %v, fake/m2 %v\n%s", sawM1, sawM2, readFile(path))
 	}
 }
 

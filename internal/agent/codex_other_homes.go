@@ -141,9 +141,22 @@ func syncCodexCatalogIn(dir string) error {
 		}
 	}
 	// Keep preserves user-added model fields; merge its models back into
-	// the original envelope so top-level metadata survives as well.
+	// the original envelope so top-level metadata survives as well. On
+	// magpie's own list that is KeepKnown: a thread in this home keeps the
+	// model id it started on and checks it against this file before it
+	// sends, so with the entry of a model magpie no longer serves gone
+	// every send in the thread is refused client-side, the request never
+	// reaching magpie (#4864), as in the main home. The account's own
+	// projection stays Keep: it is Codex's own list kept current
+	// (#6105), not one magpie's threads name.
+	kept := b
+	if name == "magpie-models.json" {
+		kept = codexcat.KeepKnown(cur, b)
+	} else {
+		kept = codexcat.Keep(cur, b)
+	}
 	var fresh map[string]json.RawMessage
-	if err := json.Unmarshal(codexcat.Keep(cur, b), &fresh); err != nil {
+	if err := json.Unmarshal(kept, &fresh); err != nil {
 		return err
 	}
 	doc["models"] = fresh["models"]

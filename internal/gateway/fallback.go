@@ -2197,14 +2197,20 @@ func soonestBack(cs []candidate) (time.Time, bool) {
 }
 
 // spentAfter says whether every candidate in cs rests with its allowance
-// run out: none of them is likely to answer.
+// run out: none of them is likely to answer. A rest from another
+// computer's magpie (Rest.there) is not known spent here: that magpie
+// holds its own rests, and what it serves under a name can change there
+// at any moment (zaidu259434 on X), so the try goes on to it, behind the
+// others (restLast), and it is asked. XIQI's #4202: behind a member
+// answering overloaded, a remote magpie whose own quota had come back was
+// never asked for as long as its rest named.
 func spentAfter(cs []candidate) bool {
 	for _, c := range cs {
 		r, ok := restOf(c.restKey())
 		if !ok && c.restID() != c.restKey() {
 			r, ok = restOf(c.restID())
 		}
-		if !ok || r.Why != failQuota && r.Why != failCredit {
+		if !ok || r.there || r.Why != failQuota && r.Why != failCredit {
 			return false
 		}
 	}

@@ -3877,6 +3877,12 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				if in.ExtraBody == nil && old != nil {
 					in.ExtraBody = old.ExtraBody
 				}
+				// and its headers: {} clears them. A save that leaves them
+				// out keeps the saved ones, as the proxies and extra body
+				// did (#5083): the subscription editor's Save sends none
+				if in.Headers == nil && old != nil {
+					in.Headers = old.Headers
+				}
 				// and the reply headers passed on: [] clears them
 				if in.ReplyHeaders == nil && old != nil {
 					in.ReplyHeaders = old.ReplyHeaders

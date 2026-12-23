@@ -1119,8 +1119,13 @@ func WithBareSlugs(b []byte) []byte {
 // shows, and ranks after every model served now: the list stays the
 // provider's picks, while a thread still on a gone id goes on sending,
 // and the gateway routes that to the provider as any unlisted model's
-// request (#2642). b as it is when cur is not a catalog or holds nothing
-// to carry.
+// request (#2642). An entry Codex wouldn't read whole is not carried:
+// Codex fails the whole catalog on one that lacks a field it requires,
+// and complete fills such fields of an entry magpie makes from magpie's
+// own entry for the model — a carried one has nothing of the model left
+// to fill it from, so one of those would take every thread down with it,
+// worse than the one gone id it was carried for. b as it is when cur is
+// not a catalog or holds nothing to carry.
 func KeepKnown(cur, b []byte) []byte {
 	b = Keep(cur, b)
 	type list struct {
@@ -1158,6 +1163,9 @@ func KeepKnown(cur, b []byte) []byte {
 		priority++
 		kept["priority"] = priority
 		kept["visibility"] = "hide"
+		if !readable(kept) {
+			continue
+		}
 		gone = append(gone, kept)
 	}
 	if len(gone) == 0 {
@@ -1169,6 +1177,22 @@ func KeepKnown(cur, b []byte) []byte {
 		return b
 	}
 	return out
+}
+
+// readable says whether Codex reads an entry whole: every field it
+// requires of one (needed) is there in a form it takes. An entry that
+// isn't fails Codex's whole catalog — the file Codex is handed — taking
+// every thread with it.
+func readable(e map[string]any) bool {
+	for _, f := range needed {
+		if f.optional {
+			continue
+		}
+		if v, ok := e[f.key]; !ok || !f.reads(v) {
+			return false
+		}
+	}
+	return true
 }
 
 // agentsEffort is the multi_agent_reasoning_effort of Codex's own entry for

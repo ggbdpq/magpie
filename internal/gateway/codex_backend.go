@@ -2333,10 +2333,13 @@ func withoutUnreadable(body, msg []byte) ([]byte, bool) {
 // agentMessageRefused is the ChatGPT backend turning an agent_message
 // input item away: a MultiAgentV2 item (a subagent's task, or an agent's
 // message to another) that a model not running V2 doesn't take
-// ("Unsupported input item: agent_message", cyberestro on X). Each plain
-// one is asked again as the user's turn, as Grok's backend's same refusal
-// is handled (grokAgentMessage, plugins#61).
-var agentMessageRefused = lazyre.New(`(?i)unsupported input item\s*:?\s*["']?agent_message`)
+// ("Unsupported input item: agent_message", cyberestro on X). A relay in
+// front of a Responses backend answers the same refusal in the other
+// wording, "unknown type: agent_message" (#11125, AgentRouter over
+// /backend-api/codex/responses). Each plain one is asked again as the
+// user's turn, as Grok's backend's same refusal is handled
+// (grokAgentMessage, plugins#61).
+var agentMessageRefused = lazyre.New(`(?i)(?:unsupported input item|unknown (?:input )?type)\s*:?\s*["']?agent_message`)
 
 // withoutAgentMessages is a request's input with each plain agent_message
 // item rewritten as the user's message a Responses backend takes, and ok

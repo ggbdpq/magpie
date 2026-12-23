@@ -70,10 +70,10 @@ func TestProvidersTwoCapsBothKept(t *testing.T) {
 		}
 	})
 	if s, _ := AccountCapsOf("codex", "me@example.com").Of("5 hours"); s != 70 {
-		t.Errorf("me@example.com's 70%% cap read as %d%%: written over", s)
+		t.Errorf("me@example.com's 70%% cap read as %v%%: written over", s)
 	}
 	if s, _ := AccountCapsOf("codex", "new@example.com").Of("5 hours"); s != 50 {
-		t.Errorf("new@example.com's 50%% cap read as %d%%: written over", s)
+		t.Errorf("new@example.com's 50%% cap read as %v%%: written over", s)
 	}
 }
 
@@ -94,7 +94,7 @@ func TestProvidersAddKeptWhileCapWritten(t *testing.T) {
 		t.Error("the provider added meanwhile is gone from providers.json: written over")
 	}
 	if s, _ := AccountCapsOf("codex", "me@example.com").Of("5 hours"); s != 70 {
-		t.Errorf("me@example.com's 70%% cap read as %d%%: written over", s)
+		t.Errorf("me@example.com's 70%% cap read as %v%%: written over", s)
 	}
 }
 
@@ -115,9 +115,9 @@ func TestProvidersMoveKeepsACapSetMeanwhile(t *testing.T) {
 		}
 	})
 	if s, _ := AccountCapsOf("codex", "me@example.com").Of("5 hours"); s != 70 {
-		t.Errorf("me@example.com's 70%% cap read as %d%%: written over", s)
+		t.Errorf("me@example.com's 70%% cap read as %v%%: written over", s)
 	}
 	if s, _ := AccountCapsOf("codex", "renamed@example.com").Of("5 hours"); s != 60 {
-		t.Errorf("new@example.com's 60%% cap didn't move to its new name: %d%%", s)
+		t.Errorf("new@example.com's 60%% cap didn't move to its new name: %v%%", s)
 	}
 }

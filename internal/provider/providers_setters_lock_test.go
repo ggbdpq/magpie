@@ -55,7 +55,7 @@ func TestProvidersRPMKeepsAQueueAndACapSetMeanwhile(t *testing.T) {
 		t.Errorf("the queue read as %d, %ds", s.QueueLimit, s.QueueWait)
 	}
 	if c, _ := AccountCapsOf("codex", "me@example.com").Of("5 hours"); c != 70 {
-		t.Errorf("the cap set meanwhile read as %d%%", c)
+		t.Errorf("the cap set meanwhile read as %v%%", c)
 	}
 }
 

@@ -128,3 +128,73 @@ func audioPart(audioURL, data, format string) (Part, bool) {
 	}
 	return Part{Kind: File, MediaType: audioType(format), Data: data}, true
 }
+
+// toolAudioToWords is a Responses body with each input_audio part in a
+// tool's output told of in words ("[attachment audio/wav]", as a
+// translation tells of a recording it doesn't carry, toolOutput), and
+// everything else left as it came; a body with no such part is returned
+// untouched. A compaction ask goes to its model with the conversation's
+// tool results in it, and a model whose source says it takes no sound
+// (takesAudio) is sent none in a tool's output: a vendor that reads none
+// turns the output item away and its tool call is left unpaired —
+// DeepSeek's Responses API answers 400 "No tool output found for tool
+// call …" (#11142).
+func toolAudioToWords(body []byte) []byte {
+	if !bodyHas(body, `"input_audio"`) {
+		return body
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var top struct {
+		Input []any `json:"input"`
+	}
+	if dec.Decode(&top) != nil || len(top.Input) == 0 {
+		return body
+	}
+	changed := false
+	for _, it := range top.Input {
+		item, ok := it.(map[string]any)
+		if !ok || item["type"] != "custom_tool_call_output" && item["type"] != "function_call_output" {
+			continue
+		}
+		parts, ok := item["output"].([]any)
+		if !ok {
+			continue
+		}
+		for i, pt := range parts {
+			o, ok := pt.(map[string]any)
+			if !ok || o["type"] != "input_audio" {
+				continue
+			}
+			// Chat's shape too, {"input_audio": {"data", "format"}}, as
+			// codexAudio reads one (codexAudioPart)
+			if a, ok := codexAudioPart(pt); ok {
+				o = a
+			}
+			parts[i] = map[string]any{"type": "input_text", "text": toolAudioNote(o)}
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	return withFields(body, map[string]any{"input": top.Input})
+}
+
+// toolAudioNote is the words a tool output's input_audio part is told of
+// by: the recording's kind read out of its data: URL ("[attachment
+// audio/wav]", as a translation reads one, audioPart and attachmentText);
+// a sound named by its address, by a file id, or in no shape read here is
+// told of by what names it, never left out silent.
+func toolAudioNote(o map[string]any) string {
+	if u, _ := o["audio_url"].(string); u != "" {
+		if p := imagePart(u); p.Data != "" && p.MediaType != "" {
+			return attachmentText(p)
+		}
+		return "[attachment audio: " + u + "]"
+	}
+	if id, _ := o["file_id"].(string); id != "" {
+		return "[attachment audio: " + id + "]"
+	}
+	return "[attachment audio]"
+}

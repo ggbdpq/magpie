@@ -8461,6 +8461,22 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		if from == provider.Responses && !keep && !searchesModel(p, from, model) && !codexAsSent(p, r.Header) {
 			body = withoutSearchCalls(body)
 		}
+		// a compaction kept as it came, or the summary ask magpie makes
+		// for one (codexCompact, askCompaction), carries the
+		// conversation's tool results, sounds among them. A model whose
+		// source says it takes none (takesAudio, as a translation asks it)
+		// is sent no input_audio part in a tool's output: a vendor that
+		// reads none turns the output item away and its tool call is left
+		// unpaired (DeepSeek's Responses API answers 400 "No tool output
+		// found for tool call …", #11142). Each recording is told of in
+		// words, as a translation tells of one (toolOutput); the trigger a
+		// kept compaction carries, and everything else, stays as it came.
+		// A Codex account's backend reads a sound as Codex sent it
+		// (codexAudioAccount), so one is left its sounds.
+		if from == provider.Responses && (keep || inCompaction(r.Context())) &&
+			!takesAudio(p.ID, model) && !codexAudioAccount(p) {
+			body = toolAudioToWords(body)
+		}
 		status, msg, done := s.passthrough(w, r, p, from, model, body, &call.Usage)
 		if done {
 			return status, msg

@@ -224,6 +224,7 @@ func syncSteps(all, gone []*Target, b *backups, res *Result) []func(*Library) {
 		l.carryCovered(all) // a plugin's agent that is a client listed already (one_client.go)
 		l.twinsWhole(all)   // agents reading one folder or file (twins.go)
 		l.followMovedSkills()
+		l.rebuildMissingFolderEntries()
 		l.markDangling()
 		l.dropRemovedByCLI()
 		l.followSubagentFiles()

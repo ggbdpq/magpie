@@ -41,7 +41,7 @@ func TestCallBinStructFieldCounts(t *testing.T) {
 		reflect.TypeFor[cxContext]():          5,
 		reflect.TypeFor[cxOpen]():             5,
 		reflect.TypeFor[cxCallTiming]():       3,
-		reflect.TypeFor[codexUsageState]():    19,
+		reflect.TypeFor[codexUsageState]():    20,
 		reflect.TypeFor[codexContribution]():  15,
 		reflect.TypeFor[codexInterval]():      7,
 		reflect.TypeFor[codexCounterBase]():   7,
@@ -88,12 +88,13 @@ func sampleCodexUsageState() *codexUsageState {
 		CounterBases: []codexCounterBase{
 			{Session: "s1", Epoch: 1, At: t1, PreviousAt: t2, Base: u1, Start: u3, Confirmed: true},
 		},
-		SnapshotAt:     t2,
-		SnapshotThread: "th-snap",
-		SnapshotTotal:  &u4,
-		SnapshotOffset: &u3,
-		Copied:         map[cxCheckpoint]bool{{Total: u2, Last: u1}: true},
-		CopiedTurns:    map[string]bool{"turn0": true, "turnX": false},
+		SnapshotAt:      t2,
+		SnapshotThread:  "th-snap",
+		SnapshotTotal:   &u4,
+		SnapshotOffset:  &u3,
+		Copied:          map[cxCheckpoint]bool{{Total: u2, Last: u1}: true},
+		CopiedTurns:     map[string]bool{"turn0": true, "turnX": false},
+		CopiedResponses: map[string]cxUsage{"resp0": u1},
 	}
 }
 
@@ -237,6 +238,11 @@ func TestCallBinRoundTripAndCorruption(t *testing.T) {
 	}
 	if decodeCallRevisionsBin(rawRev[:len(rawRev)-1], &gotRev) == nil {
 		t.Fatal("truncated callRevisions decoded")
+	}
+
+	rev.CXVersion = codexWindowVersion - 1
+	if old, ok := appendCallRevisionsBin(nil, &rev); !ok || decodeCallRevisionsBin(old, &gotRev) == nil {
+		t.Fatal("expected a revision with an old Codex window to be rejected")
 	}
 
 	// codexWindow binary & legacy gob fallback.

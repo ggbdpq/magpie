@@ -23,7 +23,8 @@ import "testing"
 // 01-01) moved it on purpose: the hit rate kept in the index counted it.
 // Qoder and Qoder CN inclusive input_tokens subtraction raised their
 // callParseVersions to 1 so cached calls rebuild with uncached input.
-const rowSourceKey = "source ab8153f079d9a38726b180d23bcbcbe1bca49e79c87dd563382d0e495aca4b93"
+// Codex 5 (#11385): a fork no longer counts its parent's responses.
+const rowSourceKey = "source ace4b06e8ab3d57bb82eb1c542b64c54f41bd36a73564b5e6312b5b3f1478578"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

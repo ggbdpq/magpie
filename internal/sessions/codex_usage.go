@@ -37,6 +37,8 @@ type codexUsageState struct {
 	Copied map[cxCheckpoint]bool
 	// CopiedTurns are that rollout's turn ids, nil when it names none.
 	CopiedTurns map[string]bool
+	// CopiedResponses holds the usage the parent recorded for each response.
+	CopiedResponses map[string]cxUsage
 }
 
 // A paginated subagent starts with a restored compaction and a zero-last
@@ -396,6 +398,11 @@ func (s *codexUsageState) record(v codexContribution) *codexChange {
 	pending := s.Pending
 	s.Pending = 0
 	if v.ResponseID == "" || v.At.IsZero() || !v.Usage.valid() || v.Usage.Known&3 != 3 {
+		return nil
+	}
+	// A fork restamps its parent's responses, including compactions.
+	// Equal tokens without the same response id are not a copy (#11385).
+	if u, ok := s.CopiedResponses[v.ResponseID]; ok && u == v.Usage {
 		return nil
 	}
 	if v.Session == "" {

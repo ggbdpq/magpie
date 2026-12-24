@@ -466,11 +466,20 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 			codexHooks = "./hooks/hooks.json"
 		}
 	}
-	var hookDocs []map[string]any
+	n := 0
+	portable := map[string][]*Hook{}
+	addHooks := func(doc map[string]any, path string) {
+		hooks, left := plHooksOf(doc, name, root, sub, &n)
+		p.hooks = append(p.hooks, hooks...)
+		p.left = append(p.left, left...)
+		if path != "" {
+			portable[path] = append(portable[path], hooks...)
+		}
+	}
 	if codexOnly {
 		// read below, as Codex's
 	} else if m, err := readJSONFile(defaultHooks); err == nil {
-		hookDocs = append(hookDocs, m)
+		addHooks(m, "")
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		leave("hooks/hooks.json", err.Error())
 	}
@@ -479,26 +488,21 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 		case string:
 			if d, ok := inside(dir, x); ok {
 				if m, err := readJSONFile(d); err == nil {
-					hookDocs = append(hookDocs, m)
+					addHooks(m, d)
 				} else if !errors.Is(err, fs.ErrNotExist) {
 					leave(x, err.Error())
 				}
 			}
 		case map[string]any:
-			hookDocs = append(hookDocs, x)
+			addHooks(x, "")
 		}
-	}
-	n := 0
-	for _, doc := range hookDocs {
-		hooks, left := plHooksOf(doc, name, root, sub, &n)
-		p.hooks = append(p.hooks, hooks...)
-		p.left = append(p.left, left...)
 	}
 	// the hooks Codex's manifest names (a path, a list of paths or the hooks
 	// themselves) are Codex's own, as written: its events and matchers, given
 	// to Codex alone
 	for _, v := range manifestList(codexHooks) {
 		var doc map[string]any
+		var path string
 		switch x := v.(type) {
 		case string:
 			d, ok := inside(dir, x)
@@ -516,7 +520,7 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 				leave(x, err.Error())
 				continue
 			}
-			doc = m
+			doc, path = m, d
 		case map[string]any:
 			doc = x
 		}
@@ -524,6 +528,14 @@ func readPlugin(dir, hint, force string, over map[string]any) (*plLoaded, error)
 			continue
 		}
 		hooks, left := plHooksOfAgent(doc, name, root, sub, &n, "codex")
+		// When both manifests name one file (#11205), Codex takes its
+		// own reading, with its environment and commandWindows. Match
+		// the file, not the command: a command can be declared twice.
+		for _, h := range portable[path] {
+			if !strings.Contains(h.Event, ":") {
+				h.CodexOwn = true
+			}
+		}
 		p.hooks = append(p.hooks, hooks...)
 		p.left = append(p.left, left...)
 	}

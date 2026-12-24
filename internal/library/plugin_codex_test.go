@@ -239,3 +239,53 @@ func TestPluginCodexMarketplace(t *testing.T) {
 		t.Fatalf("solo: %v %+v", err, p)
 	}
 }
+
+// Both manifests can name the same hooks file (#11205). Codex gets it
+// once, as its own, not also as the portable hooks other agents take.
+func TestPluginCodexSharedHooks(t *testing.T) {
+	h := sandbox(t)
+	pluginAgents(t, h)
+	src := t.TempDir()
+	write(t, filepath.Join(src, ".claude-plugin/plugin.json"), `{"name":"kit","hooks":["./hooks/shared.json","./hooks/more.json"]}`)
+	write(t, filepath.Join(src, ".codex-plugin/plugin.json"), `{"name":"kit","hooks":"hooks/shared.json"}`)
+	write(t, filepath.Join(src, "hooks/shared.json"), `{"hooks":{
+	  "SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo start"}]}],
+	  "SubagentStart":[{"hooks":[{"type":"command","command":"echo sub"}]}],
+	  "UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo track","timeout":15}]}],
+	  "Stop":[{"hooks":[{"type":"command","command":"echo end"},{"type":"command","command":"echo end"}]}]}}`)
+	write(t, filepath.Join(src, "hooks/more.json"), `{"hooks":{
+	  "Stop":[{"hooks":[{"type":"command","command":"echo end"},{"type":"command","command":"echo more"}]}]}}`)
+
+	ok(t)(InstallPlugins(src, nil, []string{"claude"}))
+	ok(t)(PluginAgents("kit", []string{"claude", "codex"}))
+	check := func(dir string) {
+		t.Helper()
+		got := codexHookCommands(t, dir)
+		if cmds := got["UserPromptSubmit"]; len(cmds) != 1 || !strings.Contains(cmds[0], "PLUGIN_ROOT") || !strings.Contains(cmds[0], "echo track") {
+			t.Errorf("Codex got %d UserPromptSubmit hooks, want one native hook: %v", len(cmds), cmds)
+		}
+		if len(got["SessionStart"]) != 1 || len(got["SubagentStart"]) != 1 {
+			t.Errorf("Codex's own events: %v", got)
+		}
+		cmds := strings.Join(got["Stop"], "\n")
+		if strings.Count(cmds, "echo end") != 3 || strings.Count(cmds, "echo more") != 1 {
+			t.Errorf("Codex's Stop hooks: %v", got["Stop"])
+		}
+	}
+	check(h)
+	ok(t)(PluginOn("kit", false))
+	if got := codexHookCommands(t, h); len(got) != 0 {
+		t.Errorf("Codex's hooks while off: %v", got)
+	}
+	ok(t)(PluginOn("kit", true))
+	check(h)
+	if got := claudeHookCommands(t, filepath.Join(h, ".claude/settings.json")); len(got["UserPromptSubmit"]) != 1 || len(got["Stop"]) != 4 {
+		t.Errorf("Claude Code's hooks: %v", got)
+	}
+
+	dir := t.TempDir()
+	gitInit(t, dir)
+	ok(t)(AddProject(dir))
+	ok(t)(ProjectPlugin(dir, "kit", []string{"codex"}))
+	check(dir)
+}

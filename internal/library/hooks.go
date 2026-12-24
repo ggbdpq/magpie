@@ -59,6 +59,9 @@ type Hook struct {
 	Command string   `json:"command"`
 	Timeout int      `json:"timeout,omitempty"` // seconds; 0 is the agent's own
 	Agents  []string `json:"agents"`
+	// CodexOwn means Codex's manifest names this portable hook's file
+	// too. Its own copy is given to Codex instead.
+	CodexOwn bool `json:"codexOwn,omitempty"`
 }
 
 // HookEntry is one entry magpie wrote into an agent's hooks: the hook it
@@ -1515,6 +1518,9 @@ func SomeHooksAgents(names, agents []string, on bool) (*Result, error) {
 
 // hookTakes is whether agent a can be given h.
 func hookTakes(h *Hook, a string) bool {
+	if a == "codex" && h.CodexOwn {
+		return false
+	}
 	if x, _, ok := strings.Cut(h.Event, ":"); ok {
 		// Antigravity's own events go to a project's hooks.json alone
 		return sameHookFamily(x, a) && slices.Contains(hookAgents, a)

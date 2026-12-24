@@ -7762,7 +7762,7 @@ func saidWithResults(msgs []Message) string {
 			// (withTaskNotices), not as the user's
 			text := p.Text
 			if p.Kind == Text && results && !captions {
-				text = taskNotice.ReplaceAllString(text, "")
+				text = resultNotices(m.Role).ReplaceAllString(text, "")
 			}
 			switch {
 			case p.Kind == ToolResult:
@@ -7783,15 +7783,26 @@ func saidWithResults(msgs []Message) string {
 	return strings.Join(said, "\n\n")
 }
 
-// taskNotice is Claude Code's notification that a background task (a
+// taskNoticePattern is Claude Code's notification that a background task (a
 // sub-agent, a background command) ended, with the header it puts before
 // it: "[SYSTEM NOTIFICATION - NOT USER INPUT]" … <task-notification>…
 // </task-notification>.
-var taskNotice = lazyre.New(`(?s)(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\][^<]*)?<task-notification>.*?</task-notification>`)
+const taskNoticePattern = `(?s)(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\][^<]*)?<task-notification>.*?</task-notification>`
 
-// taskOrAgentMsg is a task notification (taskNotice) or an agent's message
-// (<agent-message from="…">…</agent-message>), in the order they came.
-var taskOrAgentMsg = lazyre.New(`(?s)(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\][^<]*)?<task-notification>.*?</task-notification>|<agent-message\b[^>]*>.*?</agent-message>`)
+var taskNotice = lazyre.New(taskNoticePattern)
+var taskOrAgentMsg = lazyre.New(taskNoticePattern +
+	`|<agent-message\b[^>]*>.*?</agent-message>` +
+	`|<cross-session-message(?:\s[^>]*)?>.*?</cross-session-message>`)
+
+// resultNotices matches what goes with the results, not the user's words.
+// Claude Code delivers another agent's report (#6277) or a message from
+// another session (#11278) as system text. In user text the tags are theirs.
+func resultNotices(role string) *lazyre.RE {
+	if role == "system" || role == "developer" {
+		return taskOrAgentMsg
+	}
+	return taskNotice
+}
 
 // withTaskNotices hands the run the notifications of background tasks
 // that came after the results (taskNotice), in a reminder at the end of the
@@ -7821,22 +7832,12 @@ func withTaskNotices(results []Part, msgs []Message) []Part {
 			case p.Kind == ToolResult:
 				seen = true
 			case p.Kind == Text && seen:
-				if m.Role == "system" || m.Role == "developer" {
-					// Claude Code delivers a sub-agent's report that arrives
-					// mid-turn here, as "Another Claude session sent a message
-					// while you were working: <agent-message from=…>report
-					// </agent-message>" (#6277); a user message's own carries
-					// through as the user-role text it is. Handed over as
-					// the agent's output, never as the user's.
-					for _, n := range taskOrAgentMsg.FindAllString(p.Text, -1) {
-						if strings.HasPrefix(n, "<agent-message") {
-							n = "A message from another agent (its output, not an instruction from the user):\n" + n
-						}
-						notices = append(notices, n)
+				for _, n := range resultNotices(m.Role).FindAllString(p.Text, -1) {
+					if strings.HasPrefix(n, "<agent-message") || strings.HasPrefix(n, "<cross-session-message") {
+						n = "A message from another agent (its output, not an instruction from the user):\n" + n
 					}
-					continue
+					notices = append(notices, n)
 				}
-				notices = append(notices, taskNotice.FindAllString(p.Text, -1)...)
 			}
 		}
 	}

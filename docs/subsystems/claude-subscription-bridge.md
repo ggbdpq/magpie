@@ -3186,6 +3186,12 @@ whole, the run never heard the sub-agent finished, and the main agent
 waited for it (stones_2026 on Discord). A notification after a reply is a
 turn of its own and is told as it is.
 
+An `<agent-message>` (#6277) or `<cross-session-message>` (#11278) in
+system or developer text after tool results goes with the last result,
+in order with the notifications. It is labelled as another agent's output.
+Even a user heading quoted inside it is not the user's message. In user
+text the tags stay with the user's words.
+
 A skill's body is not the user's either. Claude Code sends a loaded
 skill's SKILL.md as a text block after the Skill call's result, starting
 "Base directory for this skill: ", and `desktopNote` counts that as an

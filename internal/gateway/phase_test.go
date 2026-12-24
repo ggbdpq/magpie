@@ -325,3 +325,51 @@ func TestRelayedInterleavedCallSaysCommentary(t *testing.T) {
 		t.Fatalf("%d streamed %q ended %q\n%s", rec.Code, streamed, ended, rec.Body)
 	}
 }
+
+// #11331: a few spaces on the way to a call are not a progress
+// message. Spaces at the start of real text belong to it, delta or not.
+func TestTranslatedBlankCommentary(t *testing.T) {
+	evs := []Event{
+		{Kind: KToolStart, ID: "c1", Name: "shell"},
+		{Kind: KText, Text: " "}, {Kind: KText, Text: "  "},
+		{Kind: KThinkStart, ID: "rs_check"}, {Kind: KThink, Text: "checking"},
+		{Kind: KToolStart, ID: "c2", Name: "shell"},
+		{Kind: KText, Text: "\n"}, {Kind: KText, Text: "  "},
+		{Kind: KText, Text: "code"}, {Kind: KText, Text: " "},
+		{Kind: KToolStart, ID: "c3", Name: "shell"},
+	}
+	body := encoded(evs...)
+	var text strings.Builder
+	for _, ev := range events(body) {
+		if ev["type"] == "response.output_text.delta" {
+			text.WriteString(ev["delta"].(string))
+		}
+	}
+	if text.String() != "\n  code " {
+		t.Errorf("streamed text %q, want only the indented message", text.String())
+	}
+	if streamed, ended := phases(body); strings.Join(streamed, ",") != "commentary" || strings.Join(ended, ",") != "commentary" {
+		t.Errorf("message phases: streamed %q, ended %q, want one commentary", streamed, ended)
+	}
+	var col collector
+	for _, ev := range evs {
+		col.add(ev)
+	}
+	whole := string(renderResponses(col.finish(), "m", nil))
+	for _, reply := range []string{body, whole} {
+		if !strings.Contains(reply, `"text":"\n  code "`) || !strings.Contains(reply, "checking") || !strings.Contains(reply, "c2") {
+			t.Errorf("missing text, reasoning or call: %s", reply)
+		}
+	}
+	if strings.Count(whole, `"phase":"commentary"`) != 1 {
+		t.Errorf("whole reply has extra commentary: %s", whole)
+	}
+}
+
+// Reasoning alone after the spaces doesn't make them commentary.
+func TestTranslatedBlankFinalAnswer(t *testing.T) {
+	body := encoded(Event{Kind: KText, Text: " "}, Event{Kind: KThink, Text: "thinking"})
+	if streamed, ended := phases(body); strings.Join(streamed, ",") != "final_answer" || strings.Join(ended, ",") != "final_answer" || !strings.Contains(body, `"text":" "`) {
+		t.Fatalf("lost the final answer: %s", body)
+	}
+}

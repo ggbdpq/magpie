@@ -2986,6 +2986,11 @@ type responsesEncoder struct {
 	heldMsg  map[string]any
 	held     []heldEvent
 	searches int // web_search_call items emitted so far
+	// Leading blank deltas and the reasoning after them wait until we
+	// know whether they would make a message of their own (#11331).
+	leading   []Event
+	leadSize  int
+	leadSplit bool
 	// out is the buffer deltaOf writes each delta into, kept for the next
 	out []byte
 }
@@ -3241,9 +3246,56 @@ func (e *responsesEncoder) event(ev Event) {
 	if ev.Kind != KStart && !e.started {
 		e.start(Event{})
 	}
+	// Before a call, search or another message, a standalone blank
+	// would be commentary. Wait to open it: its first delta may just
+	// as well be indentation or the entire final answer.
+	blank := ev.Kind == KText && e.open != Text && blankText(ev.Text)
+	if len(e.leading) != 0 {
+		switch ev.Kind {
+		case KAlive, KUsage:
+			e.col.add(ev)
+			return
+		case KText:
+			if ev.Text != "" && (e.leadSplit || !blank) {
+				e.flushLeading(e.leadSplit)
+			}
+		case KThinkStart, KThink, KSig, KSealed:
+			// Only reasoning the client sees separates two messages.
+			if ev.Text != "" && (ev.Kind == KThink || ev.Name == sealAnthropic || ev.Kind == KSealed && ev.Name == sealResponses) {
+				e.leadSplit = true
+			}
+		default:
+			e.flushLeading(ev.Kind == KToolStart || ev.Kind == KSearch)
+		}
+	}
+	if blank || len(e.leading) != 0 {
+		if len(e.leading) == 0 {
+			e.closeItem()
+			e.release(phaseCommentary)
+		}
+		e.leadSize += len(ev.Text) + len(ev.ID) + len(ev.Name)
+		if len(e.leading) < heldMost && e.leadSize <= holdMost {
+			e.leading = append(e.leading, ev)
+			return
+		}
+		e.flushLeading(false) // past the bounds, keep rather than guess
+	}
+	e.encode(&ev)
+}
+
+func (e *responsesEncoder) flushLeading(commentary bool) {
+	for i := range e.leading {
+		if !commentary || e.leading[i].Kind != KText {
+			e.encode(&e.leading[i])
+		}
+	}
+	e.leading, e.leadSize, e.leadSplit = nil, 0, false
+}
+
+func (e *responsesEncoder) encode(ev *Event) {
 	switch ev.Kind {
 	case KStart:
-		e.start(ev)
+		e.start(*ev)
 	case KText:
 		if ev.Text == "" {
 			return
@@ -3343,7 +3395,7 @@ func (e *responsesEncoder) event(ev Event) {
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
 		e.input = customStream{}
-		e.col.add(ev)
+		e.col.add(*ev)
 		return
 	case KToolArgs:
 		if e.open == ToolCall && ev.Text != "" {
@@ -3369,7 +3421,7 @@ func (e *responsesEncoder) event(ev Event) {
 		resetsSaid(failed, ev.Resets)
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": failed})})
 	}
-	e.col.add(ev)
+	e.col.add(*ev)
 }
 
 // dropIncompleteCustom discards an open translated custom tool call whose
@@ -3400,6 +3452,7 @@ func (e *responsesEncoder) keepalive() {
 }
 
 func (e *responsesEncoder) finish() {
+	e.flushLeading(false)
 	if !e.started {
 		e.start(Event{})
 	}
@@ -3452,18 +3505,25 @@ func responsesSearchItem(query string, hits []Hit) map[string]any {
 // renderResponses is the non-streaming reply.
 func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 	output := []any{}
-	already := 0
-	for _, p := range res.Parts {
+	already, last := 0, -1
+	for i, p := range res.Parts {
 		if p.Kind == Search {
 			already++
+		}
+		// As in phaseOutput, the last item other than reasoning.
+		if p.Kind == ToolCall || p.Kind == Search || p.Kind == Text && (p.Text != "" || p.Signature == "") {
+			last = i
 		}
 	}
 	for range res.Usage.searches - already {
 		output = append(output, map[string]any{"id": "ws_" + newID(), "type": "web_search_call", "status": "completed"})
 	}
-	for _, p := range res.Parts {
+	for i, p := range res.Parts {
 		switch p.Kind {
 		case Text:
+			if i < last && blankText(p.Text) {
+				continue // no standalone blank commentary, as in the stream
+			}
 			if p.Text == "" && p.Signature != "" {
 				continue // only Gemini's signature, which is Gemini's
 			}

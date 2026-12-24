@@ -23,7 +23,9 @@ import "testing"
 // 01-01) moved it on purpose: the hit rate kept in the index counted it.
 // Qoder and Qoder CN inclusive input_tokens subtraction raised their
 // callParseVersions to 1 so cached calls rebuild with uncached input.
-const rowSourceKey = "source ab8153f079d9a38726b180d23bcbcbe1bca49e79c87dd563382d0e495aca4b93"
+// Claude and Desktop now read requestedModel on each reply (#11252);
+// their parse versions move to 1 to rebuild calls with the requested model.
+const rowSourceKey = "source 5cf2e4c5fb4d619213ecfa2400c2fb0ec76767d59d0379d22da7b46682360eac"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

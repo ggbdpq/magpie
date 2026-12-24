@@ -1373,7 +1373,10 @@ drew no window, `claudeExtraUsage` adds each such row as /usage's own
 line (the reset as written, which `claudeResetTime` reads), and an empty
 `limits` (the server reported no meters) as
 `provider.ClaudeNoLimitsLine`, read as a text row "5-hour and weekly
-limits: None on this plan". `limits: null`, or `rate_limits: null` (the
+limits: None on this plan". This explicit reading keeps usage credits
+but adds no unstarted 5-hour window to the card or its chart
+(`TestClaudeEnterpriseNoLimitsCard`, #11070). `limits: null`, or
+`rate_limits: null` (the
 fetch failed, or the token lacks the profile scope), adds nothing, and
 the subscription line alone still reads as "temporarily unavailable"
 (`errClaudeUsageUnavailable`), unless what Claude Code saved of the

@@ -72,9 +72,9 @@ func claudeKindOrder(w QuotaWindow) int {
 	return len(claudeKinds)
 }
 
-// claudeWithUnstarted is a whole reading ws with the 5-hour window every
-// Claude account has (as claudeWindowsExpected), when it leaves it out, as not
-// started: Anthropic leaves a window out (null) while it hasn't started, so
+// claudeWithUnstarted fills in an expected 5-hour window left out of a
+// whole reading ws (see claudeNoFiveHour). Anthropic leaves a window
+// out (null) while it hasn't started, so
 // /usage has no "Current session" line for an account not used in the last
 // five hours, and its card showed no 5-hour window at all (motui9535).
 // The week needs none: a reading that tells any window tells the week, a
@@ -96,6 +96,11 @@ func claudeWithUnstarted(ws []QuotaWindow) []QuotaWindow {
 // (the made-up one has no reset) stays so, as does the card kept on disk, until
 // a reading tells one (shangyuan0818 on X: a verified Ultra account has none).
 func claudeNoFiveHour(prev []QuotaWindow, prevAt time.Time, ws []QuotaWindow, now time.Time) bool {
+	// An explicit report of no meters settles it on the first reading,
+	// even if a previous card already has a made-up session (#11070).
+	if slices.ContainsFunc(ws, func(w QuotaWindow) bool { return w.Text && w.Name == claudeNoLimitsWindow().Name }) {
+		return true
+	}
 	has := func(l []QuotaWindow) bool {
 		return slices.ContainsFunc(l, func(w QuotaWindow) bool { return w.Name == "5 hours" })
 	}

@@ -88,3 +88,22 @@ func TestClaudeUsageBasedSeat(t *testing.T) {
 		}
 	}
 }
+
+// An explicit no-meters reading is not an idle account waiting to start
+// its first session. The card and its chart must not gain a 5 hours row
+// beside "None on this plan" (#11070).
+func TestClaudeEnterpriseNoLimitsCard(t *testing.T) {
+	out, card := claudeUsageCards(t, subscriptionNotice+"\n"+ClaudeNoLimitsLine+"\n"+ClaudeExtraLine(1200, 50000, "USD"), nil)
+	q := card()
+	if q.Error != "" || len(q.Windows) != 2 || q.Windows[0].Name != claudeNoLimitsWindow().Name || !q.Windows[0].Text || !q.Windows[0].Aside {
+		t.Fatalf("no limits card: %+v, error %q", q.Windows, q.Error)
+	}
+	if w := q.Windows[1]; w.Name != "Usage credits" || !w.Aside || w.Amount != 12 || w.Limit != 500 {
+		t.Fatalf("usage credits: %+v", w)
+	}
+	out.Store(subscriptionNotice + "\n" + ClaudeNoLimitsLine)
+	retryClaudeUsage()
+	if q := card(); q.Error != "" || len(q.Windows) != 1 || q.Windows[0].Display != "None on this plan" {
+		t.Fatalf("without credits: %+v, error %q", q.Windows, q.Error)
+	}
+}

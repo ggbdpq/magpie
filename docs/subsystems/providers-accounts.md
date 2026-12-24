@@ -1320,6 +1320,12 @@ over. Another process reading the file sees it up to the window late
 (`TestQuotaHistoryWrittenOncePerWindow`,
 `TestQuotaHistoryWaitingMergedIntoAnothersWrite`).
 
+ChatGPT drawings (`generate_content` on Codex's `gpt-image-*`) draw on
+the separate [image allowance](../../internal/provider/image_lane.go)
+even while the card has no image row. Their calls, tokens and charges
+stay in Usage but not in either chat window's whole, dry runs or spend
+estimate (`windowCall`, #11100).
+
 Whole-window estimates in [`window_holds.go`](../../internal/usage/window_holds.go)
 leave out a window whose calls fall in one of the account's dry runs, since a
 call answered there may have been paid from credits or extra usage (#2010,

@@ -284,6 +284,19 @@ func dryRuns(qs []provider.SubscriptionQuota, hist []provider.QuotaHistory, now 
 	return out
 }
 
+// windowCall keeps the calls a plan window can count and sets Provider
+// to who answered, not who a merge shows it under (Renames.Own).
+// A ChatGPT drawing (gateway/draw.go) uses the separate image allowance
+// (provider.ImageLane, #11100), even when no reply has told the card
+// its reset yet. It says nothing about a dry chat window either.
+func windowCall(r *Record, renamed provider.Renames) bool {
+	if r.IsRejected() || r.IsReported() || r.Input+r.Output == 0 {
+		return false
+	}
+	r.Provider = renamed.Own(r.Provider, r.Time)
+	return !(r.Provider == "codex" && r.Operation == "generate_content" && strings.HasPrefix(r.Model, "gpt-image-"))
+}
+
 // windowHolds fills in each window's Holds from the calls read gives: the
 // calls of the card's provider (by the id it has now) answered by its
 // account, to a model the window counts, from the window's start to when
@@ -323,11 +336,9 @@ func windowHolds(qs []provider.SubscriptionQuota, now, first time.Time, priceOf 
 	var keys acctKeys
 	var counts callCounts
 	read(func(r Record) {
-		if r.IsRejected() || r.IsReported() || r.Input+r.Output == 0 {
+		if !windowCall(&r, renamed) {
 			return
 		}
-		// who answered, not who a merge shows it under (Renames.Own)
-		r.Provider = renamed.Own(r.Provider, r.Time)
 		own := ownOf(r.Provider)
 		// the call answers as the account it went out as, or, when it went
 		// on a key (which names no account, #557), as the key: a plan's

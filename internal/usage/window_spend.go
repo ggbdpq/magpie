@@ -280,10 +280,9 @@ func (p *spendPlan) since() (time.Time, bool) {
 // card's provider's (by the id it has now), answered by its account, or
 // by any key of a provider whose only card has no user.
 func (p *spendPlan) see(qs []provider.SubscriptionQuota, r Record, priceOf func(Record) *catalog.Price, renamed provider.Renames, same map[string]string) {
-	if len(p.byAcct) == 0 || r.IsRejected() || r.IsReported() || r.Input+r.Output == 0 {
+	if len(p.byAcct) == 0 || !windowCall(&r, renamed) {
 		return
 	}
-	r.Provider = renamed.Own(r.Provider, r.Time)
 	acct := p.keys.of(r.Provider, callerOf(&r).who)
 	if to, ok := same[acct]; ok {
 		acct = to

@@ -679,3 +679,48 @@ func TestWindowHoldsBaseCostLeavesOutLongContextPremiums(t *testing.T) {
 		t.Errorf("unpriced, and a figure told: %+v", h)
 	}
 }
+
+// A ChatGPT drawing spends the image allowance, not either chat window
+// (#11100). The image row needn't be present: it comes from live headers.
+func TestWindowHoldsCodexImageLane(t *testing.T) {
+	holdsHome(t)
+	now := holdClock(t, time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC))
+	user := "sam@example.com"
+	qs := []provider.SubscriptionQuota{{Provider: "codex", User: user, Windows: []provider.QuotaWindow{
+		{Name: "5 hours", Used: 20, ResetSecs: 3 * 3600, Span: 5 * time.Hour},
+		{Name: "7 days", Used: 20, ResetSecs: 3 * 24 * 3600, Span: 7 * 24 * time.Hour},
+	}}}
+	Append(Record{Time: now.Add(-8 * 24 * time.Hour), Provider: "codex", ProviderAccount: user, Model: "gpt-5.5", Input: 1, Status: 200})
+	chat := Record{Time: now.Add(-time.Hour), Provider: "codex", ProviderAccount: user, Model: "gpt-5.5", Input: 4000, Output: 1000, Status: 200}
+	cost := 0.051804
+	image := Record{Time: now.Add(-time.Minute), Provider: "codex", ProviderAccount: user, Operation: "generate_content", Model: "gpt-image-2", Input: 1536, Output: 1372, Status: 200, OwnCost: &cost}
+	Append(chat)
+	Append(image)
+	for _, w := range WithWindowHolds(qs, now)[0].Windows {
+		h := w.Holds
+		if h == nil || !h.Priced || h.Routed.Calls != 1 || h.Routed.Tokens != 5000 || !near(h.Routed.Cost, 0.015) || !near(h.Cost, 0.075) {
+			t.Errorf("%s counted the drawing, want just the priced chat: %+v", w.Name, h)
+		}
+	}
+	if _, sum, _ := Ledger(All, Filter{Model: image.Model}); sum.Calls != 1 || !near(sum.Cost, cost) {
+		t.Errorf("the drawing's own cost left the ledger: %+v", sum)
+	}
+
+	// The spend estimate used when the log doesn't reach the start of
+	// a week must leave the drawing out too.
+	week := &spendWin{w: 1, pts: []provider.QuotaPoint{{At: now.Add(-2 * time.Hour)}, {At: now}}}
+	p := spendPlan{byAcct: map[string][]*spendWin{"codex\x00" + user: {week}}}
+	price := apiPricer()
+	p.see(qs, chat, price, provider.Renames{}, nil)
+	p.see(qs, image, price, provider.Renames{}, nil)
+	if len(week.calls) != 1 || !week.calls[0].priced || week.calls[0].tokens != 5000 {
+		t.Errorf("weekly spend: want only the chat, got %+v", week.calls)
+	}
+
+	// A real unpriced chat still leaves the whole unpriced.
+	chat.Time, chat.Model = now.Add(-time.Second), "unknown-chat"
+	Append(chat)
+	if h := WithWindowHolds(qs, now)[0].Windows[0].Holds; h == nil || h.Priced || h.Routed.Calls != 2 {
+		t.Errorf("unknown chat: %+v", h)
+	}
+}

@@ -1749,7 +1749,8 @@ func readsVersion(v int) bool { return v == cacheVersion || v == cacheBeforePeak
 // dim 1: the id the gateway keys its requests by, from its first prompt
 // (Convs, DimConv).
 // antigravity 4: the calls named by a response id, for listing-wide de-duplication.
-var parseVersions = map[string]int{"codex": 3, "zcode": 1, "dsh": 3, "antigravity": 4, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 2, "workbuddy-ai": 2, "codebuddy": 2, "claude": 1, "dim": 1}
+// codex 4: a fork no longer counts copies of its parent's named responses.
+var parseVersions = map[string]int{"codex": 4, "zcode": 1, "dsh": 3, "antigravity": 4, "agy": 2, "pi": 1, "raft": 1, "cindy": 1, "workbuddy": 2, "workbuddy-ai": 2, "codebuddy": 2, "claude": 1, "dim": 1}
 
 type cacheFile struct {
 	Version int    `json:"version"`

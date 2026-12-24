@@ -264,6 +264,11 @@ func (w *binWriter) codexUsageState(s *codexUsageState) bool {
 			w.u8(0)
 		}
 	}
+	w.sliceLen(len(s.CopiedResponses), s.CopiedResponses == nil)
+	for id, u := range s.CopiedResponses {
+		w.str(id)
+		w.cxUsage(u)
+	}
 	return true
 }
 
@@ -961,6 +966,16 @@ func (r *binReader) codexUsageState() codexUsageState {
 			s.CopiedTurns[k] = v
 		}
 	}
+	if n, isNil := r.sliceLen(7); !isNil {
+		s.CopiedResponses = make(map[string]cxUsage, n)
+		for range n {
+			id, u := r.str(), r.cxUsage()
+			if !r.ok {
+				return s
+			}
+			s.CopiedResponses[id] = u
+		}
+	}
 	return s
 }
 
@@ -1191,7 +1206,7 @@ func decodeCallRevisionsBin(data []byte, out *callRevisions) error {
 	}
 	cf := r.u8()
 	if cf != 0 {
-		if cf&1 == 0 {
+		if cf&1 == 0 || out.CXVersion != codexWindowVersion {
 			return errShardFrame
 		}
 		cx := &cxRun{

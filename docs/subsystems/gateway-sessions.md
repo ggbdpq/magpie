@@ -2126,8 +2126,10 @@ first, token_count events included, stamped at the fork's time; its
 session_meta names the parent (`forked_from_id`), and a checkpoint the
 parent's rollout holds (its total and last call alike) is the parent's,
 on Usage and Sessions both (`codexRolloutOf`, `codexCheckpointsOf` in
-[`codex_fork.go`](../../internal/sessions/codex_fork.go)). The copies
-are the head of the fork only: its first turn the parent never had (a
+[`codex_fork.go`](../../internal/sessions/codex_fork.go)). A copied
+`token_usage_record` (including the record in a compaction) belongs to
+the parent too when its response id and usage match the parent's (#11385).
+The copies are the head of the fork only: its first turn the parent never had (a
 `turn_id` of its own) ends them, so a call of the fork's own is counted
 even when its numbers are those of one the parent made after the fork.
 A `rollout-<n>` turn id is not a turn of the fork's own: codex-rs names
@@ -2150,6 +2152,7 @@ left out every call of a fork that held one copy). Both came from Sky
 10-31 session's 0.42B tokens on 10-31 again, and a week of gpt-5.4 read
 5.1B tokens; then a ZCode fork's 11,409 calls of its own (3.49B tokens)
 went missing. Verification: `TestCodexForkCountsOnlyItsOwnCalls`,
+`TestCodexForkCopiedResponses`,
 `TestCodexForkWithoutItsParentCountsTheCopies`,
 `TestCodexForkThatWentOnWorkingKeepsItsOwnCalls`,
 `TestZCodeCopiesCountedOnce`,

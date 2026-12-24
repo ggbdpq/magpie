@@ -45,7 +45,8 @@ func (s *codexUsageState) forkedFrom(path, parent string) {
 		return
 	}
 	if p := codexRolloutOf(path, parent); p != "" {
-		s.Copied, s.CopiedTurns = codexCheckpointsOf(p)
+		k := codexCheckpointsOf(p)
+		s.Copied, s.CopiedTurns, s.CopiedResponses = k.marks, k.turns, k.responses
 	}
 }
 
@@ -61,7 +62,7 @@ func (s *codexUsageState) ownTurn(turn string) {
 		return
 	}
 	if turn != "" && s.Copied != nil && s.CopiedTurns != nil && !s.CopiedTurns[turn] {
-		s.Copied, s.CopiedTurns = nil, nil
+		s.Copied, s.CopiedTurns, s.CopiedResponses = nil, nil, nil
 	}
 }
 
@@ -82,36 +83,48 @@ var codexForks struct {
 }
 
 type codexForkParent struct {
-	path  string
-	size  int64
-	mod   time.Time
-	marks map[cxCheckpoint]bool
-	turns map[string]bool
+	path      string
+	size      int64
+	mod       time.Time
+	marks     map[cxCheckpoint]bool
+	turns     map[string]bool
+	responses map[string]cxUsage
 }
 
 const codexForksKept = 8
 
-// codexCheckpointsOf are the token_count checkpoints of the rollout at
-// path, and its turn ids (nil when it names none); nil when it can't be
-// read whole.
-func codexCheckpointsOf(path string) (map[cxCheckpoint]bool, map[string]bool) {
+// codexCheckpointsOf reads the parent's checkpoints, response ids and
+// turns in one pass. A parent not read whole proves no copies.
+func codexCheckpointsOf(path string) codexForkParent {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return nil, nil
+		return codexForkParent{}
 	}
 	codexForks.Lock()
 	for _, k := range codexForks.kept {
 		if k.path == path && k.size == fi.Size() && k.mod.Equal(fi.ModTime()) {
 			codexForks.Unlock()
-			return k.marks, k.turns
+			return k
 		}
 	}
 	codexForks.Unlock()
 	marks := map[cxCheckpoint]bool{}
 	var turns map[string]bool
+	var responses map[string]cxUsage
 	err = eachLine(path, func(b []byte) {
 		h := b[:min(len(b), 1024)]
 		top, payload := typeAfterBytes(h, cxType), typeAfterBytes(h, cxPayload)
+		if string(top) == "token_usage_record" || string(top) == "compacted" {
+			r := forkRecord(b, string(top))
+			if r == nil || r.ResponseID == "" || r.Usage == nil || tsAt(b, false).IsZero() {
+				return
+			}
+			if responses == nil {
+				responses = map[string]cxUsage{}
+			}
+			responses[r.ResponseID] = *r.Usage
+			return
+		}
 		if string(top) == "turn_context" || string(top) == "event_msg" && string(payload) == "task_started" {
 			var l struct {
 				Payload struct {
@@ -138,15 +151,35 @@ func codexCheckpointsOf(path string) (map[cxCheckpoint]bool, map[string]bool) {
 		}
 	})
 	if err != nil {
-		return nil, nil
+		return codexForkParent{}
 	}
+	k := codexForkParent{path: path, size: fi.Size(), mod: fi.ModTime(), marks: marks, turns: turns, responses: responses}
 	codexForks.Lock()
-	codexForks.kept = append(codexForks.kept, codexForkParent{path, fi.Size(), fi.ModTime(), marks, turns})
+	codexForks.kept = append(codexForks.kept, k)
 	if n := len(codexForks.kept); n > codexForksKept {
 		codexForks.kept = append([]codexForkParent(nil), codexForks.kept[n-codexForksKept:]...)
 	}
 	codexForks.Unlock()
-	return marks, turns
+	return k
+}
+
+// forkRecord reads a response as the rollout readers do, without
+// decoding the replacement history of a compaction.
+func forkRecord(b []byte, kind string) *cxRecordedUsage {
+	if kind == "compacted" {
+		p := cxCompactionIn(b)
+		if p.Record == nil || p.Record.ResponseID != p.ResponseID {
+			return nil
+		}
+		return p.Record
+	}
+	var l struct {
+		Payload cxRecordedUsage `json:"payload"`
+	}
+	if json.Unmarshal(b, &l) != nil {
+		return nil
+	}
+	return &l.Payload
 }
 
 // codexRolloutOf is the rollout of thread id in the Codex folder that

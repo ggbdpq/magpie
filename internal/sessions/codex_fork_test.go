@@ -154,3 +154,84 @@ func TestCodexForkThatWentOnWorkingKeepsItsOwnCalls(t *testing.T) {
 		t.Fatalf("sessions booked %+v, want %+v", listed, want)
 	}
 }
+
+// Codex also copies token_usage_record into an ordinary fork, stamping it
+// at the fork's time but keeping its response id and usage (#11385).
+func TestCodexForkCopiedResponses(t *testing.T) {
+	d := setupCalls(t)
+	const parent = "019d186b-a100-7aaa-8bbb-cccdddeeefff"
+	const fork = "019d1f2d-f9c0-7111-8222-333444555666"
+	path := func(id string) string {
+		return filepath.Join(d.codex, "sessions", "2026", "03", "23", "rollout-2026-03-23T10-00-00-"+id+".jsonl")
+	}
+	meta := func(id, from string) string {
+		return `{"timestamp":"` + stamp(0) + `","type":"session_meta","payload":{"id":"` + id +
+			`","thread_source":"user","forked_from_id":"` + from + `"}}`
+	}
+	u := cxUse(100, 40, 0, 10, 2)
+	two := cxUse(200, 80, 0, 20, 4)
+	turn := cxTurnLines(1, "t1", "gpt-6-astra", "high")
+	writeLines(t, path(parent), meta(parent, ""), turn[0], turn[1],
+		cxRecordLine(2, "parent", u, u), cxCompactionLine(3, "summary", two, u))
+	writeLines(t, path(fork), meta(fork, parent), turn[0], turn[1], cxRecordLine(6, "parent", u, u))
+	// A restart in the copied head must keep the evidence for the rest of it.
+	Calls(time.Time{})
+	List(0)
+	Reset()
+	next := cxTurnLines(7, "t2", "gpt-6-astra", "high")
+	appendText(t, path(fork), strings.Join([]string{
+		cxCompactionLine(6, "summary", two, u),
+		next[0], next[1], swap(cxRecordLine(8, "own", u, u), "t1", "t2"),
+	}, "\n")+"\n")
+
+	got := map[string]int{}
+	for _, c := range Calls(time.Time{}) {
+		got[c.ResponseID]++
+	}
+	if len(got) != 3 || got["parent"] != 1 || got["summary"] != 1 || got["own"] != 1 {
+		t.Errorf("calls by response id: %v, want the parent's two and the fork's own once each", got)
+	}
+	var total Tokens
+	for _, s := range List(0) {
+		total.add(s.Tokens)
+	}
+	if want := (Tokens{Input: 180, CacheRead: 120, Output: 30}); total != want {
+		t.Errorf("sessions booked %+v, want %+v", total, want)
+	}
+}
+
+// A missing parent, or the same response id with different usage, is
+// not enough to drop a call.
+func TestCodexForkResponseNeedsMatchingUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parent bool
+	}{
+		{"missing parent", false},
+		{"different counters", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := setupCalls(t)
+			dir := filepath.Join(d.codex, "sessions", "2026", "03", "23")
+			const parent = "019d186b-a100-7aaa-8bbb-cccdddeeefff"
+			const fork = "019d1f2d-f9c0-7111-8222-333444555666"
+			turn := cxTurnLines(1, "t1", "gpt-6-astra", "high")
+			if tc.parent {
+				u := cxUse(99, 40, 0, 10, 2)
+				writeLines(t, filepath.Join(dir, "rollout-2026-03-23T10-00-00-"+parent+".jsonl"),
+					`{"timestamp":"`+stamp(0)+`","type":"session_meta","payload":{"id":"`+parent+`"}}`,
+					turn[0], turn[1], cxRecordLine(2, "same", u, u))
+			}
+			u := cxUse(100, 40, 0, 10, 2)
+			writeLines(t, filepath.Join(dir, "rollout-2026-03-23T11-00-00-"+fork+".jsonl"),
+				`{"timestamp":"`+stamp(3)+`","type":"session_meta","payload":{"id":"`+fork+`","forked_from_id":"`+parent+`"}}`,
+				turn[0], turn[1], cxRecordLine(4, "same", u, u))
+			for _, c := range Calls(time.Time{}) {
+				if strings.Contains(c.File, fork) && c.ResponseID == "same" && c.Input == 60 {
+					return
+				}
+			}
+			t.Fatal("lost the fork's own call")
+		})
+	}
+}

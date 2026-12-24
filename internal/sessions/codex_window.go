@@ -24,7 +24,7 @@ import (
 // codexWindowVersion is the shape of a kept window: raised whenever
 // codexUsageState or cxRun changes what its fields mean, so a window an
 // older magpie kept is read again from the source rather than taken in.
-const codexWindowVersion = 1
+const codexWindowVersion = 2
 
 // codexWindowHead says which read a kept summary window is of. It is
 // written ahead of the window, so readsWhole reads it alone.

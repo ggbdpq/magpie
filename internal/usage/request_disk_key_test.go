@@ -16,8 +16,9 @@ import "testing"
 // served.go without saying so; v0.1.6994 shipped that key, so it stays.
 // agy's level read as the call's effort (huipeng on Discord, 12-22) moved
 // it on purpose: agy's call parse version went to 4, so its calls cached
-// with the level in their model are read again.
-const rowSourceKey = "source 1c176cd173b099caa8114d5e9e54bfb676c9d3355ebefcaa06d35032a5deace1"
+// with the level in their model are read again. Codex 4 (#11385) moves
+// it so a fork's copies no longer count in saved requests either.
+const rowSourceKey = "source 3444945361ded8ca816224e9e26e0497e2fa5663a71e3ae353eb214c374076df"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

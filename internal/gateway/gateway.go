@@ -222,7 +222,9 @@ func claudeCodeInside(r *http.Request, agent string) bool {
 //     src/adapters/codex/appServer/CodexAppServerClient.ts), one of the
 //     many agents it runs beside its own chat ("lobehub/…"), and Kettu
 //     "Kettu" (src/agent-host/codex/connection.ts), one of the 40 it runs
-//     side by side.
+//     side by side;
+//   - Zed 1.33 running codex-acp names it "zed", so Codex could look
+//     unseen on the Agents page even as magpie answered it (#11276).
 //
 // Those apps' own requests, if any, never carry the headers Codex puts on
 // each turn (x-codex-window-id, x-codex-turn-metadata), so the name with
@@ -259,6 +261,7 @@ var codexHosts = []struct{ name, agent string }{
 	{"orca_desktop", "orca"},
 	{"lobehub-desktop", "lobehub"},
 	{"kettu", "kettu"},
+	{"zed", "zed"},
 }
 
 // codexTurnHeaders is whether h carries the headers Codex puts on every

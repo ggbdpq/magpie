@@ -35,6 +35,7 @@ func TestOrcaCodexIsCodex(t *testing.T) {
 		lobe    = "lobehub-desktop/0.172.0 (Mac OS 26.2.0; arm64) ghostty (lobehub-desktop; 2.1.40)"
 		lobeOwn = "lobehub/2.1.40"
 		kettu   = "Kettu/0.172.0 (Mac OS 26.2.0; arm64) ghostty (Kettu; 0.1.10)"
+		zed     = "zed/1.33.0+stable.403" // Zed running codex-acp (#11276)
 		claude  = "claude-cli/2.1.300 (external, orca)"
 	)
 	turn := map[string]string{
@@ -50,6 +51,9 @@ func TestOrcaCodexIsCodex(t *testing.T) {
 		{"orca's originator only", "", "orca_desktop", true, "codex"},
 		{"lobehub's codex", lobe, "lobehub-desktop", true, "codex"},
 		{"kettu's codex", kettu, "Kettu", true, "codex"},
+		{"zed's codex", zed, "zed", true, "codex"},
+		{"zed's originator only", "", "zed", true, "codex"},
+		{"zed's own request", zed, "zed", false, "zed"},
 		{"orca's claude code", claude, "", false, usage.AgentOf(claude)},
 		{"orca's name without codex's turn", orca, "orca_desktop", false, usage.AgentOf(orca)},
 		{"lobehub's own chat", lobeOwn, "", false, usage.AgentOf(lobeOwn)},
@@ -67,9 +71,14 @@ func TestOrcaCodexIsCodex(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 		}
+		before := time.Now()
 		New().Handler().ServeHTTP(rec, req)
 		if rec.Code != 200 {
 			t.Fatalf("%s: %d %s", c.name, rec.Code, rec.Body.String())
+		}
+		// Agents checks this timestamp before reporting a proxy (#11276).
+		if c.codexTurn && usage.LastSeen("codex").Before(before) {
+			t.Errorf("%s: Codex was not seen", c.name)
 		}
 		var got []usage.Record
 		for range 100 {
@@ -86,7 +95,7 @@ func TestOrcaCodexIsCodex(t *testing.T) {
 			t.Fatalf("%s: recorded as %q, want %q", c.name, agent, c.want)
 		}
 	}
-	for _, ua := range []string{orca, lobe, lobeOwn, kettu, claude} {
+	for _, ua := range []string{orca, lobe, lobeOwn, kettu, zed, claude} {
 		if a := usage.AgentOf(ua); a == "codex" {
 			t.Fatalf("%q alone reads as %q: the test can't tell the cases apart", ua, a)
 		}
@@ -99,7 +108,8 @@ func TestOrcaCodexHostIsNamed(t *testing.T) {
 	for ua, want := range map[string]string{
 		"orca_desktop/0.172.0 (Mac OS 26.2.0; arm64) ghostty (orca_desktop; 0.0.0)":        "orca",
 		"lobehub-desktop/0.172.0 (Mac OS 26.2.0; arm64) ghostty (lobehub-desktop; 2.1.40)": "lobehub",
-		"Kettu/0.172.0 (Mac OS 26.2.0; arm64) ghostty (Kettu; 0.1.10)":                     "kettu",
+		"zed/1.33.0+stable.403": "zed",
+		"Kettu/0.172.0 (Mac OS 26.2.0; arm64) ghostty (Kettu; 0.1.10)": "kettu",
 	} {
 		h := http.Header{}
 		h.Set("User-Agent", ua)

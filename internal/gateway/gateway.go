@@ -13096,6 +13096,10 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// at once when its error names the key; not every error does
 			if refusesField(res.StatusCode, b, cacheKeyField) {
 				s.markUnfit(p.ID, cacheKeyField, to)
+			} else if to == provider.Responses && inputKindWords.Match(b) && !s.fits(p.ID, inputKindsRefused(model), to) {
+				// The translated input is still refused for an item.
+				// Dropping the client's cache key cannot fix it (#11263).
+				return res, to, nil
 			} else {
 				dropped = true
 			}

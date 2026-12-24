@@ -13,6 +13,10 @@ import (
 // a message, a function call, its output or reasoning.
 const commandCodeInputRefusal = `{"error":{"message":"input items may be messages, function calls, function call outputs and reasoning. Item references need stored responses, which are not kept.","type":"invalid_request_error","param":"input","code":"unsupported_input_item"}}`
 
+// llama.cpp's llama-server b12977 when it cannot classify a Responses
+// input item (#11263).
+const llamaInputRefusal = `{"error":{"code":400,"message":"Cannot determine type of 'item'","type":"invalid_request_error"}}`
+
 // compactSubagentRequest is a Codex subagent's compaction, as #5259's: its
 // task and a follow-up came as agent_message items, among calls Command
 // Code doesn't take either.
@@ -65,6 +69,7 @@ func TestCodexCompactUnsupportedInputItemAsksAgainAsText(t *testing.T) {
 	}{
 		{"400", 400, commandCodeInputRefusal},
 		{"Mistral 400", 400, mistralInputRefusal},
+		{"llama.cpp 400", 400, llamaInputRefusal},
 		{"another magpie's 400", 400, remote},
 		{"another magpie's 502", 502, remote},
 		{"stream error", 200, sse(`data: {"type":"error",` + strings.TrimPrefix(commandCodeInputRefusal, "{"))},
@@ -137,5 +142,37 @@ func TestCodexCompactUnsupportedInputWordsOnAnAccountFailureStay(t *testing.T) {
 		if code != status || strings.Contains(string(f.got), "This is the conversation so far") {
 			t.Errorf("%d: %d %s (last asked %s)", status, code, body, f.got)
 		}
+	}
+}
+
+// Codex on a custom provider can ask for its own summary as a normal
+// Responses turn. It needs the same item translated, not a second summary.
+func TestCodexOwnSummaryLlamaInputItem(t *testing.T) {
+	f := &fake{t: t, reply: wholeSummary(provider.Responses)}
+	f.refuse = func(b []byte) (int, string) {
+		if hasOtherItem(b) {
+			return 400, llamaInputRefusal
+		}
+		return 0, ""
+	}
+	setup(t, provider.Responses, f)
+	body := strings.Replace(compactSubagentRequest, `{"type":"compaction_trigger"}`, `{"type":"message","role":"user","content":[{"type":"input_text","text":`+quote(codexCompactPrompt)+`}]}`, 1)
+	code, reply := post(t, "/v1/responses", body)
+	if code != 200 || f.calls != 2 || !strings.Contains(reply, "SUMMARY") {
+		t.Fatalf("own summary: %d after %d asks: %s", code, f.calls, reply)
+	}
+	for _, want := range []string{"Compare Vault secret rotation", "Keep the observed event order", "CONTEXT CHECKPOINT COMPACTION"} {
+		if !strings.Contains(string(f.got), want) {
+			t.Errorf("translated input lacks %q: %s", want, f.got)
+		}
+	}
+
+	// If even the translated input is refused, dropping the cache key
+	// cannot fix the item. Pass the refusal back without a third ask.
+	f = &fake{t: t, refuse: func([]byte) (int, string) { return 400, llamaInputRefusal }}
+	setup(t, provider.Responses, f)
+	code, reply = post(t, "/v1/responses", body)
+	if code != 400 || f.calls != 2 || !strings.Contains(reply, "Cannot determine type of 'item'") {
+		t.Fatalf("translated input refused: %d after %d asks: %s", code, f.calls, reply)
 	}
 }

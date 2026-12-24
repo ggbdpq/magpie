@@ -7459,19 +7459,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				break
 			}
 		}
-		if !last && !hw.passing && !hw.refused && (hw.code() == http.StatusRequestEntityTooLarge || overflowed(hw.code(), hw.errBody())) {
+		// A stream can carry a 400 or 422 after the HTTP status has passed
+		// refitOverCap. OpenKodo's request_too_large still names a byte
+		// cap: ask another member, not another account of this one (#11384).
+		byteCap := hw.code() == http.StatusRequestEntityTooLarge ||
+			hw.stream && badRequest(hw.failure) && !hw.retryRules().passes(hw.failure) && byteCapRefusal(hw.failure, hw.errBody())
+		if !last && !hw.passing && !hw.refused && (byteCap || overflowed(hw.code(), hw.errBody())) {
 			// too long for this member's model, and as long on every
 			// account of it, but another member — another model, or this
 			// one at another vendor — may hold it (#700: the overflow went
 			// to Kimi Code, which took 0.85 of the request for the model's
 			// window, where the next member would have answered). Only
 			// those not known to be too small are left to ask; none, and
-			// the agent is told, to compact. A byte cap (413) also belongs
+			// the agent is told, to compact. A byte cap also belongs
 			// to this member: another vendor may take the same body. It
 			// doesn't say the request exceeds another model's window, so
 			// no token estimate filters those members. Nobody rests.
 			tokens := 0
-			if hw.code() != http.StatusRequestEntityTooLarge {
+			if !byteCap {
 				if req, err := parse(from, attemptBody); err == nil {
 					tokens = estimate(req)
 				}
@@ -7481,12 +7486,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
 				try.Fail = failOverflow
-				if hw.code() == http.StatusRequestEntityTooLarge {
+				if byteCap {
 					try.Fail = failOther
 				} else {
 					// the conversation is remembered what this model
 					// refused as too long, to ask it last next time
-					// (#3453); a byte cap (413 above) isn't the
+					// (#3453); a byte cap isn't the
 					// conversation too long for the model, and isn't one
 					noteOverflow(stuck, c, len(body))
 				}
@@ -8354,7 +8359,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// same (#1425). The account isn't at fault, and doesn't rest
 			call.Status = turnedAwayStatus
 			failTo(w, kept, from, call.Status, call.Error)
-		} else if resort != nil && !hw.passing && hw.code() >= 400 && !outgrew && hw.code() != http.StatusRequestEntityTooLarge && !overflowed(hw.code(), wordsOf(hw.errBody())) {
+		} else if resort != nil && !hw.passing && hw.code() >= 400 && !outgrew && !byteCap && !overflowed(hw.code(), wordsOf(hw.errBody())) {
 			// the members left out as too small, asked as the last resort,
 			// failed otherwise than as too small for the request: a shorter
 			// one wouldn't be answered either, and the agent is told the

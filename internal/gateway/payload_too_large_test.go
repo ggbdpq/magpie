@@ -112,8 +112,20 @@ func TestPayloadTooLargeTriesAnotherMember(t *testing.T) {
 }
 
 func TestPayloadTooLargeSkipsSameMemberAccounts(t *testing.T) {
+	checkByteCapAccounts(t, reply{413, "", "Request Entity Too Large"}, 413)
+}
+
+// OpenKodo's error can reach the group as a 400 inside a successful
+// stream, after the HTTP byte-cap check (#11384).
+func TestPayloadTooLargeInStreamSkipsSameMemberAccounts(t *testing.T) {
+	const refusal = `{"code":"request_too_large","message":"The request is too large for this model.","type":"invalid_request_error"}`
+	checkByteCapAccounts(t, reply{200, "text/event-stream", sse(`data: {"error":` + refusal + `}`)}, 400)
+}
+
+func checkByteCapAccounts(t *testing.T, refusal reply, status int) {
+	t.Helper()
 	fresh(t)
-	a := &scripted{replies: []reply{{413, "", "Request Entity Too Large"}}}
+	a := &scripted{replies: []reply{refusal}}
 	b := &scripted{replies: []reply{{200, "", chatOK}}}
 	up := httptest.NewServer(a)
 	t.Cleanup(up.Close)
@@ -126,8 +138,9 @@ func TestPayloadTooLargeSkipsSameMemberAccounts(t *testing.T) {
 	}
 	s := New()
 	code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
-	if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 {
-		t.Fatalf("byte cap accounts: %d %s (a %d, b %d)", code, body, a.n, b.n)
+	tries := lastRoute(s).Tries
+	if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 || len(tries) != 2 || tries[0].Status != status || tries[0].Fail != failOther || restedAny("a") {
+		t.Fatalf("byte cap accounts: %d %s (a %d, b %d), tries %+v", code, body, a.n, b.n, tries)
 	}
 }
 

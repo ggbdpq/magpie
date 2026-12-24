@@ -2056,6 +2056,14 @@ reader on a 1.2 MB body.
 
 ### Calls read from the agents' own files
 
+For Claude Code and Desktop, `claudeCall` in
+[`calls.go`](../../internal/sessions/calls.go) takes the model asked for
+from the reply's `requestedModel`, preserving aliases. Only when missing
+does it use the last identity note: after a refusal that note can still
+name the fallback model when the session has switched back (#11252).
+`message.model` remains the model that answered. Verification:
+`TestCallsClaudeRequestedAfterFallback`.
+
 A call an agent made without magpie reaches Usage only when its own files
 are read (`sessions.Calls`, from `callSources` in
 [`calls.go`](../../internal/sessions/calls.go)). The readers are Claude

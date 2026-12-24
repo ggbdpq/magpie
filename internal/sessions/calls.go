@@ -31,8 +31,8 @@ type Call struct {
 	Session    string    `json:"session"` // the id the agent sends the gateway as its session header
 	ThreadID   string    `json:"thread_id,omitempty"`
 	Model      string    `json:"model"` // the model the file names: for Claude, the one the vendor answered
-	// Requested: the model Claude Code was running as (its identity note) when it made
-	// the call, as it was asked for: claude-opus-5[1m] for claude-opus-5 with the long context
+	// Requested: the model Claude Code asked for, as named on the reply
+	// or in the last identity note (e.g. claude-opus-5[1m]).
 	Requested string `json:"requested,omitempty"`
 	Tokens
 	Reasoning int    `json:"reasoning,omitempty"`  // Codex: inside Output already
@@ -823,6 +823,7 @@ type ccCall struct {
 	Time       string `json:"timestamp"`
 	SessionID  ccStr  `json:"sessionId"`
 	RequestID  ccStr  `json:"requestId"`
+	Requested  ccStr  `json:"requestedModel"`
 	Cwd        ccStr  `json:"cwd"`
 	Entrypoint ccStr  `json:"entrypoint"`
 	APIError   bool   `json:"isApiErrorMessage"`
@@ -984,6 +985,8 @@ func scanClaudeCall(b []byte, l *ccCall) bool {
 			i, ok = parseStrictJSONString(b, i, true, (*string)(&l.SessionID))
 		case "requestId":
 			i, ok = parseStrictJSONString(b, i, true, (*string)(&l.RequestID))
+		case "requestedModel":
+			i, ok = parseStrictJSONString(b, i, true, (*string)(&l.Requested))
 		case "cwd":
 			i, ok = parseStrictJSONString(b, i, true, (*string)(&l.Cwd))
 		case "entrypoint":
@@ -1239,6 +1242,15 @@ func claudeCall(st *callFile, b []byte, l *ccCall) {
 		}
 	}
 	c.RequestID = m.Request
+	// After a refusal the identity note can stay on the fallback model
+	// (#11252). The reply names what this call asked for, not the next.
+	claude := st.Agent == "claude" || st.Agent == "claude-desktop"
+	named := claude && l.Requested != ""
+	if named {
+		c.Requested = st.str(string(l.Requested))
+	} else if claude && m.Call >= 0 {
+		c.Requested = cmp.Or(st.Calls[m.Call].Requested, c.Requested)
+	}
 	blockID := "uuid:" + l.UUID
 	if l.UUID == "" {
 		// Older writers lack a block UUID. Content distinguishes a new
@@ -1319,14 +1331,18 @@ func claudeCall(st *callFile, b []byte, l *ccCall) {
 			previous := &st.Calls[i]
 			changed := previous.RequestID != m.Request
 			previous.RequestID = m.Request
+			// A later block can supply the requested model without new usage.
+			sameUsage := newBlock && m.Usage.Model == c.Model && m.Usage.Tokens == c.Tokens
+			if sameUsage && named && at.Equal(m.Updated) && previous.Requested != c.Requested {
+				previous.Requested, changed = c.Requested, true
+			}
 			// Qoder's counts stay 0 while what the reply cost is told
 			if c.Credits != nil && (previous.Credits == nil || *previous.Credits != *c.Credits) {
 				previous.Credits, changed = c.Credits, true
 			}
 			// A new block can finish a reply with unchanged usage. Retain
 			// its duration/content boundary without moving usage across days.
-			if newBlock && m.Usage.Model == c.Model && m.Usage.Tokens == c.Tokens &&
-				at.After(previous.Time) && dateOf(at) == dateOf(previous.Time) {
+			if sameUsage && at.After(previous.Time) && dateOf(at) == dateOf(previous.Time) {
 				previous.Time, previous.Millis, previous.To = at, c.Millis, c.To
 				changed = true
 			}

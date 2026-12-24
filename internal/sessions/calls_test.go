@@ -505,6 +505,51 @@ func TestCallsClaudeRequested(t *testing.T) {
 	}
 }
 
+// After a refusal fallback the identity note can stay on the fallback
+// model for hours. The model asked for is on each reply (#11252).
+func TestCallsClaudeRequestedAfterFallback(t *testing.T) {
+	d := setupCalls(t)
+	path := filepath.Join(d.claude, "projects", "-work-app", "sess1.jsonl")
+	const fallback, back = "claude-opus-5", "claude-opus-5-6"
+	reply := func(id, model, requested string, sec int) string {
+		line := claudeMsg(id, model, 12, 3, 0, 0, sec)
+		return strings.TrimSuffix(line, "}") + `,"requestedModel":` + requested + "}"
+	}
+	writeLines(t, path,
+		`{"type":"attachment","attachment":{"type":"model","identity":{"modelId":"claude-opus-5"}}}`,
+		claudeMsg("fallback", fallback, 12, 3, 0, 0, 1),
+		reply("back", back, `"claude-opus-5-6"`, 2),
+		reply("alias", back, `"work\/opus[1m]"`, 3),
+		reply("old", back, `null`, 4),
+		reply("bad", back, `{}`, 5),
+		claudeMsg("later", back, 12, 3, 0, 0, 6),
+		// One call can span blocks. Only one need name the model asked for.
+		claudeMsg("late", back, 12, 3, 0, 0, 7),
+		reply("late", back, `"opus"`, 8),
+		reply("first", back, `"opus"`, 9),
+		claudeMsg("first", back, 12, 4, 0, 0, 10),
+	)
+	got := map[string]string{}
+	for _, c := range Calls(time.Time{}) {
+		got[c.Msg] = c.Requested + "→" + c.Model
+	}
+	want := map[string]string{
+		"fallback": fallback + "→" + fallback,
+		"back":     back + "→" + back,
+		"alias":    "work/opus[1m]→" + back,
+		"old":      fallback + "→" + back,
+		"bad":      fallback + "→" + back,
+		"later":    fallback + "→" + back,
+		"late":     "opus→" + back,
+		"first":    "opus→" + back,
+	}
+	for id, pair := range want {
+		if got[id] != pair {
+			t.Errorf("%s: got %s, want %s", id, got[id], pair)
+		}
+	}
+}
+
 // A Claude call took from the user line that asked for it (a prompt, a tool's
 // result) to its last line; without one since the last reply, from that
 // reply's end; a message of several blocks is timed to its last.

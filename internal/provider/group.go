@@ -2272,6 +2272,23 @@ func unlistedInLive(find entryOf, p Provider, m string) bool {
 	if p.Account != nil && p.Account.magpieList {
 		return false
 	}
+	if p.IsPlugin() {
+		// A plugin has no catalog.Live. Its provider already has the
+		// union of its accounts' lists (host.js, rowOf). A single
+		// account has no separate list. Defaults after a failed
+		// read don't say a model is gone (#11493).
+		pp := p.Account.plugin
+		if pp.FellBack || len(pp.Models) == 0 {
+			return false
+		}
+		for _, a := range pp.Accounts {
+			if a.FellBack || len(pp.Accounts) > 1 && (len(a.Models) == 0 || slices.Contains(a.Models, m)) {
+				return false
+			}
+		}
+		_, listed := pluginModel(*pp, m)
+		return !listed
+	}
 	live, _, ok := p.live()
 	if !ok || len(live) == 0 {
 		return false

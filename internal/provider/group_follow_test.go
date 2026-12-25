@@ -184,3 +184,50 @@ func TestChangedFoundGroupTakesInAPluginProvider(t *testing.T) {
 		t.Fatalf("the plugin's provider didn't join: %v", got)
 	}
 }
+
+// #11493 (wyf9661): a plugin's model joined a found group and was
+// saved with it. The plugin then listed other models but not this one.
+func TestSavedGroupSkipsModelDroppedFromPluginList(t *testing.T) {
+	const model = "gemini-3.8-flash"
+	const member = "agy-tui/" + model
+	agyTUIHome(t, agyTUIFolded(), nil)
+	saveKeyProvider(t, "other", model)
+	id := AutoGroupID(model)
+	g, ms, ok := FindGroup(GroupPrefix + id)
+	if !ok || len(ms) != 2 || !slices.Contains(g.Members, member) {
+		t.Fatalf("found group: %v, members %v", ok, g.Members)
+	}
+	g.Routing = Weighted
+	if err := SaveGroup(g); err != nil {
+		t.Fatal(err)
+	}
+
+	short := agyTUIFolded()
+	short[0].Models = short[0].Models[:1]
+	plugin.UseCached(short)
+	if _, ms, ok := FindGroup(GroupPrefix + id); !ok || len(ms) != 1 || ms[0].Provider.ID != "other" {
+		t.Errorf("after the plugin dropped %s: found=%v, %d routed members, want other alone", model, ok, len(ms))
+	}
+	if _, _, ok := ResolveRoute(member); ok {
+		t.Errorf("a fallback still routes %s", member)
+	}
+	if _, _, ok := Resolve(member); !ok {
+		t.Errorf("a direct request lost %s", member)
+	}
+	if !slices.Contains(groupMembers(t, id), member) {
+		t.Error("the saved member was removed")
+	}
+
+	// A plugin's defaults after a failed read are not a shorter list.
+	failed := short[0]
+	failed.FellBack = true
+	plugin.UseCached([]plugin.Provider{failed})
+	if _, _, ok := ResolveRoute(member); !ok {
+		t.Error("a failed read was taken for a model gone")
+	}
+
+	plugin.UseCached(agyTUIFolded())
+	if _, ms, ok := FindGroup(GroupPrefix + id); !ok || len(ms) != 2 {
+		t.Errorf("after the plugin lists it again: found=%v, %d routed members", ok, len(ms))
+	}
+}

@@ -112,7 +112,14 @@ var waitRecheck = (*updater).recheck
 
 // idleAt is whether b leaves nothing for a restart at now to cut short.
 func idleAt(b gateway.Busy, now time.Time) bool {
-	return !b.Any() && now.Sub(b.Last) >= idleSettle
+	if b.Any() || now.Sub(b.Last) < idleSettle {
+		return false
+	}
+	// A build can run well past idleSettle (#9963). With a handover
+	// the next request goes to the new gateway; only the bridge's
+	// turns, already counted in b, need this process.
+	gw := served.Load()
+	return gw == nil || handsOver() || !gw.ToolRunning(now)
 }
 
 // idle is whether the gateway is idle now.

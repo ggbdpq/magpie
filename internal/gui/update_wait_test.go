@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/update"
 )
 
@@ -249,4 +250,59 @@ func TestTrayRestartNow(t *testing.T) {
 			t.Errorf("%s %+v: %q, want %q", c.lang, c.b, got, c.want)
 		}
 	}
+}
+
+// An agent running the tool its last reply asked for sends nothing until
+// it has a result. A restart with no handover must wait across that gap,
+// even past idleSettle (#9963).
+func TestRestartWaitsForAnAgentsTool(t *testing.T) {
+	sandboxHome(t)
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			w.Write([]byte(`data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"build","arguments":"{}"}}]}}]}` + "\n\n"))
+			w.Write([]byte(`data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n"))
+		} else {
+			w.Write([]byte(`data: {"id":"c2","choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}` + "\n\n"))
+		}
+		w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer up.Close()
+	if err := provider.Save(provider.Provider{ID: "plan", Name: "Plan", Chat: up.URL + "/v1", Models: []string{"m1"}, Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	gw := gateway.New()
+	prev, hands, settle, tick := served.Swap(gw), handsOver, idleSettle, waitTick
+	u := &updater{state: "ready", staged: "fixture", latest: &update.Release{Version: "1.2.3"}, restartGot: "1.2.3"}
+	t.Cleanup(func() {
+		u.cancelWait()
+		u.loops.Wait()
+		served.Store(prev)
+		handsOver, idleSettle, waitTick = hands, settle, tick
+	})
+	send := func(want string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"plan/m1","stream":true,"messages":[{"role":"user","content":"build"}]}`))
+		r.Header.Set(gateway.SessionHeader, "tool-turn")
+		w := httptest.NewRecorder()
+		gw.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	send("tool_calls")
+	idleSettle, waitTick = 0, 5*time.Millisecond
+	handsOver = func() bool { return true }
+	if !u.idle() {
+		t.Fatal("a handover can carry the agent's next request")
+	}
+	handsOver = func() bool { return false }
+	var restarted atomic.Bool
+	u.restartAsked(func() bool { restarted.Store(true); return true })
+	if waiting, _ := u.waitingFor(); !waiting || restarted.Load() {
+		t.Fatal("restarted between the tool call and its result")
+	}
+	send("done")
+	eventually(t, "did not restart after the tool turn ended", restarted.Load)
 }

@@ -3014,8 +3014,12 @@ old one still serves its last requests.
 
 Windows has no SCM_RIGHTS for a listening socket in this form, and
 `magpie web` re-executes itself in place; both restart as before, waiting
-for the gateway to be idle (#577). `make dev` keeps its own handover, a
-new backend listening beside the old one (`gateway.Handover`, `devBackend`).
+for the gateway to be idle (#577). With no handover, `idleAt` waits past
+the ten seconds after a request while an agent runs a tool its last
+reply asked for (`ToolRunning`, #9963). A final reply ends that wait;
+a turn left behind expires after an hour. Restart now and the ten-minute
+bound for `magpie update` still apply. `make dev` keeps its own handover,
+a new backend listening beside the old one (`gateway.Handover`, `devBackend`).
 
 Before `magpie web` returns from Quit or re-executes for an update,
 `Web.Wait` stops its page server and waits for its own gateway to finish

@@ -92,9 +92,13 @@ func (s *Server) Output() (tokens int64, rated bool) {
 // whose agents' next request can come at any time.
 func (s *Server) awakeState() awake.State {
 	b := s.Busy()
-	busy := b.Any() || s.trace.toolRuns.any(time.Now())
+	busy := b.Any() || s.ToolRunning(time.Now())
 	return awake.State{Busy: busy, Last: b.Last, Shared: remoteKeyed() || tunnelsOn() || publicURL() != ""}
 }
+
+// ToolRunning says whether an agent is still running a tool its last
+// reply asked for, between requests.
+func (s *Server) ToolRunning(now time.Time) bool { return s.trace.toolRuns.any(now) }
 
 // toolRunMax is how long after a reply asked its agent to run a tool the
 // turn still counts as running it. The agent sends nothing while its tool

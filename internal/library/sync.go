@@ -21,6 +21,9 @@ type Result struct {
 	Changed  []string  `json:"changed"`  // agents whose files were written
 	Problems []Problem `json:"problems"` // what couldn't be written, and why
 	Backup   string    `json:"backup,omitempty"`
+	// EditedInstructions are the parts left alone because only the
+	// agent's copy changed since the last write. Not a write failure.
+	EditedInstructions []EditedInstruction `json:"editedInstructions,omitempty"`
 	// Missing are the servers and skills (mcp:<name>, skill:<name>) a
 	// profile named that the library no longer has
 	Missing []string `json:"missing,omitempty"`
@@ -77,6 +80,12 @@ type Result struct {
 	run map[string]runSpec
 	// mcpOnly: the agents' MCP files alone were written (changeMCP)
 	mcpOnly bool
+}
+
+// EditedInstruction names the file with an edit to magpie's part.
+type EditedInstruction struct {
+	Agent string `json:"agent"`
+	Path  string `json:"path"`
 }
 
 // Problem is one thing that couldn't be given to an agent.

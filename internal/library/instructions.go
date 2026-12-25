@@ -684,7 +684,8 @@ func (l *Library) syncInstructions(t *Target, all []*Target, b *backups, res *Re
 		return
 	}
 	if ok && want != "" && a.InstrHash != "" && hash(have) != a.InstrHash && hash(want) == a.InstrHash {
-		return // edited in the file since, and the library hasn't changed for it
+		res.EditedInstructions = append(res.EditedInstructions, EditedInstruction{Agent: id, Path: t.Instructions})
+		return
 	}
 	next := withBlock(file, want)
 	if err := b.keep(id, t.Instructions); err != nil {

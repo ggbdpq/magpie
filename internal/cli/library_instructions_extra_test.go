@@ -287,3 +287,53 @@ func TestLibraryInstructionsProblemsAreAnError(t *testing.T) {
 		}
 	}
 }
+
+// A sync that leaves a hand-edited block alone isn't a match (#10546),
+// even when it also writes another agent's file.
+func TestLibrarySyncReportsEditedInstructions(t *testing.T) {
+	projectSandbox(t)
+	text := "Use tabs."
+	if _, err := library.SaveInstructions(library.InstructionsChange{Shared: &text, Agents: []string{"codex", "claude"}}); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() string {
+		t.Helper()
+		out, err := stdoutOf(t, func() error { return libraryCmd([]string{"library", "sync"}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const same = "every agent already has it"
+	if out := sync(); !strings.Contains(out, same) {
+		t.Fatalf("unchanged: %q", out)
+	}
+	path := filepath.Join(os.Getenv("HOME"), ".codex", "AGENTS.md")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), text, "Use spaces.", 1)
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(out string) {
+		t.Helper()
+		if strings.Contains(out, same) || !strings.Contains(out, "codex instructions skipped:") ||
+			!strings.Contains(out, path) || !strings.Contains(out, "edited outside magpie") {
+			t.Errorf("sync with local edit: %q", out)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != edited {
+			t.Fatalf("local edit not kept: %q, %v", got, err)
+		}
+	}
+	check(sync())
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".claude", "CLAUDE.md"), []byte("# Mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := sync()
+	check(out)
+	if !strings.Contains(out, "written into claude") {
+		t.Errorf("missing write: %q", out)
+	}
+}

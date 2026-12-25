@@ -140,6 +140,11 @@ skill's original relative path (`skillPickerList`, `library-pick-scroll.test.cjs
    when no agent's files needed writing, as on a headless hub, rather
    than "every agent already has it" (#9047,
    `TestLibraryAgentSelectionSavedWithoutLocalWrites`).
+   If only the agent's copy of magpie's instructions changed since the
+   last write, `Sync` keeps the edit and names the agent and file in
+   `Result.EditedInstructions`, not in `Problems`. `magpie library sync`
+   says why it skipped that file, even if it wrote another one (#10546,
+   `TestLibrarySyncReportsEditedInstructions`).
 
 ## Constraints and failure behavior
 

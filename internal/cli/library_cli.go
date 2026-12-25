@@ -558,10 +558,13 @@ func libraryAgents(s, kind string) ([]string, error) {
 func printLibraryResult(res *library.Result, assigned bool) {
 	if assigned && len(res.Changed) == 0 && len(library.Failed(res.Problems)) == 0 {
 		fmt.Println(green.Render("✓"), "agent selection saved in the library")
-	} else if len(res.Changed) == 0 {
-		fmt.Println(green.Render("✓"), "every agent already has it")
-	} else {
+	} else if len(res.Changed) > 0 {
 		fmt.Println(green.Render("✓"), "written into", strings.Join(res.Changed, ", "))
+	} else if len(res.EditedInstructions) == 0 {
+		fmt.Println(green.Render("✓"), "every agent already has it")
+	}
+	for _, f := range res.EditedInstructions {
+		fmt.Println(amber.Render("!"), f.Agent, "instructions skipped:", f.Path, "(edited outside magpie)")
 	}
 	for _, p := range res.Problems {
 		printProblem(p)

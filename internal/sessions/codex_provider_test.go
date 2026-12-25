@@ -258,6 +258,34 @@ func providerTrash(t *testing.T) []string {
 	return kept
 }
 
+// Failing to open the coordination lock is not evidence of a writer
+// (#5745). Refuse the move with that error, not the Sessions page's
+// advice to close the thread and wait.
+func TestMoveCodexProviderCoordinationError(t *testing.T) {
+	_, home := manageSetup(t)
+	coord := filepath.Join(home, "thread-writer-locks", ".coordination.lock")
+	if err := os.MkdirAll(coord, 0o700); err != nil { // a directory can't be opened for writing
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "sessions", "2026", "09", "20", "rollout-2026-09-20T15-48-28-"+mgCX+".jsonl")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := codexStateDB(t, home, mgCX, "openai")
+	_, err = MoveCodexProvider(mgCX, "magpie")
+	var pe *os.PathError
+	if errors.Is(err, ErrActive) || !errors.As(err, &pe) || pe.Path != coord {
+		t.Errorf("move: %v, want the coordination lock error, not an active writer", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("rollout changed or unreadable: %v", err)
+	}
+	if p, _, _ := threadProvider(t, db, mgCX); p != "openai" || len(providerTrash(t)) != 0 {
+		t.Errorf("provider %q, backups %v; want openai and no backup", p, providerTrash(t))
+	}
+}
+
 // #3751: a Codex that has a thread open (the app-server after
 // thread/resume, a resumed TUI) holds the thread's writer lock and keeps
 // its rollout open to append to. A move put a new file in its place, and

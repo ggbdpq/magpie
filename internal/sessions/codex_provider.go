@@ -494,7 +494,10 @@ func holdCodexThread(home, id string) (letGo func(), err error) {
 		return nil, err
 	}
 	coord := filepath.Join(locks, ".coordination.lock")
-	unlock, held := filelock.Lock(coord, filelock.Wait)
+	unlock, held, err := filelock.LockWithError(coord, filelock.Wait)
+	if err != nil {
+		return nil, fmt.Errorf("Codex coordination lock: %w", err)
+	}
 	if !held {
 		return nil, errThreadOpen
 	}

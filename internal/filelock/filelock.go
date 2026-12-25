@@ -43,6 +43,14 @@ var mkdirAll = os.MkdirAll
 // held is false when it went on without the lock: on a file system
 // without locks, or after wait.
 func Lock(path string, wait time.Duration) (unlock func(), held bool) {
+	unlock, held, _ = LockWithError(path, wait)
+	return unlock, held
+}
+
+// LockWithError is Lock for callers that need to tell a lock held past
+// the wait (held false, nil error) from a failure to open or lock the file.
+// As with Lock, unlock is safe to call in every case.
+func LockWithError(path string, wait time.Duration) (unlock func(), held bool, err error) {
 	// the folder is made only when the file can't be opened for want of
 	// it: made first, each lock asked the system for the folder too, on
 	// every take (#1665: ~190 times in a Windows start's first 25s, each
@@ -53,7 +61,7 @@ func Lock(path string, wait time.Duration) (unlock func(), held bool) {
 		f, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	}
 	if err != nil {
-		return func() {}, false // no lock to be had here: no file to change either
+		return func() {}, false, err // no lock to be had here: no file to change either
 	}
 	if _, ok := stuck.Load(path); ok {
 		wait = min(wait, stuckWait)
@@ -63,17 +71,17 @@ func Lock(path string, wait time.Duration) (unlock func(), held bool) {
 		got, err := TryLock(f)
 		if err != nil { // a file system without locks, as an NFS home with no lockd
 			f.Close()
-			return func() {}, false
+			return func() {}, false, err
 		}
 		if got {
 			stuck.Delete(path)
-			return func() { Unlock(f); f.Close() }, true
+			return func() { Unlock(f); f.Close() }, true, nil
 		}
 		if time.Since(start) > wait {
 			f.Close()
 			stuck.Store(path, struct{}{})
 			log.Printf("%s: another magpie held it for %v; going on without it", path, wait)
-			return func() {}, false
+			return func() {}, false, nil
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

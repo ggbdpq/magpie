@@ -317,7 +317,8 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 	var made []Updated
 	var errs []error
 	// the plugins updated, whose providers alone are listed again
-	var updated []string
+	var updated updateBatch
+	defer updated.finish()
 	// the updates held while the plugins answer requests (UpdateWaits),
 	// and those whose install failed, which keep how long they waited;
 	// every other plugin looked at has none held now
@@ -360,6 +361,7 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 			holds[e.Spec] = true
 			continue
 		}
+		updated.begin()
 		if err := reinstallGit(ctx, e.Spec); err != nil {
 			holds[e.Spec] = true
 			errs = append(errs, err)
@@ -399,6 +401,7 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 			holds[e.Spec] = true
 			continue
 		}
+		updated.begin()
 		if err := installNewest(ctx, pkg, now); err != nil {
 			holds[e.Spec] = true
 			errs = append(errs, err)
@@ -439,13 +442,68 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 		}
 	}
 	updatesMu.Unlock()
-	if len(updated) > 0 {
-		RestartFor(updated...)
-	}
 	if len(errs) > 0 {
 		return u, errs[0]
 	}
 	return u, nil
+}
+
+// An updateBatch starts at the first install, not while asking npm.
+// A non-nil slice with no entries means none of the installs succeeded.
+type updateBatch []string
+
+func (b *updateBatch) begin() {
+	if *b != nil {
+		return
+	}
+	checkList() // an earlier terminal update is not part of this batch
+	*b = updateBatch{}
+	listSeen.Lock()
+	listSeen.updating++
+	listSeen.Unlock()
+}
+
+// Overlapping checks share one restart. Keep checkList from taking
+// bun's writes until the new stamp is recorded, without holding its lock
+// through a read or making a caller wait for an install.
+func (b *updateBatch) finish() {
+	if *b == nil {
+		return
+	}
+	listSeen.Lock()
+	listSeen.updated = append(listSeen.updated, *b...)
+	for listSeen.updating == 1 && len(listSeen.updated) != 0 {
+		n := len(listSeen.updated)
+		listSeen.Unlock()
+		seeList(true)
+		listSeen.Lock()
+		if len(listSeen.updated) == n {
+			break // no other check installed something between the reads
+		}
+	}
+	listSeen.updating--
+	if listSeen.updating != 0 {
+		listSeen.Unlock()
+		return
+	}
+	specs, deferred := listSeen.updated, listSeen.deferred
+	listSeen.updated, listSeen.deferred = nil, false
+	listSeen.Unlock()
+	if len(specs) == 0 {
+		if deferred {
+			checkList()
+		}
+		return
+	}
+	letIn(specs...)
+	lookAgain()
+	if deferred {
+		// A terminal's update can touch the same files (#952). Keep
+		// checkList's full relist in that case, not just these specs.
+		keepListedMeanwhile()
+		specs = nil
+	}
+	restartSeen(specs)
 }
 
 // InstallMissing installs again each plugin on the list whose package

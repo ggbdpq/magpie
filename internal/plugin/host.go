@@ -1062,6 +1062,10 @@ func RestartFor(specs ...string) {
 	// the next host loads the plugins as they are now: what this magpie
 	// installed is not another magpie's change (checkList)
 	seeList(true)
+	restartSeen(specs)
+}
+
+func restartSeen(specs []string) {
 	hostMu.Lock()
 	h := current
 	current = nil

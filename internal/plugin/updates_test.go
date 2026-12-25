@@ -171,3 +171,90 @@ func TestRestartFinishesTheReply(t *testing.T) {
 		t.Fatalf("the reply streaming through the restart: %q, %v", b, err)
 	}
 }
+
+// #11336: an unrelated plugin's quota read between two bun adds must
+// not start a host for the half-updated set.
+func TestCheckUpdatesReloadsOnce(t *testing.T) {
+	actionSandbox(t, false)
+	ctx := ctxMinute(t)
+	const first, second = "@magpie-community/one", "@magpie-community/second"
+	l := Load()
+	for _, pkg := range []string{first, second} {
+		l.Plugins = append(l.Plugins, Entry{Spec: pkg + "@latest"})
+		installedAt(t, pkg, "1.0.0")
+		if err := os.WriteFile(filepath.Join(Target(pkg), "index.js"), []byte("export const Stub = async () => ({})"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := save(l); err != nil {
+		t.Fatal(err)
+	}
+	Restart()
+	quota := func() int64 {
+		t.Helper()
+		if u, err := AccountUsage(ctx, "fakeco", ""); err != nil || u.Plan != "Fake Pro" {
+			t.Fatalf("quota: %q, %v", u.Plan, err)
+		}
+		return generation.Load()
+	}
+	start := quota()
+	was, wasInstall, fetched := latestOf, installNewest, fetchedAt.Swap(0)
+	t.Cleanup(func() {
+		latestOf, installNewest = was, wasInstall
+		fetchedAt.Store(fetched)
+	})
+	latestOf = func(context.Context, []string) map[string]NPM {
+		return versionsOnly(map[string]string{first: "1.1.0", second: "1.1.0"})
+	}
+	installNewest = func(_ context.Context, pkg, version string) error {
+		installedAt(t, pkg, version)
+		if err := os.WriteFile(filepath.Join(Dir(), "bun.lock"), []byte(pkg+"@"+version), 0o644); err != nil {
+			return err
+		}
+		if got := quota(); got != start {
+			t.Errorf("host restarted during %s: generation %d, want %d", pkg, got, start)
+		}
+		return nil
+	}
+	if u, err := CheckUpdates(ctx); err != nil || len(u.Updated) != 2 {
+		t.Fatalf("updates: %+v, %v", u.Updated, err)
+	}
+	if got := quota(); got != start+1 {
+		t.Fatalf("after both updates: generation %d, want %d", got, start+1)
+	}
+}
+
+// A partial bun write is still a change if the update fails. An edit
+// to plugins.json beside it doesn't wait for the batch in either case.
+func TestCheckUpdatesKeepsOtherChanges(t *testing.T) {
+	_, write := keepSandbox(t)
+	const pkg = "@magpie-community/one"
+	write(`{"plugins":[{"spec":"@magpie-community/one@latest"}]}`)
+	installedAt(t, pkg, "1.0.0")
+	seeList(true)
+	was, wasInstall := latestOf, installNewest
+	t.Cleanup(func() { latestOf, installNewest = was, wasInstall })
+	latestOf = func(context.Context, []string) map[string]NPM {
+		return versionsOnly(map[string]string{pkg: "1.1.0"})
+	}
+	installNewest = func(context.Context, string, string) error {
+		write(`{"plugins":[{"spec":"@magpie-community/one@latest","options":{"x":1}}]}`)
+		if !checkList() || !hostStale.Swap(false) {
+			t.Error("plugins.json change not noticed during an install")
+		}
+		if err := os.WriteFile(filepath.Join(Dir(), "package.json"), []byte("{}"), 0o644); err != nil {
+			return err
+		}
+		if checkList() {
+			t.Error("reloading before bun finished")
+		}
+		return context.Canceled
+	}
+	if u, err := CheckUpdates(ctxMinute(t)); err != context.Canceled || len(u.Updated) != 0 || len(u.Waiting) != 1 {
+		t.Fatalf("cancelled update: %+v, %v", u, err)
+	}
+	checkList()
+	if !hostStale.Load() {
+		t.Fatal("bun's change was lost on cancellation")
+	}
+}

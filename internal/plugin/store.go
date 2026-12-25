@@ -532,6 +532,12 @@ var listSeen struct {
 	stamp string
 	host  string
 	set   bool
+
+	// Automatic updates in progress, the plugins installed by them
+	// and whether a check saw bun's files change meanwhile (#11336).
+	updating int
+	updated  []string
+	deferred bool
 }
 
 // seeList notes the current list and what the host loads from it
@@ -597,6 +603,16 @@ func installedPart(stamp string) string {
 	return rest
 }
 
+// onlyBunChanged compares the parts of two different seenStamps outside
+// bun's files. Changes to plugins.json and path plugins still go through.
+func onlyBunChanged(a, b string) bool {
+	listA, _, _ := strings.Cut(a, ";")
+	listB, _, _ := strings.Cut(b, ";")
+	_, pathsA, _ := strings.Cut(a, "|")
+	_, pathsB, _ := strings.Cut(b, "|")
+	return listA == listB && pathsA == pathsB
+}
+
 // hostStale is set when another magpie changed the plugins (magpie plugin
 // add, remove, update or move in a terminal while the app runs): the host
 // running has the old ones loaded.
@@ -613,6 +629,13 @@ func checkList() bool {
 	first := !listSeen.set
 	moved := listSeen.set && listSeen.stamp != st
 	prev, was := listSeen.stamp, listSeen.host
+	if moved && listSeen.updating > 0 && onlyBunChanged(prev, st) {
+		// Don't start a host on a half-installed set. Keep the old stamp
+		// so even a failed install that wrote something is noticed.
+		listSeen.deferred = true
+		listSeen.Unlock()
+		return false
+	}
 	listSeen.stamp, listSeen.set = st, true
 	listSeen.Unlock()
 	if !first && !moved {

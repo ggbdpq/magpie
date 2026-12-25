@@ -38,7 +38,6 @@ package agent
 // key, and neither row writes its models over the other's.
 
 import (
-	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -57,12 +56,17 @@ func codebuddy(home string) *Agent { return codebuddyIn(here(home)) }
 func codebuddyIn(at place) *Agent {
 	// CodeBuddy's own folder, where its settings.json is
 	dir := strings.TrimSpace(at.getenv("CODEBUDDY_CONFIG_DIR"))
+	source := "$CODEBUDDY_CONFIG_DIR"
 	if dir == "" {
 		dir = at.join(".codebuddy")
+		source = "~/.codebuddy"
 	}
 	// the folder of the models.json it lists: WORKBUDDY_CONFIG_DIR's first
 	wb := strings.TrimSpace(at.getenv("WORKBUDDY_CONFIG_DIR"))
-	models := cmp.Or(wb, dir)
+	models := dir
+	if wb != "" {
+		models, source = wb, "$WORKBUDDY_CONFIG_DIR"
+	}
 	path := filepath.Join(models, "models.json")
 	// writer is whose models.json it is: WorkBuddy's where it is in
 	// WorkBuddy's folder, WORKBUDDY_CONFIG_DIR or ~/.workbuddy, written as
@@ -72,7 +76,7 @@ func codebuddyIn(at place) *Agent {
 	if wb != "" || at.spell == nil && sameFolder(dir, at.join(".workbuddy")) {
 		writer = "workbuddy"
 	}
-	write := func(on bool) error { return buddyWriteAt(path, writer, on, at) }
+	write := func(on bool) error { return buddyWriteAt(path, writer, "CodeBuddy ("+source+")", on, at) }
 	// entryID is the id one of magpie's models has in models.json, and
 	// refOf the model an id there is: its catalog id, or for WorkBuddy's
 	// list the name buddyIDs gives it as its id

@@ -2,11 +2,13 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -35,6 +37,64 @@ func readJSON(t *testing.T, path string) map[string]any {
 		t.Fatalf("%v\n%s", err, b)
 	}
 	return m
+}
+
+// #11074: the file Connect couldn't read may not be in the agent's own
+// folder. Name the source, but keep its actual path in the error chain.
+func TestCodeBuddyInvalidModelsJSON(t *testing.T) {
+	const broken = "[\nhello-private]"
+	for _, tc := range []struct {
+		name              string
+		build             func(string) *Agent
+		dir, source, body string
+	}{
+		{"default", codebuddy, ".codebuddy", "~/.codebuddy", broken},
+		{"redirected", codebuddy, "private-code", "CODEBUDDY_CONFIG_DIR", broken},
+		{"shared", codebuddy, "private-work", "WORKBUDDY_CONFIG_DIR", broken},
+		{"desktop", workbuddy, "private-work", "WORKBUDDY_CONFIG_DIR", broken},
+		{"international", workbuddyAI, ".workbuddy-ai", "~/.workbuddy-ai", broken},
+		{"wrong shape", codebuddy, "private-work", "WORKBUDDY_CONFIG_DIR", `{"models":{"private":true}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := codebuddyHome(t)
+			dir := filepath.Join(home, tc.dir)
+			if strings.HasPrefix(tc.dir, "private-") {
+				t.Setenv("CODEBUDDY_CONFIG_DIR", filepath.Join(home, "private-code"))
+				t.Setenv(tc.source, dir)
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "models.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a := tc.build(home)
+			err := a.Connect()
+			var at *os.PathError
+			if !errors.As(err, &at) || at.Path != path {
+				t.Fatalf("%s: lost the path of models.json: %v", a.Name, err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, a.Name) || !strings.Contains(msg, tc.source) || !strings.Contains(msg, "models.json") ||
+				strings.Contains(msg, home) || strings.Contains(msg, "private") {
+				t.Errorf("wrong or private file identity: %s", msg)
+			}
+			var syntax *json.SyntaxError
+			var bad *edit.BadJSON
+			var shape *json.UnmarshalTypeError
+			if tc.body == broken {
+				if !errors.As(err, &syntax) || !errors.As(err, &bad) || bad.Line != 2 {
+					t.Errorf("lost the syntax error on line 2: %v", err)
+				}
+			} else if !errors.As(err, &shape) || errors.As(err, &bad) {
+				t.Errorf("valid JSON, wrong shape: %v", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != tc.body {
+				t.Errorf("models.json changed: %v", err)
+			}
+		})
+	}
 }
 
 // #980: CodeBuddy Code (the China edition's CLI too) uses magpie's models

@@ -34,6 +34,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -51,17 +52,19 @@ import (
 
 func workbuddy(home string) *Agent {
 	dir := appdir.Getenv("WORKBUDDY_CONFIG_DIR")
+	source := "$WORKBUDDY_CONFIG_DIR"
 	if dir == "" {
 		dir = filepath.Join(home, ".workbuddy")
+		source = "~/.workbuddy"
 	}
-	return workbuddyBuild("workbuddy", "WorkBuddy", dir, []string{"work-buddy"}, workbuddyApp)
+	return workbuddyBuild("workbuddy", "WorkBuddy", dir, source, []string{"work-buddy"}, workbuddyApp)
 }
 
 // workbuddyAI is WorkBuddy AI, the international build, in ~/.workbuddy-ai.
 // WORKBUDDY_CONFIG_DIR is WorkBuddy's (workbuddy above): both builds would
 // read a folder it names, which that agent writes already.
 func workbuddyAI(home string) *Agent {
-	return workbuddyBuild("workbuddy-ai", "WorkBuddy AI", filepath.Join(home, ".workbuddy-ai"), []string{"workbuddy-intl", "workbuddyai"}, workbuddyAIApp)
+	return workbuddyBuild("workbuddy-ai", "WorkBuddy AI", filepath.Join(home, ".workbuddy-ai"), "~/.workbuddy-ai", []string{"workbuddy-intl", "workbuddyai"}, workbuddyAIApp)
 }
 
 // workbuddyApp and workbuddyAIApp are the two builds' bundles.
@@ -97,9 +100,9 @@ func workbuddyHere(dir, path string, app desktopApp) bool {
 
 // workbuddyBuild is one of WorkBuddy's builds, its models.json in dir and
 // app its macOS bundle.
-func workbuddyBuild(id, name, dir string, aliases []string, app desktopApp) *Agent {
+func workbuddyBuild(id, name, dir, source string, aliases []string, app desktopApp) *Agent {
 	path := filepath.Join(dir, "models.json")
-	write := func(on bool) error { return buddyWrite(path, id, on) }
+	write := func(on bool) error { return buddyWriteAt(path, id, name+" ("+source+")", on, place{}) }
 	return &Agent{
 		ID: id, Name: name, Icon: "workbuddy-color", Aliases: aliases,
 		UA:  []string{id},
@@ -141,8 +144,29 @@ func workbuddyRead(path string) (workbuddyDoc, error) {
 	if err != nil {
 		return workbuddyDoc{}, err
 	}
-	return workbuddyParse(b)
+	d, err := workbuddyParse(b)
+	if err != nil {
+		// Use the bytes we parsed: JSONFault reads JSONC, but this file
+		// takes plain JSON. A wrong-shaped "models" isn't a syntax error.
+		if syntax, ok := err.(*json.SyntaxError); ok {
+			at := min(int(syntax.Offset), len(bytes.TrimRight(b, " \t\r\n")))
+			line := 1 + bytes.Count(b[:max(0, at-1)], []byte("\n"))
+			err = errors.Join(&edit.BadJSON{Line: line}, err)
+		}
+		err = &os.PathError{Op: "parse", Path: path, Err: err}
+	}
+	return d, err
 }
+
+// buddyReadError keeps the path and cause for callers, not the private
+// directory or any of the file's contents in the message.
+type buddyReadError struct {
+	message string
+	err     error
+}
+
+func (e *buddyReadError) Error() string { return e.message }
+func (e *buddyReadError) Unwrap() error { return e.err }
 
 // workbuddyParse is models.json's bytes, b, as workbuddyRead reads them.
 func workbuddyParse(b []byte) (workbuddyDoc, error) {
@@ -242,18 +266,21 @@ func workbuddyWrite(path string, on bool) error { return buddyWrite(path, "workb
 // WorkBuddy, or CodeBuddy Code (codebuddy.go), whose models go under the
 // agent's own key. A new file is a bare list for WorkBuddy, as it writes
 // one, and {"models":[…]} for CodeBuddy Code, as its docs give it.
-func buddyWrite(path, agent string, on bool) error { return buddyWriteAt(path, agent, on, place{}) }
+func buddyWrite(path, agent string, on bool) error {
+	return buddyWriteAt(path, agent, agent, on, place{})
+}
 
-// buddyWriteAt is buddyWrite for the agent at a place. One in a WSL distro
+// buddyWriteAt writes for the agent at a place. The row asking can be
+// CodeBuddy even when WorkBuddy owns the file. One in a WSL distro
 // (where.base set) is written the gateway as the distro reaches it, with the
 // key it takes from there, at every write: its address is the distro's
 // view of Windows, which moves, so it is never kept as a magpie of the
 // user's on another machine.
-func buddyWriteAt(path, agent string, on bool, where place) error {
+func buddyWriteAt(path, agent, row string, on bool, where place) error {
 	away := where.base != nil
 	d, err := workbuddyRead(path)
 	if err != nil {
-		return err
+		return &buddyReadError{unread(row, path, err), err}
 	}
 	if d.rest == nil && d.models == nil && agent != "workbuddy" && agent != "workbuddy-ai" {
 		d.rest = map[string]json.RawMessage{}

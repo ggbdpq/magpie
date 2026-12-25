@@ -4153,8 +4153,12 @@ apart by `kind` only.
 refresh button on the Usage page does, and prints it alone; the other
 vendors aren't asked. Name the account by its login or its alias, or write
 `<provider>/<account>`. A second refresh of the same card within 30 seconds
-asks nobody and prints what was read, saying so on stderr, so a status line
-can run it in a loop. `--json` prints the card as `magpie quota --json` does,
+asks no vendor again and prints what was read, saying so on stderr. For a
+Remote magpie, the command can show the copy kept by the running gateway
+on this computer when it answers here without a key. The copy can be
+older than the refresh attempt. If no matching reading is available, the
+command says so instead of asking the remote again within the 30 seconds.
+`--json` prints the card as `magpie quota --json` does,
 with `readAt` (when it was read) and `error` (why it couldn't be).
 
 `magpie quota wait <provider|account>` blocks until that subscription (any

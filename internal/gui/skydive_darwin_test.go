@@ -5,8 +5,12 @@ package gui
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -52,6 +56,72 @@ func TestSkydiveGlass(t *testing.T) {
 		".glass::before": skydiveCorner - 1, ".glass::after": skydiveCorner - 1} {
 		if m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(sel) + ` \{[^}]*border-radius: (\d+)px`).FindSubmatch(css); m == nil || string(m[1]) != fmt.Sprint(want) {
 			t.Errorf("%s isn't cut to %d: %q", sel, want, m)
+		}
+	}
+}
+
+// #11453: the frame AppKit gives us can be a point shorter than requested.
+// Run skydiveShadow without opening a window. Record both radii at the
+// CoreGraphics boundary, keeping invalid calls from aborting the process.
+func TestSkydiveShadowCorners(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "skydive_darwin.go", nil, parser.ImportsOnly|parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preamble := file.Decls[0].(*ast.GenDecl).Doc.Text()
+	const guard = `
+#import <Cocoa/Cocoa.h>
+static int valid(CGRect r, CGFloat x, CGFloat y) {
+	printf("%gx%g: %g/%g; ", r.size.width, r.size.height, x, y);
+	return !CGRectIsEmpty(r) && x == y && x >= 0 && 2*x <= r.size.width && 2*y <= r.size.height;
+}
+#define CGPathCreateWithRoundedRect(r,x,y,t) \
+	(valid(r,x,y) ? CGPathCreateWithRoundedRect(r,x,y,t) : CGPathCreateMutable())
+#define CGPathAddRoundedRect(p,t,r,x,y) \
+	(valid(r,x,y) ? CGPathAddRoundedRect(p,t,r,x,y) : (void)0)
+`
+	const probe = `
+@interface Frame : NSObject
+@property NSRect frame;
+@end
+@implementation Frame
+- (void)setFrame:(NSRect)f display:(BOOL)d {}
+- (id)contentView { return nil; }
+@end
+
+int main(void) {
+	@autoreleasepool {
+		Frame *w = [Frame new];
+		skydiveShade = (NSWindow *)w;
+		double width, height, corner;
+		if (scanf("%lf %lf %lf", &width, &height, &corner) == 3) {
+			w.frame = NSMakeRect(0, 0, width, height);
+			skydiveRound = corner;
+			skydiveShadow((NSWindow *)w);
+		}
+	}
+}
+`
+	bin := t.TempDir() + "/shadow"
+	cc := exec.Command("clang", "-x", "objective-c", "-", "-framework", "Cocoa", "-framework", "Carbon", "-framework", "QuartzCore", "-o", bin)
+	cc.Stdin = strings.NewReader(guard + strings.ReplaceAll(preamble, "#cgo", "// #cgo") + probe)
+	if out, err := cc.CombinedOutput(); err != nil {
+		t.Fatalf("building the shadow probe: %v\n%s", err, out)
+	}
+	for _, c := range []struct{ frame, want string }{
+		{"459 55 28", "459x55: 27.5/27.5; 458x54: 27/27;"},
+		{"55 459 28", "55x459: 27.5/27.5; 54x458: 27/27;"},
+		{"575 69 35", "575x69: 34.5/34.5; 574x68: 34/34;"}, // zoom 125%
+		{"460 56 28", "460x56: 28/28; 459x55: 27.5/27.5;"},
+		{"460 112 28", "460x112: 28/28; 459x111: 27.5/27.5;"},
+		{"1 56 28", "1x56: 0.5/0.5;"}, // no room for the inset
+		{"460 56 0", "460x56: 0/0; 459x55: 0/0;"},
+	} {
+		cmd := exec.Command(bin)
+		cmd.Stdin = strings.NewReader(c.frame)
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != c.want {
+			t.Errorf("frame and corner %s: %s (%v), want %s", c.frame, out, err, c.want)
 		}
 	}
 }

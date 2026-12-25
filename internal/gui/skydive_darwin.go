@@ -68,12 +68,19 @@ static void skydiveShadow(NSWindow *w) {
 	}
 	[skydiveShade setFrame:f display:YES];
 	CGRect all = CGRectMake(0, 0, f.size.width, f.size.height), in = CGRectInset(all, skydiveSpread, skydiveSpread);
-	CGPathRef shape = CGPathCreateWithRoundedRect(in, skydiveRound, skydiveRound, NULL);
+	// The frame can be 55 points tall for a 28-point corner (#11453).
+	// Both paths must fit the actual frame, not the size asked for.
+	CGFloat corner = MIN(skydiveRound, MIN(in.size.width, in.size.height) / 2);
+	CGPathRef shape = CGPathCreateWithRoundedRect(in, corner, corner, NULL);
 	// none of it under the glass, which would show it: half a point in, where
 	// the glass's edge is over it
 	CGMutablePathRef round = CGPathCreateMutable();
 	CGPathAddRect(round, NULL, all);
-	CGPathAddRoundedRect(round, NULL, CGRectInset(in, .5, .5), skydiveRound - .5, skydiveRound - .5);
+	CGRect hole = CGRectInset(in, .5, .5);
+	if (!CGRectIsEmpty(hole)) {
+		CGFloat inside = MAX(0, corner - .5);
+		CGPathAddRoundedRect(round, NULL, hole, inside, inside);
+	}
 	CAShapeLayer *mask = [CAShapeLayer layer];
 	mask.frame = all;
 	mask.contentsScale = 2;

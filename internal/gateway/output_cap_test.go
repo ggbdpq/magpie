@@ -115,6 +115,28 @@ func TestReplyLimitOverVendorsAskedAgainWithinIt(t *testing.T) {
 	}
 }
 
+// A relay can return magpie's own advice in a 400. The figure was a
+// request's limit, not the most this model takes (#9524).
+func TestEchoedRequestLimitIsNotAnOutputCap(t *testing.T) {
+	fresh(t)
+	v := &spender{}
+	v.refuse = func(int64) (int, string) {
+		v.set(func() { v.refuse = nil })
+		return http.StatusBadRequest, `{"error":{"message":` + quote(cutVoidFailed("relay", 812, 0)) + `}}`
+	}
+	spenderAt(t, "relay", "m1", v)
+	s := New()
+	const ask = 1048576
+	code, body := askTurnChat(s, "first", "relay/m1", ask)
+	if got := v.take(); code != http.StatusBadRequest || len(got) != 1 || got[0] != ask || !strings.Contains(body, "raise max_tokens") {
+		t.Errorf("echoed limit: status %d after asks %v: %.300s", code, got, body)
+	}
+	code, body = askTurnChat(s, "next", "relay/m1", ask)
+	if got := v.take(); code != http.StatusOK || len(got) != 1 || got[0] != ask || !strings.Contains(body, spenderSays) {
+		t.Errorf("next turn: status %d after asks %v, want [%d]: %.300s", code, got, ask, body)
+	}
+}
+
 // The limit a refusal names, in each vendor's words: the figure beside the
 // field, past the ask when both are named, and none from a refusal that
 // names no figure or doesn't name the field at all.
@@ -130,6 +152,9 @@ func TestStatedOutputCap(t *testing.T) {
 		{"Anthropic, the ask past the cap", `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 200000 > 64000, which is the maximum allowed number of output tokens for claude-sonnet-4-5"}}`, 200000, 64000},
 		{"a range", `{"error":{"message":"the valid range of max_tokens is [1, 8192]"}}`, 16000, 8192},
 		{"a window beside it", `{"error":{"message":"max_tokens 200000 exceeds the maximum allowed 64000 tokens for this model (context 128000)"}}`, 200000, 64000},
+		{"a small vendor cap", `{"error":{"message":"Range of max_tokens should be [1, 812]"}}`, 1048576, 812},
+		{"a request's limit", `{"error":{"message":"the request's limit was 812 tokens: raise max_tokens in the agent, or ask for less reasoning"}}`, 1048576, 0},
+		{"a vendor's range beside the advice", `{"error":{"message":"Range of max_tokens should be [1, 256000]. The request's limit was 812 tokens: raise max_tokens in the agent, or ask for less reasoning"}}`, 1048576, 256000},
 		{"no figure", `{"error":{"message":"max_tokens must be a positive integer"}}`, 16000, 0},
 		{"the window's own refusal", `{"error":{"message":"This model's maximum context length is 1000000 tokens. However, you requested 1100000 tokens"}}`, 384000, 0},
 	} {

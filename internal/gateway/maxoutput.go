@@ -396,6 +396,11 @@ func bodyOutput(proto provider.Protocol, body []byte) int {
 // cap it may name beside them.
 var outputCapWords = lazyre.New(`(?i)max_output_tokens|max_completion_tokens|max_tokens|maxoutputtokens|max (output |completion )?tokens`)
 
+// A relay can quote cutVoidFailed in a refusal (#9524). Its figure is
+// what a request asked for, not what the model takes. Leave any range
+// the vendor gives beside it.
+var requestLimitAdvice = lazyre.New(`(?i)the request's limit was \d+ tokens: raise max_tokens in the agent`)
+
 // outputCapDigits are the figures a refusal names.
 var outputCapDigits = lazyre.New(`\d{3,9}`)
 
@@ -419,7 +424,7 @@ func statedOutputCap(errBody []byte, asked int) int {
 	if asked <= 0 {
 		return 0
 	}
-	w := wordsOf(errBody)
+	w := requestLimitAdvice.ReplaceAll(wordsOf(errBody), []byte(" "))
 	least := 0
 	for _, m := range outputCapWords.FindAllIndex(w, -1) {
 		n := leastFigure(w[m[1]:min(len(w), m[1]+outputCapSlack)], asked)

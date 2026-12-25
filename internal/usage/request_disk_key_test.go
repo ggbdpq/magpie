@@ -23,7 +23,8 @@ import "testing"
 // 01-01) moved it on purpose: the hit rate kept in the index counted it.
 // Qoder and Qoder CN inclusive input_tokens subtraction raised their
 // callParseVersions to 1 so cached calls rebuild with uncached input.
-const rowSourceKey = "source ab8153f079d9a38726b180d23bcbcbe1bca49e79c87dd563382d0e495aca4b93"
+// dsh v4 step duration raised its call parse version to 1 (#11320).
+const rowSourceKey = "source e34bb85418a38b470f68e62533c87b60d07b8ebec80a3629c88e28483993da80"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

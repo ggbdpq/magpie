@@ -89,7 +89,8 @@ const callCacheVersion = "calls-v15"
 // not part of its Requested (huipeng on Discord).
 // qoder 1, qoder-cn 1: input_tokens includes cached input, subtracted to
 // match Tokens.Input (ccAgentTokens).
-var callParseVersions = map[string]int{"agy": 4, "antigravity": 3, "cindy": 2, "codex": 3, "pi": 1, "qoder": 1, "qoder-cn": 1, "raft": 1, "zcode": 4}
+// dsh 1: a local v4 call carries its step duration (readDshCalls).
+var callParseVersions = map[string]int{"agy": 4, "antigravity": 3, "cindy": 2, "codex": 3, "dsh": 1, "pi": 1, "qoder": 1, "qoder-cn": 1, "raft": 1, "zcode": 4}
 
 // CallCacheVersion is callCacheVersion and callParseVersions, for a cache
 // of what is made of the calls (usage's requests-v1.bin and heatmap): a

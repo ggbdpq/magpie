@@ -292,3 +292,105 @@ func TestDshCallsEndSeedAcrossReads(t *testing.T) {
 		t.Fatalf("from the disk shard (read from %v): %v", starts, in)
 	}
 }
+
+// wooxi's dsh v4 pair (#11320). The read that sees the step start
+// has only half its reply. The next continues from the disk shard.
+func TestDshStepDuration(t *testing.T) {
+	const head = `{"type":"session","version":4,"id":"dsh-step","createdAt":1798079378000}` + "\n"
+	const start = `{"seq":101,"time":1798079378104,"type":"step/start","data":{"step":1,"turn":12}}` + "\n"
+	const reply = `{"seq":102,"time":1798079391023,"type":"assistant/message","data":{"step":1,"turn":12,"stream":true,"usage":{"inputTokens":2678,"outputTokens":1271,"cacheReadTokens":478868,"totalTokens":482817},"message":{"role":"assistant","source":{"provider":"antigravity","model":"gemini-4-neon"}}}}` + "\n"
+	for _, suffix := range []string{".jsonl", ".jsonl.zstd"} {
+		t.Run(suffix, func(t *testing.T) {
+			setup(t)
+			home := t.TempDir()
+			t.Setenv("DSH_HOME", home)
+			p := filepath.Join(home, "sessions", "project", "dsh-step", "session.v4"+suffix)
+			if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+				t.Fatal(err)
+			}
+			before, after := head+start, reply
+			if packed(p) {
+				enc, err := zstd.NewWriter(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer enc.Close()
+				before = string(enc.EncodeAll([]byte(before), nil))
+				after = string(enc.EncodeAll([]byte(after), nil))
+			}
+			half := len(after) / 2
+			if err := os.WriteFile(p, []byte(before+after[:half]), 0600); err != nil {
+				t.Fatal(err)
+			}
+			read := dshCallReader(t, p)
+			if in, _ := read(); len(in) != 0 {
+				t.Fatalf("incomplete reply counted: %v", in)
+			}
+			resetCalls()
+			appendText(t, p, after[half:])
+			if in, starts := read(); !slices.Equal(in, []int{2678}) || !slices.Equal(starts, []int64{int64(len(before))}) {
+				t.Fatalf("after append, inputs %v read from %v; want 2678 from %d", in, starts, len(before))
+			}
+			resetCalls()
+			got := dshCalls(t)
+			if len(got) != 1 {
+				t.Fatalf("from disk: %d calls, want 1", len(got))
+			}
+			c := got[0]
+			if c.Millis != 12919 || c.TTFT != 0 || c.Time.UnixMilli() != 1798079391023 || c.Tokens != (Tokens{Input: 2678, Output: 1271, CacheRead: 478868}) {
+				t.Errorf("dsh duration %d ms, TTFT %d, time %v, tokens %+v; want 12919 ms and no first token time", c.Millis, c.TTFT, c.Time, c.Tokens)
+			}
+		})
+	}
+}
+
+// Only the latest step's own reply with usage takes its time, once.
+// A call with no usable step numbers still counts.
+func TestDshStepBoundaries(t *testing.T) {
+	const head = `{"type":"session","version":4,"id":"dsh","isSeeded":true}`
+	start := func(at int, ids string) string {
+		return fmt.Sprintf(`{"type":"step/start","time":%d,"data":{%s}}`, at, ids)
+	}
+	reply := func(at int, ids string) string {
+		return fmt.Sprintf(`{"type":"assistant/message","time":%d,"data":{%s,"usage":{"inputTokens":3,"outputTokens":2}}}`, at, ids)
+	}
+	const a = `"turn":1,"step":1`
+	const b = `"turn":1,"step":2`
+	const c = `"turn":2,"step":1`
+	const partial = `{"type":"assistant/message","time":1100,"data":{"turn":1,"step":1}}`
+	const gateway = `{"type":"assistant/message","time":1100,"data":{"turn":1,"step":1,"usage":{"outputTokens":3},"message":{"source":{"provider":"magpie"}}}}`
+	const seed = `{"type":"session/end-seed","time":1100,"data":{"inherited":true}}`
+	for _, test := range []struct {
+		name  string
+		lines []string
+		want  []int64
+	}{
+		{"successive steps", []string{start(1000, a), partial, reply(1200, a), reply(1300, a), start(1500, b), reply(2000, b)}, []int64{200, 0, 500}},
+		{"new start", []string{start(1000, a), start(1100, a), reply(1200, a)}, []int64{100}},
+		{"other step", []string{start(1000, a), reply(1200, b)}, []int64{0}},
+		{"other turn", []string{start(1000, a), reply(1200, c)}, []int64{0}},
+		{"turn boundary", []string{start(1000, a), dshTurnStart(2, 2), reply(1200, a)}, []int64{0}},
+		{"too long", []string{start(1000, a), reply(7201000, a)}, []int64{0}},
+		{"missing time", []string{start(0, a), reply(1200, a)}, []int64{0}},
+		{"zero ids", []string{start(1000, `"turn":0,"step":0`), reply(1200, `"turn":0,"step":0`)}, []int64{200}},
+		{"no start", []string{reply(1200, b)}, []int64{0}},
+		{"no ids", []string{start(1000, `"turn":1`), reply(1200, `"turn":1`)}, []int64{0}},
+		{"bad ids", []string{start(1000, a), reply(1200, `"turn":"1","step":1`)}, []int64{0}},
+		{"clock reversed", []string{start(1200, a), reply(1100, a), reply(1300, a)}, []int64{0, 0}},
+		{"gateway", []string{start(1000, a), gateway, reply(1200, a)}, []int64{0}},
+		{"fork", []string{start(900, b), reply(950, b), start(1000, a), seed, reply(1200, a)}, []int64{0}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "session.v4.jsonl")
+			writeLines(t, p, append([]string{head}, test.lines...)...)
+			st, _, ok := readDshCalls(file{path: p}, nil)
+			var got []int64
+			for _, c := range st.Calls {
+				got = append(got, c.Millis)
+			}
+			if !ok || !slices.Equal(got, test.want) {
+				t.Errorf("call durations %v, want %v", got, test.want)
+			}
+		})
+	}
+}

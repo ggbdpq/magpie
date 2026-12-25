@@ -728,3 +728,91 @@ func TestPortPassGathersLongLinesInPlace(t *testing.T) {
 		t.Fatalf("reading a 12 MB rollout again allocated %d bytes", per)
 	}
 }
+
+// A short, unchanged rollout checks the context before opening and at
+// its first line. End a pass after one such file, without a timer.
+type portBudget struct {
+	context.Context
+	cancel context.CancelFunc
+	left   int
+}
+
+func (b *portBudget) Err() error {
+	if b.left == 0 {
+		b.cancel()
+	}
+	b.left--
+	return b.Context.Err()
+}
+
+// A backlog larger than a pass used to include the files already
+// read, so even unchanged archives never got through (#6164).
+func TestPortCodexRolloutsResumesAfterTimeout(t *testing.T) {
+	home, path := portHome(t, []string{"{}"}, true)
+	dir := filepath.Join(home, "archived_sessions")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, filepath.Join(dir, filepath.Base(path))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, testRolloutName(2)+".zst"), data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass <= 2; pass++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		// A first pass that times out before reading any leaves both pending.
+		if pass == 0 {
+			cancel()
+		}
+		res, err := PortCodexRollouts(&portBudget{ctx, cancel, 2}, home)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state codexPortState
+		b, err := os.ReadFile(codexPortPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &state); err != nil {
+			t.Fatal(err)
+		}
+		h := state.Homes[filepath.Clean(home)]
+		if res.Done != (pass == 2) || len(h.Pending) != 2-pass || h.Since.IsZero() == res.Done {
+			t.Errorf("pass %d: done=%t, %d pending, want %d pending", pass, res.Done, len(h.Pending), 2-pass)
+		}
+	}
+}
+
+// A rollout left for a writer may be older than the last complete
+// pass. Codex can archive and pack it without changing its time.
+func TestPortCodexRolloutsFindsArchivedPending(t *testing.T) {
+	home, path := portHome(t, portRolloutLines("old"), true)
+	st := codexPortState{Homes: map[string]codexPortHome{filepath.Clean(home): {Since: time.Now(), Pending: []string{rolloutTwin(path)}, Refit: true, Lineage: true}}}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(codexPortPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(codexPortPath(), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(home, "archived_sessions", filepath.Base(path))
+	if err := os.Mkdir(filepath.Dir(moved), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	got, err := PortCodexRollouts(context.Background(), home)
+	if err != nil || !got.Done || len(got.Rewritten) != 1 || got.Rewritten[0] != moved {
+		t.Fatalf("archived pending rollout not rewritten: %+v, %v", got, err)
+	}
+}

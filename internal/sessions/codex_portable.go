@@ -82,8 +82,8 @@ import (
 // is no telling whether a Codex is writing there.
 
 // codexPortState is what PortCodexRollouts keeps between passes, per
-// Codex home: when its last whole pass began, and the rollouts it had to
-// leave for a Codex that held them.
+// Codex home: when its last whole pass began, what it left for another
+// pass, and how far it got if it ran out of time.
 type codexPortState struct {
 	Homes map[string]codexPortHome `json:"homes"`
 }
@@ -91,6 +91,9 @@ type codexPortState struct {
 type codexPortHome struct {
 	Since   time.Time `json:"since"`
 	Pending []string  `json:"pending,omitempty"`
+	// Checked lasts only until this pass is complete. Since still names
+	// the last whole pass, so listing again finds new and moved files.
+	Checked map[string]portStamp `json:"checked,omitempty"`
 	// Lineage: every fork's place in its parent was looked at once
 	// (repairLineages), after magpie before it moved them
 	Lineage bool `json:"lineage,omitempty"`
@@ -99,6 +102,11 @@ type codexPortHome struct {
 	// out of replacement_history, which earlier passes left as they were
 	// and never looked at again
 	Refit bool `json:"refit,omitempty"`
+}
+
+type portStamp struct {
+	Size int64 `json:"size"`
+	Mod  int64 `json:"mod"`
 }
 
 // codexPortFirst is the first day magpie wrote a compaction item of its
@@ -176,35 +184,77 @@ func portCodexRollouts(ctx context.Context, home string, left bool) (CodexPort, 
 		since = was.Since.Add(-codexPortSlack)
 	}
 	start := time.Now()
-	var due []string
-	seen := map[string]bool{}
-	add := func(p string) {
-		if !seen[p] {
-			seen[p] = true
+	var due, retry []string
+	listed := map[string]portStamp{}
+	add := func(p string, stamp portStamp) {
+		if _, seen := listed[p]; seen {
+			return
+		}
+		listed[p] = stamp
+		if old, ok := was.Checked[p]; !ok || old != stamp {
 			due = append(due, p)
 		}
 	}
-	for _, p := range was.Pending {
-		for _, q := range []string{p, rolloutTwin(p)} { // Codex may have compressed it since
-			if fi, err := os.Stat(q); err == nil && fi.Mode().IsRegular() {
-				add(q)
+	stat := func(p string, fi fs.FileInfo, err error) {
+		if err != nil {
+			if _, seen := listed[p]; !seen && !errors.Is(err, fs.ErrNotExist) {
+				listed[p] = portStamp{}
+				retry = append(retry, p)
+			}
+		} else if fi.Mode().IsRegular() {
+			add(p, portStamp{fi.Size(), fi.ModTime().UnixNano()})
+		}
+	}
+	// A held rollout can predate Since. Codex may have packed it or
+	// moved it to archived_sessions without changing its time.
+	pair := func(p string) {
+		for _, q := range []string{p, rolloutTwin(p)} {
+			fi, err := os.Lstat(q)
+			stat(q, fi, err)
+		}
+	}
+	archive := filepath.Join(home, "archived_sessions")
+	dir, dirErr := os.Lstat(archive)
+	revisit := func(p string) {
+		pair(p)
+		if _, here := listed[p]; !here && filepath.Dir(p) != archive {
+			if dirErr != nil {
+				stat(p, nil, dirErr)
+			} else if dir.IsDir() {
+				pair(filepath.Join(archive, filepath.Base(p)))
 			}
 		}
 	}
+	for _, p := range was.Pending {
+		revisit(p)
+	}
+	whole := true
 	for _, folder := range []string{"sessions", "archived_sessions"} {
 		root := filepath.Join(home, folder)
-		if rolloutsChangedSince(root, since, add) {
+		if portRolloutsSince(root, since, add) {
 			continue
 		}
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || codexThreadOf(d.Name()) == "" {
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					whole = false // a folder couldn't be listed: don't advance Since
+				}
 				return nil
 			}
-			if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() && !fi.ModTime().Before(since) {
-				add(p)
+			if !d.IsDir() && codexThreadOf(d.Name()) != "" {
+				if fi, err := d.Info(); err != nil || !fi.ModTime().Before(since) {
+					stat(p, fi, err)
+				}
 			}
 			return nil
 		})
+	}
+	// A checked file older than Since is absent from the listing too.
+	// Recheck its size and time in case it changed between passes.
+	for p := range was.Checked {
+		if _, seen := listed[p]; !seen && codexHomeOf(p) == filepath.Clean(home) {
+			revisit(p)
+		}
 	}
 	res.Done = true
 	var pending []string
@@ -218,7 +268,7 @@ func portCodexRollouts(ctx context.Context, home string, left bool) (CodexPort, 
 		switch {
 		case errors.Is(err, errRolloutHeld):
 			res.Held = append(res.Held, p)
-			pending = append(pending, p)
+			retry = append(retry, p)
 		case err != nil:
 			if ctx.Err() != nil {
 				res.Done = false
@@ -226,14 +276,22 @@ func portCodexRollouts(ctx context.Context, home string, left bool) (CodexPort, 
 				break
 			}
 			log.Printf("codex rollout %s: %v", p, err)
+			retry = append(retry, p)
 		case changed:
 			res.Rewritten = append(res.Rewritten, p)
+			// A rewrite keeps the time but may have changed the size.
+			if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && fi.ModTime().UnixNano() == listed[p].Mod {
+				listed[p] = portStamp{fi.Size(), listed[p].Mod}
+			} else {
+				retry = append(retry, p)
+			}
 		}
 		if !res.Done {
 			break
 		}
 	}
-	now := codexPortHome{Since: was.Since, Pending: pending, Lineage: was.Lineage, Refit: was.Refit}
+	res.Done = res.Done && whole
+	now := codexPortHome{Since: was.Since, Pending: append(pending, retry...), Lineage: was.Lineage, Refit: was.Refit}
 	if res.Done && !was.Lineage {
 		fixed, whole := repairLineages(ctx, home)
 		res.Repaired = fixed
@@ -242,8 +300,12 @@ func portCodexRollouts(ctx context.Context, home string, left bool) (CodexPort, 
 	if res.Done {
 		now.Since, now.Refit = start, true
 	} else {
-		now.Pending = append(now.Pending, was.Pending...)
-		now.Pending = uniq(now.Pending)
+		// Every old pending file was considered above. Keep only the
+		// unvisited tail and retries; remember what was read (#6164).
+		for _, p := range now.Pending {
+			delete(listed, p)
+		}
+		now.Checked = listed
 	}
 	st.Homes[key] = now
 	b, _ := json.MarshalIndent(st, "", "  ")
@@ -251,16 +313,6 @@ func portCodexRollouts(ctx context.Context, home string, left bool) (CodexPort, 
 		return res, err
 	}
 	return res, steady.WriteFile(codexPortPath(), b, 0o600)
-}
-
-func uniq(list []string) []string {
-	var out []string
-	for _, s := range list {
-		if !contains(out, s) {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // errRolloutHeld is a rollout a Codex has open: its thread's writer lock
@@ -271,8 +323,6 @@ var errRolloutHeld = errors.New("held by a Codex")
 // its time, its thread and, for a later rollout of the thread, its own id.
 var codexRolloutName = lazyre.New(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:_[0-9a-fA-F-]{36})?\.jsonl(?:\.zst)?$`)
 
-// codexThreadOf is the thread a rollout's file name says it is of; "" for
-// a file that isn't one.
 // rolloutsChangedSince gives add each rollout under root, as WalkDir would find
 // it (links not followed), whose file changed at since or later, from one
 // bulk listing a folder (dirent.Each). A pass every ten minutes walked the
@@ -283,6 +333,12 @@ var codexRolloutName = lazyre.New(`^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-
 // what add was given by then is given again by the caller's walk, which
 // add takes once.
 func rolloutsChangedSince(root string, since time.Time, add func(string)) bool {
+	return portRolloutsSince(root, since, func(p string, _ portStamp) { add(p) })
+}
+
+// portRolloutsSince also gives the listing's size and time: no extra
+// stat per file, even while a first pass still has every rollout due.
+func portRolloutsSince(root string, since time.Time, add func(string, portStamp)) bool {
 	fi, err := os.Lstat(root)
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
@@ -299,7 +355,7 @@ func rolloutsChangedSince(root string, since time.Time, add func(string)) bool {
 			case s.Mode == fs.ModeDir:
 				sub = append(sub, filepath.Join(dir, name))
 			case s.Mode == 0 && s.Mod >= at && codexThreadOf(name) != "":
-				add(filepath.Join(dir, name))
+				add(filepath.Join(dir, name), portStamp{s.Size, s.Mod})
 			}
 			return true
 		}) {
@@ -315,6 +371,8 @@ func rolloutsChangedSince(root string, since time.Time, add func(string)) bool {
 	return in(root)
 }
 
+// codexThreadOf is the thread a rollout's file name says it is of; "" for
+// a file that isn't one.
 func codexThreadOf(name string) string {
 	m := codexRolloutName.FindStringSubmatch(name)
 	if m == nil {

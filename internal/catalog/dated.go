@@ -73,5 +73,13 @@ func SnapshotPriced(provider, id string) (Price, string, bool) {
 		return Price{}, "", false
 	}
 	pr, ok := PricedBy([]string{provider}, name)
+	// dsh logs temporary DeepSeek ids with the day they expire (#11502).
+	// Only for pricing, and only after Snapshot found a real date.
+	if !ok && provider == "deepseek" && strings.HasPrefix(name, "deepseek-") {
+		if base, expires := strings.CutSuffix(name, "-expires-on"); expires {
+			name = base
+			pr, ok = PricedBy([]string{provider}, name)
+		}
+	}
 	return pr, name, ok
 }

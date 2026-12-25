@@ -3357,7 +3357,7 @@ func (p Provider) listPriceSaid(s settings.Settings, c priceCats, model string) 
 // its vendor is asked for, not as an id the user lists another of its
 // models by: the own id a listed model is priced as, and the model another
 // is priced from (factoryFastPrice, grokFastPrice, openDesignSamePrice,
-// mythosFable). Read as a listed id, deepseek-v4.1-flash, which Open
+// fallbackPriceModel). Read as a listed id, deepseek-v4.1-flash, which Open
 // Design's deepseek-v4.1-flash-eco is priced from, was -eco itself where
 // the user lists -eco by it, priced so round and round until the stack
 // ran out (#8962, Lstions).
@@ -3378,7 +3378,7 @@ func (p Provider) listPriceAs(c priceCats, model, own string) (catalog.Price, bo
 
 // basePriceIn is the price of base, the model of the vendor's own another
 // is priced from (factoryFastPrice, grokFastPrice, openDesignSamePrice,
-// mythosFable), read as itself and never from a third model: a listed id
+// fallbackPriceModel), read as itself and never from a third model: a listed id
 // goes to the provider's own id once and that to its base once, so no
 // table and no setting can send a price round in a circle.
 func (p Provider) basePriceIn(c priceCats, base string) (catalog.Price, bool, int) {
@@ -3474,7 +3474,7 @@ func (p Provider) listPriceBase(c priceCats, model, own string) (catalog.Price, 
 	if dropped {
 		return last, true, pricedMaker
 	}
-	if f, ok := mythosFable(model); ok && !c.base {
+	if f, ok := fallbackPriceModel(model); ok && !c.base {
 		return p.basePriceIn(c, f)
 	}
 	return catalog.Price{}, false, pricedOwn
@@ -3963,7 +3963,7 @@ func makerPriceListed(model string) (catalog.Price, bool) {
 			return pr, true
 		}
 	}
-	if f, ok := mythosFable(model); ok {
+	if f, ok := fallbackPriceModel(model); ok {
 		return makerPriceListed(f)
 	}
 	// Grok Build's fast variant at twice its model's price, as its own
@@ -5025,6 +5025,22 @@ func antigravityRole(l string) (string, bool) {
 	return "", false
 }
 
+// fallbackPriceModel names a model to price an otherwise unpriced id
+// as, after even a plugin's own price. Antigravity logs Neon's control
+// arm under the same requested model and enum as Neon (#11502), and
+// Claude Opus 4.6 (Thinking) under its own id (catalog.variantSuffix).
+// Neither suffix in general says what a model costs.
+func fallbackPriceModel(model string) (string, bool) {
+	l := strings.ToLower(strings.TrimSpace(model))
+	switch l[strings.LastIndexByte(l, '/')+1:] {
+	case "gemini-4-neon-control":
+		return strings.TrimSuffix(l, "-control"), true
+	case "claude-opus-4-6-thinking":
+		return strings.TrimSuffix(l, "-thinking"), true
+	}
+	return mythosFable(l)
+}
+
 // mythosFable is the Fable of a Mythos id's version (claude-mythos-5.2 ->
 // claude-fable-5.2), the price of a Mythos nothing prices
 // (shangyuan0818 on X): Anthropic gives Mythos 5.1 Fable 5.1's per-token
@@ -5056,7 +5072,7 @@ func PricedName(model string) string {
 			return name
 		}
 	}
-	if f, ok := mythosFable(model); ok {
+	if f, ok := fallbackPriceModel(model); ok {
 		if _, ok := MakerPrice(f); ok {
 			return PricedName(f)
 		}

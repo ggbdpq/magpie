@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/testenv"
 )
@@ -134,4 +135,89 @@ func TestQuotaRefreshGapPerCard(t *testing.T) {
 	if _, ok := refreshedWithin("claude", "c@x.com", now); !ok {
 		t.Error("the provider's refresh didn't hold its account")
 	}
+}
+
+// The refresh stamp is shared by CLI invocations. The remote's cards
+// aren't: only the running gateway still has them (#6836).
+func TestQuotaRefreshKeptRemote(t *testing.T) {
+	groupsHome(t)
+	provider.ForgetRemoteCardsForTest()
+	t.Cleanup(provider.ForgetRemoteCardsForTest)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("asked the remote again: %s", r.URL)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(remote.Close)
+	if err := provider.Save(provider.Provider{ID: "gz", Name: "GZ", Preset: provider.RemoteMagpiePreset, Key: "sk-magpie-gz", Chat: remote.URL}); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /":
+			fmt.Fprintf(w, `{"name":"magpie","pid":%d}`, os.Getpid())
+		case "GET /v1/magpie/quotas?kept=1":
+			fmt.Fprint(w, `{"object":"list","data":[
+				{"provider":"gz/volcengine","kind":"plan","from":"GZ","user":"a","alias":"Alice","readAt":"2026-01-01T12:00:00Z","windows":[{"name":"5h","used":19.288}]},
+				{"provider":"gz/volcengine","kind":"plan","from":"GZ","user":"b"},
+				{"provider":"gz/kimi","kind":"plan","from":"GZ"},
+				{"provider":"gz2/volcengine","kind":"plan","from":"GZ2"},
+				{"provider":"gz","kind":"balance"}
+			]}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(owner.Close)
+	addr := owner.Listener.Addr().String()
+	t.Setenv("MAGPIE_ADDR", addr)
+	b, _ := json.Marshal(gateway.Listening{Addr: addr, Pid: os.Getpid()})
+	if err := os.WriteFile(gateway.ListeningPath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const id = "gz/volcengine"
+	at := time.Now().Add(-14 * time.Second)
+	for _, p := range []string{id, "gz"} {
+		noteRefreshed(p, "", at)
+	}
+	for _, tt := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{id}, 2},
+		{[]string{id, "alice"}, 1},
+		{[]string{"gz"}, 3},
+	} {
+		args := append([]string{"quota", "refresh", "--json"}, tt.args...)
+		out, err := stdoutOf(t, func() error { return quotaCmd(args) })
+		if err != nil {
+			t.Fatalf("refresh %v with a kept remote plan: %v", tt.args, err)
+		}
+		var qs []provider.Quota
+		if json.Unmarshal([]byte(out), &qs) != nil || len(qs) != tt.want || qs[0].Provider != id || qs[0].User != "a" ||
+			qs[0].ReadAt == nil || qs[0].ReadAt.Format(time.RFC3339) != "2026-01-01T12:00:00Z" ||
+			len(qs[0].Windows) != 1 || qs[0].Windows[0].Used != 19.288 {
+			t.Fatalf("refresh %v showed %s", tt.args, out)
+		}
+	}
+	if !readRefreshStamps()[refreshStampKey(id, "")].Equal(at) {
+		t.Fatal("showing the kept card prolonged the gap")
+	}
+	// No matching reading doesn't say there's no such account.
+	noReading := func(user string) {
+		t.Helper()
+		out, err := stdoutOf(t, func() error { return quotaCmd([]string{"quota", "refresh", id, user, "--json"}) })
+		if err == nil || !strings.Contains(err.Error(), "no cached") || out != "" {
+			t.Fatalf("unknown remote reading: %q, %v", out, err)
+		}
+	}
+	noReading("other")
+	// A different process answering at the same address isn't ours.
+	b, _ = json.Marshal(gateway.Listening{Addr: addr, Pid: os.Getpid() + 1})
+	if err := os.WriteFile(gateway.ListeningPath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noReading("alice")
 }

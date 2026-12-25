@@ -574,7 +574,7 @@ type Served struct {
 // the fixes since reached their requests. Its version tells it apart.
 func ServedBy() Served { return ServedAt(URL()) }
 
-// servedAt is ServedBy for the magpie at base.
+// ServedAt is ServedBy for the magpie at base.
 func ServedAt(base string) Served {
 	c := &http.Client{Timeout: 700 * time.Millisecond}
 	res, err := c.Get(base + "/")
@@ -583,6 +583,10 @@ func ServedAt(base string) Served {
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	return readServed(b)
+}
+
+func readServed(b []byte) Served {
 	var info struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
@@ -594,6 +598,51 @@ func ServedAt(base string) Served {
 		return Served{Running: bodyHas(b, `"magpie"`), Window: bodyHas(b, `"window":true`)}
 	}
 	return Served{Running: true, Window: info.Window, Version: info.Version, Pid: info.Pid, Serves: info.Serves}
+}
+
+// OwnerKeptRemoteQuotas reads the remote cards kept by this gateway,
+// never asking a vendor or a Remote magpie. Only the recorded listener,
+// on our own loopback address, when this computer needs no key: looking
+// for a cached reading mustn't make a local key (SelfTransport).
+func OwnerKeptRemoteQuotas() []provider.Quota {
+	s, err := settings.SharedChecked()
+	if err != nil || s.LocalKey {
+		return nil
+	}
+	base := ownerURL()
+	l, ok := ReadListening()
+	if !ok || base == "" || !OwnURL(base) || loopbackURL(l.Addr) != base || l.Host != "" && l.Host != podName {
+		return nil
+	}
+	c := &http.Client{Timeout: 700 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	get := func(path string, limit int64) []byte {
+		res, err := c.Get(base + path)
+		if err != nil {
+			return nil
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil
+		}
+		b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+		if err != nil || int64(len(b)) > limit {
+			return nil
+		}
+		return b
+	}
+	if readServed(get("/", 64<<10)).Pid != l.Pid {
+		return nil
+	}
+	var out struct {
+		Object string           `json:"object"`
+		Data   []provider.Quota `json:"data"`
+	}
+	if decodeJSON(get("/v1/magpie/quotas?kept=1", 8<<20), &out) != nil || out.Object != "list" {
+		return nil
+	}
+	return slices.DeleteFunc(out.Data, func(q provider.Quota) bool { return q.From == "" })
 }
 
 // ServedBusy is what the magpie serving the gateway has in flight, as its

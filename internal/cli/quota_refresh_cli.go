@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
 	fmt "github.com/yetone/magpie/internal/termsafe/termfmt"
 )
@@ -58,23 +59,34 @@ func quotaRefreshCmd(args []string) error {
 	}
 	now := time.Now()
 	var qs []provider.Quota
-	if ago, recent := refreshedWithin(id, user, now); recent {
-		fmt.Fprintf(os.Stderr, "read %s ago: not asked again before %s have passed, shown as it was read\n",
-			ago.Round(time.Second), quotaRefreshGap)
-		for _, q := range provider.KeptQuotaReport(now) {
+	take := func(report []provider.Quota) {
+		for _, q := range report {
 			if refreshedCard(q, id, user) {
 				qs = append(qs, q)
 			}
+		}
+	}
+	if ago, recent := refreshedWithin(id, user, now); recent {
+		take(provider.KeptQuotaReport(now))
+		// A refresh stamp says when we asked, not when a reading was
+		// made. Remote cards, unlike the stamp, live in memory (#6836).
+		if provider.IsRemoteCard(id) {
+			if len(qs) == 0 {
+				take(gateway.OwnerKeptRemoteQuotas())
+			}
+			if len(qs) == 0 {
+				return fmt.Errorf("refresh of %s requested %s ago: no cached reading available; not asked again within %s", id, ago.Round(time.Second), quotaRefreshGap)
+			}
+			fmt.Fprintf(os.Stderr, "refresh requested %s ago: not asked again within %s, showing the cached reading\n", ago.Round(time.Second), quotaRefreshGap)
+		} else {
+			fmt.Fprintf(os.Stderr, "read %s ago: not asked again before %s have passed, shown as it was read\n",
+				ago.Round(time.Second), quotaRefreshGap)
 		}
 	} else {
 		noteRefreshed(id, user, now)
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		for _, q := range provider.RefreshReport(ctx, id, user, time.Now()) {
-			if refreshedCard(q, id, user) {
-				qs = append(qs, q)
-			}
-		}
+		take(provider.RefreshReport(ctx, id, user, time.Now()))
 	}
 	if len(qs) == 0 {
 		if user != "" {

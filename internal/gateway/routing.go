@@ -1184,6 +1184,9 @@ func failureOf(c candidate, status int, body []byte) string {
 	if restrictedRefused(c.p, status, raw) {
 		return failRestricted
 	}
+	if wbQueued(c.p, status, raw) {
+		return failOther
+	}
 	if dashScopeRate(c.p, status, raw) {
 		return failRate
 	}
@@ -1456,6 +1459,17 @@ func isWorkBuddy(p provider.Provider) bool {
 		id = p.Account.Agent
 	}
 	return id == "workbuddy" || id == provider.WorkBuddyAIID
+}
+
+// wbQueued is WorkBuddy's shared queue (#11492). Another account
+// joins the same queue, so hand the 429 back and rest nobody. Match
+// the message itself, also as told with the provider's name, not a
+// code alone or words echoed from the request.
+func wbQueued(p provider.Provider, status int, body []byte) bool {
+	if status != http.StatusTooManyRequests || !isWorkBuddy(p) {
+		return false
+	}
+	return strings.TrimPrefix(provider.VendorWords(body), p.Name+": ") == "queue.waiting.title"
 }
 
 // wbModelStateCode is WorkBuddy's 400 "Invalid request parameters".
@@ -2543,7 +2557,7 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// refused on every account alike (mimi001234); none is set aside
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
-	if wbModelState(c.p, status, body) {
+	if wbModelState(c.p, status, body) || wbQueued(c.p, status, body) {
 		return modelMoment(why, status, now)
 	}
 	if sessionIDRequired(status, body) {

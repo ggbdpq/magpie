@@ -76,9 +76,11 @@ func arkKey(p provider.Provider) bool {
 	return false
 }
 
-// retryableOn is retryable, with the refusals only p's vendor's words
-// make one another member may answer: Ark's account refusals
-// (arkAccountOut).
+// retryableOn also reads the vendor's words: another account can
+// answer Ark's account refusals, but not WorkBuddy's shared queue.
 func retryableOn(p provider.Provider, status int, body []byte) bool {
+	if wbQueued(p, status, body) {
+		return false
+	}
 	return retryable(status, body) || arkAccountOut(p, status, body)
 }

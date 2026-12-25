@@ -3,7 +3,9 @@ package sessions
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // DeepSeek Harness's calls, read as its session summaries are (dsh.go): an
@@ -32,6 +34,22 @@ import (
 // set it.
 func dshCallFiles() []file {
 	return dshFiles()
+}
+
+// dsh v4 names both ends of a step by its turn and step numbers
+// (#11320). Only the latest start is kept across reads.
+type dshStep struct {
+	Turn, Step uint64
+	Time       int64
+}
+
+func (e *dshEvent) step() dshStep {
+	turn, err := strconv.ParseUint(string(e.Data.Turn), 10, 64)
+	step, errStep := strconv.ParseUint(string(e.Data.Step), 10, 64)
+	if err != nil || errStep != nil || e.Time <= 0 {
+		return dshStep{}
+	}
+	return dshStep{turn, step, e.Time}
 }
 
 // readDshCalls reads a dsh session's calls. dsh only appends to a session
@@ -69,17 +87,26 @@ func readDshCalls(f file, old *callFile) (st *callFile, kept int, ok bool) {
 			}
 			return true
 		}
-		// only an assistant/message carries a call, and only the ones a
-		// seed ends: every other line is passed over undecoded
-		if !bytes.Contains(b, []byte(`"assistant/message"`)) && !bytes.Contains(b, []byte(`"session/end-seed"`)) {
+		// Only replies, seed boundaries and timing events.
+		if !bytes.Contains(b, []byte(`"assistant/message"`)) && !bytes.Contains(b, []byte(`"session/end-seed"`)) &&
+			!bytes.Contains(b, []byte(`"step/start"`)) &&
+			!(c.Pending.Time > 0 && bytes.Contains(b, []byte(`"turn/start"`))) {
 			return true
 		}
 		var e dshEvent
 		if json.Unmarshal(b, &e) != nil {
+			c.Pending = dshStep{}
 			return true
 		}
 		switch e.Type {
+		case "step/start":
+			if c.Head.Version == 4 {
+				c.Pending = e.step()
+			}
+		case "turn/start":
+			c.Pending = dshStep{}
 		case "session/end-seed":
+			c.Pending = dshStep{}
 			// the events a fork was seeded with are the session it came
 			// from, not this one: parseDsh skips them, and counting them
 			// here would spend the same request once per fork (dsh-a's
@@ -95,7 +122,20 @@ func readDshCalls(f file, old *callFile) (st *callFile, kept int, ok bool) {
 				return true
 			}
 			if call, ok := dshCall(st, e); ok {
+				if start := c.Pending; start.Time > 0 {
+					end := e.step()
+					ms := end.Time - start.Time
+					// As in codexTiming, leave an implausibly long gap unknown.
+					if start.Turn == end.Turn && start.Step == end.Step && ms > 0 && ms < (2*time.Hour).Milliseconds() {
+						call.Millis = ms
+					}
+				}
 				st.Calls = append(st.Calls, call)
+			}
+			// An earlier message of the step may have no usage. A reply
+			// with usage consumes the start even on the gateway's route.
+			if e.Data.Usage != nil {
+				c.Pending = dshStep{}
 			}
 		}
 		return true

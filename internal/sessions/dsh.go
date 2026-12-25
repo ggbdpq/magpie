@@ -290,6 +290,10 @@ type dshEvent struct {
 	Seq  *int64 `json:"seq"`
 	Time int64  `json:"time"`
 	Data struct {
+		// Optional timing fields: a missing or malformed number must
+		// not cost the message its usage.
+		Turn    json.RawMessage `json:"turn"`
+		Step    json.RawMessage `json:"step"`
 		Content json.RawMessage `json:"content"`
 		Source  struct {
 			Kind string `json:"kind"`
@@ -327,10 +331,11 @@ const dshTurnKept = 4
 var dshWanted = [][]byte{[]byte(`"user/message"`), []byte(`"session/title"`), []byte(`"session/title-llm-request"`), []byte(`"assistant/message"`), []byte(`"session/end-seed"`), []byte(`"tool/call"`), []byte(`"turn/start"`)}
 
 // dshCarry is what a read of a dsh session file carries on with: where it
-// read to and the header it read first.
+// read to, the header it read first and, for calls, the pending step.
 type dshCarry struct {
-	Tail *tail   `json:"tail,omitempty"`
-	Head dshHead `json:"head"`
+	Tail    *tail   `json:"tail,omitempty"`
+	Head    dshHead `json:"head"`
+	Pending dshStep `json:"pending,omitzero"`
 }
 
 // parseDsh reads a session file. dsh only appends to one, a line at a time

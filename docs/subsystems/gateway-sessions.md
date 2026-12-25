@@ -2218,6 +2218,13 @@ reporter's real wire files), `TestCodeBuddyCalls`, `TestWorkBuddyCalls*`,
 `TestPiCalls*` (Pi 1.1.0's and omp 18.9.1's own files) and
 `TestWSLSessionsListed`.
 
+For a local DeepSeek Harness v4 call, [`readDshCalls`](../../internal/sessions/calls_dsh.go)
+times the step from `step/start` to the `assistant/message` with usage for
+the same turn and step (#11320). The call shard keeps one pending start
+across reads and zstd frames, never across a seed boundary. No first-token
+time is recorded, so this is a duration, not a measured decode speed.
+`TestDshStepDuration`, `TestDshStepBoundaries`.
+
 WorkBuddy, WorkBuddy AI and CodeBuddy Code append JSONL replies, so their
 calls use `lineCallReaders`: only complete new lines are parsed, and an
 unfinished last line waits for its newline. `buddyCallCarry` keeps the last

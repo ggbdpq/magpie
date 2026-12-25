@@ -85,19 +85,15 @@ func (d *drawing) settleTier(resolution string) error {
 	return nil
 }
 
-// ImageTier is the resolution the image MCP asks the images API for: the
-// one the agent named (arg: 1K, 2K, 4K, or auto for none), else, unless
-// the agent gave a size of its own (WIDTHxHEIGHT, or a tier as size),
-// Settings › Images › Resolution's. "" asks for none.
+// ImageTier is the resolution the image MCP asks the images API for.
+// An explicit resolution follows the API's rules: WIDTHxHEIGHT wins over
+// a tier. With neither a resolution nor a size of the agent's own, the
+// MCP asks for Settings › Images › Resolution. "" asks for none.
 func ImageTier(arg, size string) (string, error) {
-	arg = strings.TrimSpace(arg)
-	switch {
-	case strings.EqualFold(arg, "auto"):
-		return "", nil
-	case tierOf(arg) != "":
-		return tierOf(arg), nil
-	case arg != "":
-		return "", fmt.Errorf("resolution is 1K, 2K or 4K (or auto for the model's own), not %q", arg)
+	if strings.TrimSpace(arg) != "" {
+		d := drawing{Size: size}
+		err := d.settleTier(arg)
+		return d.Tier, err
 	}
 	if size = strings.TrimSpace(size); size != "" && !strings.EqualFold(size, "auto") && !strings.Contains(size, ":") {
 		return "", nil

@@ -154,6 +154,20 @@ func text(r map[string]any) string {
 	return s
 }
 
+func TestGenerateAsksForPixelsWithoutATier(t *testing.T) {
+	g := &gw{}
+	c := initialized(t, g, t.TempDir())
+	r, out := c.await(map[string]any{"prompt": "a magpie", "size": "1536x1024", "resolution": "4K"})
+	if r["isError"] == true {
+		t.Fatal(out)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.body) != 1 || !strings.Contains(g.body[0], `"size":"1536x1024"`) || strings.Contains(g.body[0], `"resolution"`) {
+		t.Fatalf("asked %v", g.body)
+	}
+}
+
 func TestGenerateSavesInTheProject(t *testing.T) {
 	g := &gw{}
 	project := t.TempDir()

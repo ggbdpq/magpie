@@ -155,14 +155,18 @@ func TestImageTierPrecedence(t *testing.T) {
 		{"", "1024x1024", ""},
 		{"", "4K", ""}, // the size's own tier, read by the gateway
 		{"4K", "", "4K"},
+		{"4K", "3:2", "4K"},
+		{"4K", "1536x1024", ""},
 		{"auto", "", ""},
 	} {
 		if got, err := ImageTier(c.arg, c.size); err != nil || got != c.want {
 			t.Errorf("resolution %q size %q: %q (%v), want %q", c.arg, c.size, got, err, c.want)
 		}
 	}
-	if _, err := ImageTier("8K", ""); err == nil {
-		t.Fatal("8K taken")
+	for _, size := range []string{"", "1536x1024"} {
+		if _, err := ImageTier("8K", size); err == nil {
+			t.Fatalf("8K taken with size %q", size)
+		}
 	}
 	st.ImageResolution = "8K"
 	if err := settings.Save(st); err == nil {
@@ -291,5 +295,22 @@ func TestImageMCPAsksTheSetResolution(t *testing.T) {
 	readImageReply(t, imagePost(h, "127.0.0.1:5000", imageToolCall(GenerateImageTool, map[string]any{"prompt": "a magpie", "model": "relay/gpt-image-2", "resolution": "1K"})))
 	if got := e.sent()[2]["size"]; got != "1024x1024" {
 		t.Fatalf("sent size %v", got)
+	}
+}
+
+func TestImageMCPPixelsOverrideResolution(t *testing.T) {
+	s, e := tierEaseled(t, pngOf(1536, 1024))
+	t.Setenv("MAGPIE_PUBLIC_URL", "")
+	t.Cleanup(s.imageStore.running.Wait)
+	call := imageToolCall(GenerateImageTool, map[string]any{"prompt": "a magpie", "model": "relay/gpt-image-2", "size": "1536x1024", "resolution": "4K"})
+	m := readImageReply(t, imagePost(lanGuard(s.Handler()), "127.0.0.1:5000", call))
+	if m.Result.IsError {
+		t.Fatalf("drawn: %+v", m)
+	}
+	if sent := e.sent(); len(sent) != 1 || sent[0]["size"] != "1536x1024" || sent[0]["resolution"] != nil {
+		t.Fatalf("sent %v", sent)
+	}
+	if text := m.Result.Content[0].Text; !strings.Contains(text, "1536x1024 pixels.") || strings.Contains(text, "under the 4K asked") {
+		t.Fatalf("said %q", text)
 	}
 }

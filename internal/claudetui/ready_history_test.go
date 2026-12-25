@@ -247,3 +247,38 @@ func TestReadyLeavesCurrentTrustScreenToItsUser(t *testing.T) {
 		t.Fatalf("%q was typed at the current trust dialog without permission", got)
 	}
 }
+
+// The summary offer is still at the foot when tools redraw the history
+// above it (#11079). After a key, the grid alone is no new question.
+func TestReadyResumeAfterRedraw(t *testing.T) {
+	hold(t, &readyWait, 1200*time.Millisecond)
+	const offer = "\x1b[6;1HResuming from a summary uses less.\r\n" +
+		"❯ 1. Resume from summary\r\n  2. Resume full session as-is\r\n" +
+		"Enter to confirm · Esc to cancel"
+	for _, c := range []struct {
+		name        string
+		cleared     bool
+		below, want string
+	}{
+		{"still open", false, "", "\x1b"},
+		{"after a key", true, "", ""},
+		{"quoted above the prompt", false, "\x1b[11;1H❯\u00a0", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, keys := drawnShim()
+			drawOn(s, []byte(offer))
+			if c.cleared {
+				s.ClearScreen()
+				drawOn(s, []byte("\x1b[1;1HYou chose Resume full session as-is"))
+			}
+			drawOn(s, []byte("\x1b[2;1H"+strings.Repeat("loaded tool ", 15)+c.below))
+			err := s.ready()
+			if got := keys.keys(); got != c.want {
+				t.Fatalf("after history redraw typed %q, want %q (ready: %v)", got, c.want, err)
+			}
+			if c.below != "" && err != nil {
+				t.Fatalf("the prompt was ready: %v", err)
+			}
+		})
+	}
+}

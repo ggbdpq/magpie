@@ -544,6 +544,16 @@ func (s *shim) ready() error {
 		// drawn since a key is nothing until the next screen is drawn
 		now, _ := s.looks()
 		nowWords := strings.Join(strings.Fields(now+" "+p), " ")
+		// History redrawn above the resume offer comes after its rows
+		// in Seen, but not on the screen (#11079). Look there only
+		// if both options were drawn since the last key: ClearScreen
+		// keeps the grid. A quoted offer can have a prompt under it.
+		promptMark := strings.Contains(p, "❯ ")
+		resume := resumeDialog(words)
+		if !resume && !promptMark && (newConvRow.MatchString(words) && resumeRow.MatchString(words) ||
+			fullSessionRow.MatchString(words) && summaryRow.MatchString(words)) {
+			resume = resumeDialog(strings.Join(strings.Fields(now), " "))
+		}
 		doing := "showed no prompt"
 		if optionDialog(nowWords, trustAsk, trustRow) {
 			doing = asking
@@ -551,11 +561,11 @@ func (s *shim) ready() error {
 			doing = bypassAsking
 		} else if headingDialog(nowWords, chromeAsk) {
 			doing = chromeAsking
-		} else if resumeDialog(nowWords) {
+		} else if resume || resumeDialog(nowWords) {
 			doing = resumeAsking
 		}
 		s.doing.Store(doing)
-		if !resumeDialog(words) {
+		if !resume {
 			delete(shownAt, "resume")
 		}
 		// the input, drawn between the screen's last two rules (prompt):
@@ -637,7 +647,7 @@ func (s *shim) ready() error {
 			if err := onboard("theme", "\r"); err != nil {
 				return err
 			}
-		case resumeDialog(words):
+		case resume:
 			// Resume confirmation on an inactive/long session: Esc
 			// dismisses both the cold-resume quota warning ("Esc to
 			// resume") and the older-session summary offer without
@@ -645,7 +655,7 @@ func (s *shim) ready() error {
 			if err := onboard("resume", "\x1b"); err != nil {
 				return fmt.Errorf("Claude Code's interactive mode asks whether to resume the conversation and takes no answer: %s", s.LastScreen())
 			}
-		case strings.Contains(p, "❯ "):
+		case promptMark:
 			atPrompt = true
 		}
 		if atPrompt {

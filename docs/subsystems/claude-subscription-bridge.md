@@ -1618,8 +1618,12 @@ older-session summary offer (`We recommend resuming from a summary.`, or
 the foot of the screen (`resumeDialog`) and sends Esc once settled
 (`onboard("resume", "\x1b")`) so the full session resumes as-is without
 starting a new conversation or compacting
-(`TestShimResumesPastResumeDialogs`, `TestResumeDialogRecognition`). If a
-`claudeTUIErr` still reaches the gateway with a TUI screen excerpt
+(`TestShimResumesPastResumeDialogs`, `TestResumeDialogRecognition`).
+History redrawn above the dialog comes last in the terminal output. With
+both options seen since the last key and no input prompt, `ready` looks
+for the dialog at the foot of the current grid. The grid alone outlives
+a key (`TestReadyResumeAfterRedraw`, #11079).
+If a `claudeTUIErr` still reaches the gateway with a TUI screen excerpt
 mentioning a usage limit, `quotaSaid`, `bridgeFailed`, `streamStatus`,
 `failure` and `retryable` recognise `claudeTUIErrLead` so the error is
 never misclassified as a `429`/`failQuota` account limit or retried on a

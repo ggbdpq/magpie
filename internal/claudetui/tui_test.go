@@ -296,6 +296,10 @@ func fakeResume(r *bufio.Reader, how string) {
 	default:
 		fmt.Print("\x1b[2J\x1b[H\r\n ───── Resume\x1b[1Cthis\x1b[1Cconversation?\r\n\r\n This conversation has been inactive for 12m and is 314.7k tokens long.\r\n Resuming it will use about 6% of your 5-hour usage limit.\r\n\r\n \x1b[38;2;177;185;249m❯\x1b[39m 1. Resume\r\n   2. Start a new conversation\r\n      Claude can look this one up if you refer to it later\r\n\r\n Enter to confirm · Esc to resume\r\n")
 	}
+	if how == "redraw" {
+		// A row of history above the quota question is drawn last (#11079).
+		fmt.Print("\x1b[1;1H", strings.Repeat("MCP tool ready ", 12))
+	}
 	opened := time.Now()
 	for {
 		c, err := r.ReadByte()
@@ -1555,7 +1559,7 @@ func TestResumeDialogRecognition(t *testing.T) {
 // settled (retrying past an initial deaf window) so the full session
 // resumes as-is without starting a new conversation or compacting.
 func TestShimResumesPastResumeDialogs(t *testing.T) {
-	for _, how := range []string{"quota", "older"} {
+	for _, how := range []string{"quota", "older", "redraw"} {
 		t.Run(how, func(t *testing.T) {
 			home := t.TempDir()
 			out, stderr, err := runEnds(t, home, []string{"FAKE_RESUME=" + how})

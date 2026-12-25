@@ -241,7 +241,7 @@ func TakeParked(ctx context.Context, from string) (provider.SignInsResult, error
 		// came from would never be told it was taken
 		return provider.SignInsResult{}, errors.New("this computer follows the server and writes nothing to it, so the computer these sign-ins came from would never be told to let them go: stop following first")
 	}
-	took, err := syncRun(ctx, true, "", from)
+	took, err := syncRun(ctx, ctx, true, "", from)
 	if err != nil {
 		return provider.SignInsResult{}, err
 	}

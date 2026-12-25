@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -301,6 +302,17 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		// no time limit: a large backup on a slow line takes minutes (#657),
 		// and davsync ends a request that stops moving
 		ctx := r.Context()
+		syncNow := func(token *string) error {
+			// A sync that has started belongs to the app, not to this
+			// one page. Keep an explicit deadline if there is one.
+			run := backendCtx
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+				run, cancel = context.WithDeadline(run, deadline)
+				defer cancel()
+			}
+			return davsync.SyncRequested(ctx, run, token)
+		}
 		var err error
 		var brought []string
 		var took *provider.SignInsResult
@@ -314,9 +326,9 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 				fail(rw, err)
 				return
 			}
-			err = busy(davsync.SyncNow(ctx)) // how it went is in the status
+			err = busy(syncNow(nil)) // how it went is in the status
 		case "now":
-			err = busy(davsync.SyncNow(ctx))
+			err = busy(syncNow(nil))
 		case "preview": // what syncing would do (#6428): the setup saved, or the form's when one is sent
 			var in struct{ Form *davsync.Config }
 			var p davsync.Plan
@@ -338,7 +350,7 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		case "sync-previewed": // the sync a preview showed, nothing else
 			var in struct{ Token string }
 			if err = json.NewDecoder(r.Body).Decode(&in); err == nil {
-				if err = davsync.SyncPreviewed(ctx, in.Token); !errors.Is(err, davsync.ErrPlanChanged) {
+				if err = syncNow(&in.Token); !errors.Is(err, davsync.ErrPlanChanged) {
 					err = busy(err) // how it went is in the status
 				}
 			}
@@ -367,7 +379,7 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 			var in struct{ On bool }
 			if err = json.NewDecoder(r.Body).Decode(&in); err == nil {
 				if err = davsync.SetFollowServer(in.On); err == nil {
-					err = busy(davsync.SyncNow(ctx)) // how it went is in the status
+					err = busy(syncNow(nil)) // how it went is in the status
 				}
 			}
 		case "take-parked": // the sign-ins another computer keeps on the server, here (plugins#2476)

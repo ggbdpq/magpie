@@ -1163,29 +1163,40 @@ var mu sync.Mutex
 
 // Now syncs once; nothing when sync is off. Usage is shared at most every
 // usageEvery.
-func Now(ctx context.Context) error { return syncNow(ctx, false, "") }
+func Now(ctx context.Context) error {
+	_, err := syncRun(ctx, ctx, false, "", "")
+	return err
+}
 
 // SyncNow is Now asked for: usage is shared whatever the time.
-func SyncNow(ctx context.Context) error { return syncNow(ctx, true, "") }
+func SyncNow(ctx context.Context) error { return SyncRequested(ctx, ctx, nil) }
 
 // SyncPreviewed is SyncNow for what Preview told, its Token: when the
 // sync would now do anything else, nothing is done, and it is
 // ErrPlanChanged.
 func SyncPreviewed(ctx context.Context, token string) error {
-	if token == "" {
-		return errors.New("no preview to sync")
-	}
-	return syncNow(ctx, true, token)
+	return SyncRequested(ctx, ctx, &token)
 }
 
-func syncNow(ctx context.Context, force bool, expect string) error {
-	_, err := syncRun(ctx, force, expect, "")
+// SyncRequested waits for the lock and checks any preview with the
+// caller's context. Once accepted, the sync runs with run: closing the
+// Settings page must not interrupt a write (#2680). A nil token means
+// Sync now; an empty one is never permission to skip the preview.
+func SyncRequested(ctx, run context.Context, token *string) error {
+	var expect string
+	if token != nil {
+		if *token == "" {
+			return errors.New("no preview to sync")
+		}
+		expect = *token
+	}
+	_, err := syncRun(ctx, run, true, expect, "")
 	return err
 }
 
-// syncRun is syncNow taking the parked set of the computer take, when
-// one is named (TakeParked): what putting it in came to.
-func syncRun(ctx context.Context, force bool, expect, take string) (*provider.SignInsResult, error) {
+// syncRun also takes the parked set of the computer take, when one is
+// named (TakeParked): what putting it in came to.
+func syncRun(ctx, run context.Context, force bool, expect, take string) (*provider.SignInsResult, error) {
 	if _, ok := Load(); !ok { // off: no lock taken, so none made
 		if take != "" {
 			return nil, errors.New("sync is off")
@@ -1226,6 +1237,10 @@ func syncRun(ctx context.Context, force bool, expect, take string) (*provider.Si
 			return nil, ErrPlanChanged
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx = run
 	st.take = take
 	err = syncOnce(ctx, c, &st, nil)
 	if errors.Is(err, errChanged) { // another computer got in between: again, over its version

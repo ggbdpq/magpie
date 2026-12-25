@@ -514,6 +514,11 @@ computer's default key for the folder's (`keepUnseenGatewayKeys`).
 
 The gateway runs sync every three minutes by default. `SetAuto` can select a
 longer interval or manual sync only. Saving in Settings syncs immediately.
+A sync requested in Settings waits for the lock and checks any preview
+while the page is still there. Once accepted, it runs even if the page
+closes, until the app stops or a deadline or transfer stall ends it
+(`SyncRequested`, #2680). A successful check with nothing changed clears
+the last error too.
 Each operation holds the sync lock, so configuration changes cannot race a
 sync's state write.
 

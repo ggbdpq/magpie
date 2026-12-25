@@ -748,6 +748,16 @@ func (t codexSocket) turn(req *http.Request, k *codexKept, msg []byte, shape *co
 			}
 			if k.relay {
 				body.Close()
+				// A relay can take the summary's system role over HTTP
+				// but refuse it here. That's the turn, not the socket
+				// (#11313): try HTTP as usual without shunning the host.
+				msg := topGet(frame, "error").Get("message").Str
+				if msg == "" {
+					msg = topGet(frame, "message").Str
+				}
+				if systemRefusedWords.MatchString(msg) {
+					return nil, errCodexSocketFallBack
+				}
 				return nil, errCodexSocketRelayError
 			}
 			// ahead of the reply: it stands for the HTTP route's status

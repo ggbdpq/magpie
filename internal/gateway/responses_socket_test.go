@@ -549,3 +549,40 @@ func TestRelaySocketErrorGoesOverHTTP(t *testing.T) {
 		t.Errorf("left to HTTP for %s, want %s", left, codexRelayShun)
 	}
 }
+
+// #11313: a relay passes the summary's system role on over the socket
+// but takes it over HTTP. The next turn can still use the socket.
+func TestRelaySocketSystemRefusalOnlyFallsBackForThatTurn(t *testing.T) {
+	fresh(t)
+	socketOn(t)
+	f := &fakeSocketBackend{path: "/v1/responses", whole: true}
+	f.frames = func(turn socketTurn) []string {
+		if turn.socket == 1 {
+			return []string{`{"type":"error","error":{"type":"invalid_request_err","message":"System messages are not allowed"}}`}
+		}
+		return wholeReply(turn)
+	}
+	var posts atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && posts.Add(1) == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte(summaryReply))
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(up.Close)
+	addRelay(t, "relay", up.URL, provider.SocketAuto)
+
+	code, body := codexPost(t, strings.Replace(systemCompaction, "fake/m1", "relay/m1", 1))
+	if code != 200 || compactedText(t, body) != "SUMMARY" {
+		t.Fatalf("compaction: %d %s", code, body)
+	}
+	if _, turns := f.counts(); turns != 1 || posts.Load() != 1 || !strings.Contains(string(f.turn(0).msg), `"role":"system"`) {
+		t.Fatalf("compaction: want one socket turn with system, then HTTP; got %d turns and %d posts", turns, posts.Load())
+	}
+	relayPost(t, relayPing)
+	if _, turns := f.counts(); turns != 2 || posts.Load() != 1 {
+		t.Fatalf("after the next turn: %d socket turns and %d HTTP posts; want the summary alone over HTTP", turns, posts.Load())
+	}
+}

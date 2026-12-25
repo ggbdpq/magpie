@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/agent"
+	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -252,12 +253,26 @@ var biliServe = func(bin string) error {
 	}
 	cancel()
 	biliServer.cancel, biliServer.done = nil, nil
-	said, _ := os.ReadFile(biliServeLog())
-	why := lastLines(strings.TrimSpace(string(said)), 3)
-	if why == "" {
-		why = "nothing answered"
+	return fmt.Errorf("bili start didn't answer at %s: %s", biliOrigin, biliStartFailure())
+}
+
+// bili's src/server.ts logs the listen error before flushing storage,
+// whose messages can push it out of the last three lines (#11099).
+// Take only the code from that diagnostic, not arbitrary earlier text.
+var biliListenError = lazyre.New(`(?m)^\d{4}-\S+ \[error\] (?:\[sess=\S+\] )?\[v=\S+\] listen failed: (EACCES|EADDRINUSE)(?:[ \r]|$)`)
+
+func biliStartFailure() string {
+	said, err := os.ReadFile(biliServeLog())
+	if err != nil {
+		return "couldn't read bili-start.log"
 	}
-	return fmt.Errorf("bili start didn't answer at %s: %s", biliOrigin, why)
+	if m := biliListenError.FindSubmatch(said); m != nil {
+		return "listen failed: " + string(m[1])
+	}
+	if why := lastLines(string(said), 3); why != "" {
+		return why
+	}
+	return "nothing answered"
 }
 
 // biliStop ends the bili start magpie runs, if it runs one. A var for

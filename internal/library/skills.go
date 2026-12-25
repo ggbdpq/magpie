@@ -2662,7 +2662,11 @@ func askPublic(src Source) error {
 // (fetchFolder): a plugin's.
 func (f *fetcher) folder(src Source, path string) (string, error) {
 	if src.Kind != "git" {
-		return f.fetch(src)
+		dir, err := f.fetch(src)
+		if err == nil && tooBig.has(src) {
+			return "", incompletePlugin(src)
+		}
+		return dir, err
 	}
 	src.Path = path
 	key := "folder " + src.Repo + "@" + src.Ref

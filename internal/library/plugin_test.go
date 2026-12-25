@@ -300,3 +300,53 @@ func TestLibraryTakesAProfilesAgentID(t *testing.T) {
 		}
 	}
 }
+
+// A GitHub download of only the skills' folders can look like a plugin
+// even though the rest of it is missing (#9818). It mustn't replace the
+// installed copy, whether fetched directly or through a marketplace.
+func TestPluginNeedsTheWholeDownload(t *testing.T) {
+	for _, kind := range []string{"remote marketplace", "remote entry"} {
+		t.Run(kind, func(t *testing.T) {
+			sandbox(t)
+			t.Setenv("GITHUB_TOKEN", "")
+			t.Setenv("GH_TOKEN", "")
+			g := newFakeBigRepo(t)
+			const skill = "---\nname: tdd\ndescription: Test first\n---\nWrite the test first.\n"
+			g.files = map[string]string{
+				".claude-plugin/marketplace.json": `{"name":"market","plugins":[{"name":"kit","source":"./devkit"}]}`,
+				"devkit/skills/tdd/SKILL.md":      skill,
+				"devkit/knowledge/guide.txt":      strings.Repeat("x", 120<<10),
+				"skills/other/SKILL.md":           "---\nname: other\n---\nOther.\n",
+			}
+			source := "vectorize-io/hindsight"
+			if kind == "remote entry" {
+				source = t.TempDir()
+				write(t, filepath.Join(source, ".claude-plugin/marketplace.json"), `{"name":"market","plugins":[{"name":"kit","source":{"source":"github","repo":"vectorize-io/hindsight","path":"devkit"}}]}`)
+			}
+			checked := pluginsCheckedAt.Load()
+			t.Cleanup(func() {
+				forgetPluginCheck("kit")
+				pluginsCheckedAt.Store(checked)
+			})
+			maxFetch = 200 << 10
+			ok(t)(InstallPlugins(source, nil, nil))
+			dir := pluginDir("kit")
+			have := pluginHash(dir)
+			if have == "" {
+				t.Fatal("no installed plugin")
+			}
+
+			maxFetch = 100 << 10
+			checks, err := CheckPlugins()
+			if err != nil || len(checks) != 1 || checks[0].Status != "unknown" || !strings.Contains(checks[0].Error, "local folder") {
+				t.Errorf("partial download checked as %+v: %v", checks, err)
+			}
+			if _, err := UpdatePlugin("kit"); err == nil || !strings.Contains(err.Error(), "local folder") {
+				t.Errorf("update from a skills-only download: %v", err)
+			}
+			if got := pluginHash(dir); got != have {
+				t.Error("the partial download replaced the installed plugin")
+			}
+		})
+	}
+}

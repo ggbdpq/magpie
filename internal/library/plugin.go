@@ -1040,6 +1040,12 @@ type PluginProbe struct {
 	root        string
 }
 
+// A GitHub download of just the skills' folders can omit the marketplace
+// manifest, or look like a plugin without the rest of its files (#9818).
+func incompletePlugin(src Source) error {
+	return fmt.Errorf("only the skills of %s were downloaded: import the plugin or marketplace from a local folder", src.Repo)
+}
+
 // resolvePluginRoot is the folder a plugin or a marketplace is in, for
 // what the user gave: a folder, a plugin.json or marketplace.json in one,
 // or a git repository. tmp is a download that is the caller's to remove.
@@ -1068,9 +1074,13 @@ func resolvePluginRoot(input string) (root, tmp string, err error) {
 		}
 		return dir, "", nil
 	}
-	root, tmp, _, _, err = fetchSourceRoot(input)
+	root, tmp, src, skillsOnly, err := fetchSourceRoot(input)
 	if err != nil {
 		return "", "", err
+	}
+	if skillsOnly {
+		os.RemoveAll(tmp)
+		return "", "", incompletePlugin(src)
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		os.RemoveAll(tmp)
@@ -1414,11 +1424,14 @@ func installPlugins(p *PluginProbe, input string, names, agents []string, as str
 	for _, c := range picked {
 		d := c.dir
 		if c.Remote {
-			tmp, _, err := fetchFolder(*c.src, c.path)
+			tmp, skillsOnly, err := fetchFolder(*c.src, c.path)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", c.Name, err)
 			}
 			cleanups = append(cleanups, func() { os.RemoveAll(tmp) })
+			if skillsOnly {
+				return nil, fmt.Errorf("%s: %w", c.Name, incompletePlugin(*c.src))
+			}
 			var ok bool
 			if d, ok = inside(tmp, c.path); !ok {
 				return nil, fmt.Errorf("%s: its folder %s leaves its repository", c.Name, c.path)

@@ -10605,6 +10605,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if proto != provider.Anthropic {
 		body = s.withoutRefused(p.ID, proto, body)
 	}
+	if proto == provider.Chat && !s.fits(p.ID, reasoningTextRefused(model), proto) && !s.recallsReasoning(p, proto, model, body) {
+		body = withoutChatReasoningText(body)
+	}
 	// a sampling parameter the model turned away by name before, on any
 	// API, at this turn's reasoning (samplingFields)
 	if drop := s.samplingTurnedAway(p.ID, model, samplingClassOf(proto, body)); len(drop) > 0 {
@@ -10967,6 +10970,21 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// DeepSeek and Kimi want and a stricter vendor turns away (#494)
 		var ms []string
 		if proto == provider.Chat {
+			// Nova behind LiteLLM (#11188) names both APIs. Only the
+			// selected model refused the text; the same relay's DeepSeek
+			// still needs it. Leave explicit replay alone too.
+			if bodyHas(b, "Input cannot contain caller-written reasoning text.") &&
+				bodyHas(b, "On `/v1/chat/completions`, remove `reasoning_content` and `reasoning` from assistant messages.") &&
+				!s.recallsReasoning(p, proto, model, body) {
+				if nb := withoutChatReasoningText(body); !sameBytes(nb, body) {
+					refused = append(refused, reasoningTextRefused(model))
+					body = nb
+					if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(body), r.Header); err != nil {
+						return writeForwardDone(w, proto, p, err)
+					}
+					continue
+				}
+			}
 			ms = refusedInMessages(res.StatusCode, b, body)
 		}
 		if len(fs) == 0 && len(ms) == 0 && !turnAfter && refusesPrefill(res.StatusCode, b) {
@@ -13723,6 +13741,26 @@ func (s *Server) withoutRefused(providerID string, proto provider.Protocol, body
 // messageField is the name a field of a request's messages is remembered
 // under in unfit once a provider has refused it.
 func messageField(f string) string { return "messages[]." + f }
+
+// withoutChatReasoningText omits only the two assistant text fields
+// Nova refuses. Structured reasoning and reasoning_details stay intact.
+func withoutChatReasoningText(body []byte) []byte {
+	fields := []string{"reasoning_content", "reasoning"}
+	return editMessages(body, fields, func(m map[string]json.RawMessage) bool {
+		var role string
+		if decodeJSON(m["role"], &role) != nil || role != "assistant" {
+			return false
+		}
+		changed := false
+		for _, f := range fields {
+			if raw := m[f]; len(raw) > 0 && raw[0] == '"' {
+				delete(m, f)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
 
 // refusedInMessages lists the thinking fields (messageReasoning) an
 // upstream turned a Chat request away for where its messages carry them:

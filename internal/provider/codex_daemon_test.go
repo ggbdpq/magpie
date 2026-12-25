@@ -279,6 +279,50 @@ func TestRestartCodexDaemonFails(t *testing.T) {
 	}
 }
 
+// The last line of a Node stack is its version (#7011), not the reason
+// codex failed. Don't put paths, source lines or arguments in the error.
+func TestCodexDaemonNodeDiagnostic(t *testing.T) {
+	pid := fakeDaemon(t)
+	*pid = 50
+	noteCodexSwitch("a@x", "b@x")
+	fakeCodex(t, 0)
+	testenv.Program(t, codexExecutable(), "#!/bin/sh\nprintf '%s' \"$DIAGNOSTIC\" >&2\nexit 7\n")
+	const footer = "\n    at /private/path:1\n\nNode.js v24.13.0\r\n"
+	t.Setenv("DIAGNOSTIC", "node:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\n"+
+		"\x1b[31mError: Cannot find module '/private/module'\x1b[0m"+footer)
+	check := func(command string, err error, reason string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), command+":") ||
+			!strings.Contains(err.Error(), "exit status 7") || !strings.Contains(err.Error(), reason) ||
+			strings.ContainsAny(err.Error(), "\x1b\n\r/") || strings.Contains(err.Error(), "PRIVATE") || len(err.Error()) > 200 {
+			t.Errorf("%s: want exit status 7 and %q without private output, got %v", command, reason, err)
+		}
+	}
+	ctx := context.Background()
+	check(CodexDaemonRestart, RestartCodexDaemon(ctx), "Cannot find module")
+	if got := CodexDaemonStale(); got != "a@x" {
+		t.Errorf("after failed restart, remembered %q, want a@x", got)
+	}
+	stopped, err := StopIdleCodexDaemon(ctx)
+	if stopped {
+		t.Error("failed stop counted as stopped")
+	}
+	check("codex app-server daemon stop", err, "Cannot find module")
+	for _, tc := range []struct{ out, want string }{
+		{"Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/private/mod'" + footer, "ERR_MODULE_NOT_FOUND"},
+		{"const key = 'PRIVATE'\nSyntaxError: Unexpected token 'PRIVATE'" + footer, "SyntaxError"},
+		{"Error: Missing optional dependency PRIVATE" + footer, "Missing optional dependency"},
+		{"Error: EACCES: permission denied, open '/private/mod'" + footer, "EACCES"},
+		{"Error: PRIVATE" + footer, "Node.js v24.13.0"},
+		{"TypeError: PRIVATE\nNode.js version is unsupported", "version is unsupported"},
+		{"", ""},
+		{"starting\nError: socket is stale" + strings.Repeat(".", 500), "socket is stale"},
+	} {
+		t.Setenv("DIAGNOSTIC", tc.out)
+		check(CodexDaemonRestart, RestartCodexDaemon(ctx), tc.want)
+	}
+}
+
 // The daemon a restart leaves running answers for itself to macOS's
 // privacy prompts, not to magpie: every codex attached to it works in its
 // own folder, and the first one in ~/Desktop had macOS say magpie wants

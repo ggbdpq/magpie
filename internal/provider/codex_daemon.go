@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/proc"
 )
 
@@ -381,12 +383,26 @@ func restartCodexDaemon(ctx context.Context, home string) error {
 	// otherwise ask for ~/Desktop and the like in magpie's name
 	// (reformed9448 on Discord)
 	if out, err := proc.CombinedOutputOwn(ctx, cmd); err != nil {
-		if msg := lastLine(out); msg != "" {
-			return errors.New("codex app-server daemon restart: " + msg)
-		}
-		return errors.New("codex app-server daemon restart: " + err.Error())
+		return codexDaemonError(CodexDaemonRestart, out, err)
 	}
 	return nil
+}
+
+// A Node stack ends in its version (#7011). Take only a known error
+// heading, never the paths, arguments or lines of source around it.
+var codexNodeError = lazyre.New(`(?m)^(?:Error: (?:Cannot find module|Missing optional dependency|ENOENT|EACCES|EPERM)\b|Error \[ERR_MODULE_NOT_FOUND\]:|(?:Syntax|Type|Reference|Range)Error:)`)
+
+func codexDaemonError(command string, out []byte, err error) error {
+	msg := lastLine(out)
+	if msg == "" {
+		return fmt.Errorf("%s: %w", command, err)
+	}
+	if v, ok := strings.CutPrefix(msg, "Node.js v"); ok && v != "" && strings.Trim(v, "0123456789.") == "" {
+		if reason := codexNodeError.FindString(ansi.ReplaceAllString(string(out), "")); reason != "" {
+			msg = strings.TrimSuffix(reason, ":")
+		}
+	}
+	return fmt.Errorf("%s: %w: %s", command, err, clipLine(msg))
 }
 
 // codexDaemonCommand is `codex app-server daemon <verb>`, with CODEX_HOME
@@ -659,10 +675,7 @@ func StopIdleCodexDaemon(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		if msg := lastLine(out); msg != "" {
-			return false, errors.New("codex app-server daemon stop: " + msg)
-		}
-		return false, errors.New("codex app-server daemon stop: " + err.Error())
+		return false, codexDaemonError("codex app-server daemon stop", out, err)
 	}
 	return true, nil
 }

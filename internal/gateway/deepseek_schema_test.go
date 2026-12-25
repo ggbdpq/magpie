@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/dlclark/regexp2"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -259,5 +260,37 @@ func TestDeepSeekToolPatternsPreservesCallerSpareCapacity(t *testing.T) {
 	}
 	if !bytes.Contains(out, []byte(`\\u0000`)) {
 		t.Fatalf("output does not contain normalized pattern: %s", out)
+	}
+}
+
+// #6827: DeepSeek refused this MCP tool's pattern as "not a regex".
+// The range excludes lone surrogates, not newlines or non-BMP characters.
+func TestDeepSeekScalarPattern(t *testing.T) {
+	body := []byte(`{"tools":[{"type":"function","function":{"name":"mcp__rea__binary_session","parameters":{"type":"object","properties":{
+		"path":{"type":"string","pattern":"^[^\\uD800-\\uDFFF]*$","default":{"pattern":"^[^\\uD800-\\uDFFF]*$"}},
+		"positive":{"pattern":"^[\\uD800-\\uDFFF]*$"},
+		"escaped":{"pattern":"^[^\\\\uD800-\\\\uDFFF]*$"},
+		"other":{"pattern":"^[^\\uD800-\\uDFFF/]*$"}
+	}}}}],"messages":[{"role":"user","content":"^[^\\uD800-\\uDFFF]*$"}]}`)
+	p := provider.Provider{Chat: "https://api.deepseek.com/v1"}
+	out := deepseekToolPatterns(p, provider.Chat, body)
+	want := bytes.Replace(body, []byte(`^[^\\uD800-\\uDFFF]*$`), []byte(`^[\\u0000-\\uD7FF\\uE000-\\u{10FFFF}]*$`), 1)
+	if !bytes.Equal(out, want) {
+		t.Fatalf("only the scalar pattern should be rewritten: %s", out)
+	}
+	if got := deepseekToolPatterns(provider.Provider{Preset: "openai"}, provider.Chat, body); !bytes.Equal(got, body) {
+		t.Fatal("another provider's pattern changed")
+	}
+	pattern := topGet(out, "tools").Get("0.function.parameters.properties.path.pattern").String()
+	re, err := regexp2.Compile(pattern, regexp2.ECMAScript|regexp2.Unicode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pass runes directly: encoding a surrogate as UTF-8 would replace it.
+	for _, r := range []rune{0, '\n', 'a', '中', 0xD7FF, 0xD800, 0xDFFF, 0xE000, '🍉', 0x10FFFF} {
+		ok, err := re.MatchRunes([]rune{r})
+		if err != nil || ok != (r < 0xD800 || r > 0xDFFF) {
+			t.Errorf("U+%04X: matched %v, err %v", r, ok, err)
+		}
 	}
 }

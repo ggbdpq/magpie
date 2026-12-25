@@ -10,9 +10,8 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-// deepseekToolPatterns normalizes the ECMAScript null escape \0 in tool schemas
-// to the Unicode escape \u0000. DeepSeek's schema validator rejects \0 with:
-// "Invalid schema for function ... is not a 'regex'".
+// deepseekToolPatterns rewrites two ECMAScript patterns DeepSeek rejects
+// as "not a regex": the null escape \0 and a check for lone surrogates.
 //
 // To avoid re-encoding the entire payload or tool array (which reorders keys,
 // escapes <, > and &, and breaks prompt caching), it finds only the offending
@@ -22,10 +21,18 @@ func deepseekToolPatterns(p provider.Provider, to provider.Protocol, body []byte
 	if p.VendorPreset() != "deepseek" && provider.HostOf(p.Base(to)) != "api.deepseek.com" && p.VendorHost() != "api.deepseek.com" {
 		return body
 	}
-	if !bodyHas(body, `\\0`) {
+	if !bodyHas(body, `\\0`) && !bodyHas(body, `\\uD800-\\uDFFF`) {
 		return body
 	}
-	return toolPatterns(body, unicodeNullEscape)
+	return toolPatterns(body, func(pattern string) string {
+		// #6827: a Unicode scalar cannot be a surrogate. Spell out
+		// both ranges the class admits, including newlines and the
+		// characters above U+FFFF, without naming a surrogate.
+		if pattern == `^[^\uD800-\uDFFF]*$` {
+			return `^[\u0000-\uD7FF\uE000-\u{10FFFF}]*$`
+		}
+		return unicodeNullEscape(pattern)
+	})
 }
 
 // toolPatterns is body with fix applied to every "pattern" of its tools'

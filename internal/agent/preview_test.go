@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/proc"
 )
 
 // The lines Disconnect puts back, as the disconnect dialog shows them: a
@@ -118,5 +121,36 @@ func TestDryRunKnowsTheAskersProviders(t *testing.T) {
 	_ = DryRun("no-such-agent")
 	if !isMagpie("elsewhere/gpt-x") || isMagpie("third/gpt-x") || isMagpie("elsewhere") {
 		t.Fatalf("held %v", dryProviders)
+	}
+}
+
+// A shim on PATH can start mise under the copy's home. A preview cut
+// short there must not mark an intact tool in the user's home incomplete
+// (#5525).
+func TestPreviewKeepsMiseStatePrivate(t *testing.T) {
+	home, tmp, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("MISE_DATA_DIR", filepath.Join(home, "tools"))
+	t.Setenv("MISE_STATE_DIR", filepath.Join(outside, "state"))
+	t.Setenv("MISE_CACHE_DIR", filepath.Join(outside, "cache"))
+	t.Setenv("MISE_AUTO_INSTALL", "true")
+	if runtime.GOOS == "windows" {
+		t.Setenv("mise_state_dir", outside)
+	}
+	cmd := proc.Command(os.Args[0], DryRunArg, "codex")
+	cmd.Env = previewEnv(home, tmp)
+	got := map[string]string{}
+	for _, kv := range cmd.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = v
+	}
+	for k, want := range map[string]string{
+		"MISE_DATA_DIR":     filepath.Join(tmp, "tools"),
+		"MISE_STATE_DIR":    filepath.Join(tmp, ".mise-state"),
+		"MISE_CACHE_DIR":    filepath.Join(tmp, ".mise-cache"),
+		"MISE_AUTO_INSTALL": "false",
+	} {
+		if got[k] != want {
+			t.Errorf("preview %s = %q, want %q", k, got[k], want)
+		}
 	}
 }

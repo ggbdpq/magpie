@@ -428,6 +428,14 @@ func previewEnv(home, tmp string) []string {
 			out = append(out, k+"="+filepath.Join(tmp, r))
 		}
 	}
+	// A shim on PATH can ask mise to install a tool the copy lacks.
+	// A preview cut short must not mark the user's tool incomplete
+	// (#5525). mise keeps the markers in state and moves older ones
+	// from the cache. The last value in cmd.Env wins even when the
+	// inherited name is in another case on Windows.
+	out = append(out, "MISE_AUTO_INSTALL=false",
+		"MISE_STATE_DIR="+filepath.Join(tmp, ".mise-state"),
+		"MISE_CACHE_DIR="+filepath.Join(tmp, ".mise-cache"))
 	// The test binary recognizes this marker and keeps the fixture HOME
 	// instead of creating a second isolated home. Production binaries ignore
 	// the variable.

@@ -1,7 +1,7 @@
 package usage
 
 // A gateway row's line carries a few facts beside its Record (#6060,
-// LoneFireBlossom's dashboard): whether the vendor's 200 said no usage,
+// LoneFireBlossom's dashboard): usage or input the vendor didn't count,
 // the effort the request asked before magpie translated it, the vendor's
 // own HTTP status, and whether the request asked a stream. They are
 // written after the Record's fields on the same line, and only when
@@ -41,6 +41,9 @@ type Extra struct {
 	// counted no tokens at all, so the row's 0 in and 0 out mean unknown,
 	// not nothing, as CacheUnknown does of the cache
 	UsageUnknown bool `json:"usage_unknown,omitempty"`
+	// InputUnreported: a Messages stream counted output but gave no
+	// prompt count. Its zero input and cache counts are not estimates.
+	InputUnreported bool `json:"input_unreported,omitempty"`
 	// AskedEffort is the reasoning effort the request asked for, as the
 	// agent sent it; the Record's Effort is the level that went, once
 	// translated for the model (the Routing page's asked_effort's name)
@@ -158,7 +161,7 @@ var extras struct {
 }
 
 // extraMarks are the keys a line with an Extra has one of: a line with
-// none is not parsed.
+// none is not parsed. InputUnreported always has request_type stream.
 var extraMarks = [][]byte{[]byte(`"request_type":"`), []byte(`"usage_unknown":true`), []byte(`"upstream_status":`), []byte(`"asked_effort":"`), []byte(`"via_id":"`)}
 
 // extraKey is a row's key in the index: what the line says and the
@@ -178,7 +181,8 @@ func extraKey(t time.Time, route int64, kind, operation string) uint64 {
 }
 
 // The packed Extra: bit 0 UsageUnknown, bits 1-2 RequestType (1 stream,
-// 2 sync), bits 3-12 UpstreamStatus (0 past 1023), bits 13-31 AskedEffort
+// 2 sync, 3 stream with InputUnreported), bits 3-12 UpstreamStatus
+// (0 past 1023), bits 13-31 AskedEffort
 // (an index into extras.efforts, 0 for none).
 const maxExtraEfforts = 1<<19 - 1
 
@@ -190,6 +194,9 @@ func packExtra(x Extra) uint32 {
 	switch x.RequestType {
 	case RequestStream:
 		v |= 1 << 1
+		if x.InputUnreported {
+			v |= 2 << 1
+		}
 	case RequestSync:
 		v |= 2 << 1
 	}
@@ -211,8 +218,9 @@ func packExtra(x Extra) uint32 {
 func unpackExtra(v uint32) Extra {
 	x := Extra{UsageUnknown: v&1 != 0, UpstreamStatus: int(v>>3) & 1023}
 	switch (v >> 1) & 3 {
-	case 1:
+	case 1, 3:
 		x.RequestType = RequestStream
+		x.InputUnreported = v&4 != 0
 	case 2:
 		x.RequestType = RequestSync
 	}

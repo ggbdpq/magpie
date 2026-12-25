@@ -782,6 +782,9 @@ type Usage struct {
 	// cacheUnknown: the reply said its vendor counts no cache tokens
 	// (a plugin's magpie_cache_unknown), so a CacheRead of 0 is not a miss
 	cacheUnknown bool
+	// inputUnreported: a relayed Messages stream counted only output.
+	// For the request log alone, never a count to tell or bill.
+	inputUnreported bool
 	// marked: it is told to another magpie, with Estimated and
 	// cacheUnknown said (Request.marked)
 	marked bool
@@ -979,6 +982,7 @@ func (u *Usage) add(v Usage) {
 	}
 	u.cacheCreationReported = u.cacheCreationReported || v.cacheCreationReported
 	u.cacheUnknown = u.cacheUnknown || v.cacheUnknown
+	u.inputUnreported = u.inputUnreported || v.inputUnreported
 	u.searches = max(u.searches, v.searches)
 	if v.Reasoning > 0 {
 		u.Reasoning = v.Reasoning

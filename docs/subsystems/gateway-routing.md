@@ -3679,6 +3679,12 @@ told its own calls and limit alone:
 | `GET`/`POST /v1/magpie/update-push[?check=1]` | an update another magpie pushes here: what this magpie installs from, the release checked, then its file put in (`update_push.go`, above); the owner's, as `/v1/magpie/update` is. `TestPushNeedsAFullKey` |
 | `/v1/magpie/admin/…` | the management API: the app's provider, account, gateway-key, account-group and routing-group handlers for a key with `Key.Admin`, and the Library's instructions and skills (`library/…`) for a key with `Key.Library`, below |
 
+For a relayed Messages stream, [sniff.go](../../internal/gateway/sniff.go)
+keeps a missing prompt count apart from a reported zero (#10248,
+`TestMessagesInputUnreported`). Only the request log's
+[Extra](../../internal/usage/extra.go) tells `input_unreported`
+([reference](../reference.md)); pricing and the reply are unchanged.
+
 ### The management API
 
 `/v1/magpie/admin/` (ljayic on X) serves the GUI's own `/api` handlers to a

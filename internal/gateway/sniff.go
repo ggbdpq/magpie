@@ -43,6 +43,9 @@ type usageSniffer struct {
 	// ended: the stream's last event went by (message_stop, [DONE],
 	// response.completed …) or an error that ends it
 	ended bool
+	// deltaInput: a Messages delta explicitly counted input, even as
+	// zero. A zero at message_start alone can be a placeholder (#10248).
+	deltaInput bool
 	// failed: what an explicit error event said; a terminal event can end
 	// the stream successfully or with a failure despite its HTTP 200.
 	failed string
@@ -454,11 +457,30 @@ func (s *usageSniffer) parse(b []byte) {
 				// a message_delta that counts the prompt counts it in
 				// place of message_start's, an estimate there included
 				// (deltaCountsPrompt)
-				u.restart = s.sse && v.Type == "message_delta" && deltaCountsPrompt(b, *v.Usage)
+				delta := s.sse && v.Type == "message_delta"
+				u.restart = delta && deltaCountsPrompt(b, *v.Usage)
 				s.u.add(u)
+				if delta && s.u.prompt() == 0 && !s.deltaInput {
+					s.deltaInput = deltaNamesInput(b)
+				}
 			}
 		}
 	}
+}
+
+// deltaNamesInput is for a Messages stream with no prompt tokens to its
+// name. Unlike deltaCountsPrompt, it accepts a count of zero. A null
+// says nothing (numberedUsage), as does an absent field.
+func deltaNamesInput(b []byte) bool {
+	raw, _, _ := topMember(b, "usage")
+	for _, key := range usageCounts {
+		if key != "output_tokens" {
+			if n, ok, _ := topMember(raw, key); ok && !isJSONNull(n) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sniffOnce is one event of a stream, decoded once for both reads of it
@@ -753,6 +775,8 @@ func (s *usageSniffer) usage() Usage {
 		s.buf = nil
 	}
 	u := s.u
+	u.inputUnreported = s.proto == provider.Anthropic && s.sse && s.ended && s.failed == "" &&
+		u.Output > 0 && u.prompt() == 0 && !s.deltaInput
 	u.Served = cmp.Or(s.servedHead, s.served)
 	u.searches = s.found.count()
 	return u

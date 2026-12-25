@@ -46,7 +46,11 @@ func advisorRows(rec usage.Record, u Usage) []usage.Record {
 // appendAdvised writes rec, with what it tells beside it (rowExtra), then
 // the rows of the advisor calls u says its reply made (advisorRows).
 func appendAdvised(r *http.Request, rec usage.Record, u Usage) {
-	appendUsageWith(r, rec, rowExtra(r, rec))
+	x := rowExtra(r, rec)
+	x.InputUnreported = u.inputUnreported && x.RequestType == usage.RequestStream && rec.Endpoint == "/v1/messages" &&
+		rec.Status >= 200 && rec.Status < 300 && rec.Error == "" && rec.UpBytes > 0 && rec.Output > 0 &&
+		rec.Input+rec.CacheRead+rec.CacheWrite == 0
+	appendUsageWith(r, rec, x)
 	for _, a := range advisorRows(rec, u) {
 		appendUsage(r, a)
 	}

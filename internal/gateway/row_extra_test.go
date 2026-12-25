@@ -174,3 +174,60 @@ func TestLedgerTellsTheLastTrysStatus(t *testing.T) {
 		t.Fatalf("the request's row: %v", line)
 	}
 }
+
+// A Messages relay that says 0 at the start and only counts output at
+// the end (#10248). The request log can tell a missing count from zero
+// even after a trip through the Usage API's index. Neither is estimated.
+func TestMessagesInputUnreported(t *testing.T) {
+	for _, c := range []struct {
+		name, start, delta string
+		missing            bool
+		in, read, write    int
+	}{
+		{"start placeholder", `"input_tokens":0,"output_tokens":0`, "", true, 0, 0, 0},
+		{"absent", `"output_tokens":0`, "", true, 0, 0, 0},
+		{"null", `"input_tokens":0`, `,"input_tokens":null,"cache_read_input_tokens":null`, true, 0, 0, 0},
+		{"final cache zero", `"input_tokens":0`, `,"cache_read_input_tokens":0`, false, 0, 0, 0},
+		{"final zero", `"input_tokens":0`, `,"input_tokens":0`, false, 0, 0, 0},
+		{"count at start", `"input_tokens":31`, "", false, 31, 0, 0},
+		{"count at end", `"input_tokens":0`, `,"input_tokens":31`, false, 31, 0, 0},
+		{"read", `"cache_read_input_tokens":31`, "", false, 0, 31, 0},
+		{"write", `"input_tokens":0`, `,"cache_creation_input_tokens":31`, false, 0, 0, 31},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reply := strings.Replace(anthropicSSE("ok"), `"input_tokens":9,"output_tokens":1`, c.start, 1)
+			reply = strings.Replace(reply, `"output_tokens":40`, `"output_tokens":32`+c.delta, 1)
+			setup(t, provider.Anthropic, &fake{reply: reply})
+			code, body := post(t, "/v1/messages", `{"model":"m1","messages":[{"role":"user","content":"hi"}],"max_tokens":64,"stream":true}`)
+			if code != 200 || !strings.Contains(body, `"output_tokens":32`) || strings.Contains(body, "input_unreported") {
+				t.Fatalf("reply: %d %s", code, body)
+			}
+			wantBooked(t, c.in, c.read, c.write, 32)
+			line, err := os.ReadFile(usage.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logged map[string]any
+			if err := json.Unmarshal(line, &logged); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("GET", "/v1/magpie/usage/requests?period=all", nil)
+			r.RemoteAddr = "127.0.0.1:5000"
+			rec := httptest.NewRecorder()
+			lanGuard(New().Handler()).ServeHTTP(rec, r)
+			var page struct{ Rows []map[string]any }
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Rows) != 1 {
+				t.Fatalf("requests: %d %s", rec.Code, rec.Body.String())
+			}
+			for where, row := range map[string]map[string]any{"log": logged, "requests": page.Rows[0]} {
+				up, _ := row["up_bytes"].(float64)
+				if up <= 0 || row["in"] != float64(c.in) || row["out"] != float64(32) || row["request_type"] != "stream" || row["usage_unknown"] != nil {
+					t.Fatalf("%s: %v", where, row)
+				}
+				if got, present := row["input_unreported"]; present != c.missing || present && got != true {
+					t.Errorf("%s: input_unreported = %v, want present = %t", where, got, c.missing)
+				}
+			}
+		})
+	}
+}

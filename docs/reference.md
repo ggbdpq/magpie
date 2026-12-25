@@ -4109,7 +4109,7 @@ curl -N 'http://127.0.0.1:3425/v1/magpie/usage/requests?cursor=now' \
   deleted ids, and a cursor given to another key is refused. `client_ip`
   is left out, as in the offset mode.
 
-A row of a call the gateway served may tell four more things, in both
+A row of a call the gateway served may tell more, in both
 modes and in `usage.jsonl` (LoneFireBlossom on Discord, #6060). Each is
 left out when it has nothing to say, and rows written before they came
 have none of them:
@@ -4119,6 +4119,11 @@ have none of them:
   usage event). Its `in`, `out` and cache figures are 0 because nobody
   counted them, not because the call was free; the Requests page shows
   them as a dash.
+- `input_unreported: true` (#10248): a streamed `/v1/messages` call sent a
+  body and the relayed reply finished with output tokens but no input
+  count. A zero at `message_start` alone can be a placeholder; a zero on
+  `message_delta` counts as reported. The output is known. Input and
+  cache stay zero, not an estimate of what the call cost.
 - `asked_effort`: the reasoning effort the request's body asked for, in its
   API's words (`reasoning_effort`, `reasoning.effort`, Anthropic's
   `output_config` effort or thinking budget as the nearest level), before a

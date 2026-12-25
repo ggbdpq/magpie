@@ -70,3 +70,54 @@ func TestResponsesStartOutputList(t *testing.T) {
 		t.Fatalf("no start events:\n%s", body)
 	}
 }
+
+// Muse Code offers one choice per variant, each asking for that level as
+// reasoningEffort (azarashi11037's Muse Ember list, #9668).
+func TestMuseEffortVariants(t *testing.T) {
+	fresh(t)
+	writeCatalog(t, `{"meta":{"models":{"muse-ember-1.1":{"id":"muse-ember-1.1","reasoning":true,
+		"reasoning_options":[{"type":"effort","values":["minimal","low","medium","high","xhigh","max"]}]}}}}`)
+	if err := provider.Save(provider.Provider{ID: "meta", Name: "Meta", Catalog: "meta", Key: "k",
+		Responses: "http://127.0.0.1:1/v1", Models: []string{"muse-ember-1.1"}}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "meta/muse-ember-1.1"
+	gw := New().Handler()
+	check := func(want ...string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/muse-code/models", nil)
+		req.Header.Set("User-Agent", "muse-build/1.4.28")
+		gw.ServeHTTP(rec, req)
+		var got struct {
+			Data []struct {
+				ID       string
+				Metadata map[string]struct {
+					Variants map[string]map[string]string
+				}
+			}
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Data) != 1 || got.Data[0].ID != id {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		variants := got.Data[0].Metadata["muse-code"].Variants
+		if variants == nil || len(variants) != len(want) {
+			t.Errorf("Muse variants %v, want %v", variants, want)
+			return
+		}
+		for _, level := range want {
+			if variants[level]["reasoningEffort"] != level {
+				t.Errorf("Muse variant %s: %v", level, variants[level])
+			}
+		}
+	}
+	check("minimal", "low", "medium", "high", "xhigh", "max")
+	if err := provider.SetModelEfforts(id, []string{"low", "xhigh"}); err != nil {
+		t.Fatal(err)
+	}
+	check("low", "xhigh")
+	if err := provider.SetModelReasonless(id, true); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

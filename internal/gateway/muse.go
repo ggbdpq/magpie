@@ -22,6 +22,9 @@ const (
 // list of none it refuses). The ids are the catalog's, which Muse sends back
 // as the model it asks /v1/responses for.
 func (s *Server) museModels(w http.ResponseWriter, r *http.Request) {
+	type variant struct {
+		Effort string `json:"reasoningEffort"`
+	}
 	shown := catalogFor(r)
 	labels := provider.LabelsFor(agentOf(r), shown)
 	data := []map[string]any{}
@@ -30,10 +33,14 @@ func (s *Server) museModels(w http.ResponseWriter, r *http.Request) {
 		if e.Images {
 			input = append(input, "image")
 		}
+		variants := make(map[string]variant, len(e.Efforts))
+		for _, level := range e.Efforts {
+			variants[level] = variant{Effort: level}
+		}
 		meta := map[string]any{"name": labels[i], "family": e.Provider.ID, "is_hidden": false,
 			"attachment": e.Images, "reasoning": len(e.Efforts) > 0, "temperature": false, "tool_call": true,
 			"modalities": map[string]any{"input": input, "output": []string{"text"}},
-			"options":    map[string]any{"include": []string{}}, "variants": map[string]any{},
+			"options":    map[string]any{"include": []string{}}, "variants": variants,
 			"description": provider.ViaNote(e, labels[i])}
 		// the window and the most a reply may hold: Muse hides a model
 		// whose limit lacks either, and without a limit asks for replies

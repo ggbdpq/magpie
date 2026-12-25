@@ -9911,6 +9911,10 @@ function drawEditor(p, presetID) {
     ed.append(...field(t("Name"), name));
     if (p) idField();
 
+    // A detected URL belongs to the API that answered, not to the next
+    // empty tab visited before Save (#11072). Keep it across redraws of
+    // this draft; typing a different URL still lets that one move.
+    const detected = draft.detectedURLs ??= new Map();
     // the base URL is the chosen protocol's; Responses alone where only it serves (#73)
     const seg = el("div", "segs base-apis");
     for (const [v, hint] of [["openai", "…/v1 — chat completions, and responses when the vendor has it"], ["responses", "…/v1 — for a vendor that serves only the Responses API, not chat completions"], ["anthropic", "the root URL, what ANTHROPIC_BASE_URL would take"], ["gemini", "…/v1beta — Google's Gemini API (generateContent), or one that answers as it does; the key goes in x-goog-api-key"], ["decide", "a decision API's root, POST …/systemone under it: its models are a routing group's classifier, never an agent's"]]) {
@@ -9921,7 +9925,7 @@ function drawEditor(p, presetID) {
         // each protocol keeps its own URL (#105, #73, #1231)
         const from = apiField[draft.api], to = apiField[v];
         carried = null;
-        if (!draft[to] && draft[from] && draft[from] !== (p?.[from] || "")) {
+        if (!draft[to] && draft[from] && draft[from] !== (p?.[from] || "") && draft[from] !== detected.get(from)) {
           carried = { from, value: draft[from] };
           draft[to] = respellURL(draft[from], v);
           draft[from] = p?.[from] || "";
@@ -9959,8 +9963,10 @@ function drawEditor(p, presetID) {
     const useDetected = (rs) => {
       carried = null;
       for (const x of rs) {
-        if (x.ok) draft[x.protocol] = x.base;
-        else if ((x.status === 404 || x.status === 405) && (draft[x.protocol] || "").trim().replace(/\/+$/, "") === x.base) draft[x.protocol] = "";
+        if (x.ok) {
+          draft[x.protocol] = x.base;
+          detected.set(x.protocol, x.base);
+        } else if ((x.status === 404 || x.status === 405) && (draft[x.protocol] || "").trim().replace(/\/+$/, "") === x.base) draft[x.protocol] = "";
       }
       const v = draft[apiField[draft.api]] ? draft.api : ["openai", "responses", "anthropic", "gemini", "decide"].find((a) => draft[apiField[a]]);
       showApi(v || draft.api);

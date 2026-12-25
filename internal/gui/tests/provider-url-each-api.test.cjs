@@ -28,6 +28,12 @@ function serve(lang, posts) {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [] });
+    if (url.pathname === "/api/provider/detect") return json({ results: [
+      { protocol: "chat", ok: true, status: 200, ms: 1, base: ROOT + "/v1" },
+      { protocol: "responses", ok: true, status: 200, ms: 1, base: ROOT + "/v1" },
+      { protocol: "anthropic", ok: false, status: 404, ms: 1, base: ROOT, error: "Not Found" },
+      { protocol: "gemini", ok: true, status: 200, ms: 1, base: ROOT + "/v1beta" },
+    ] });
     if (url.pathname.startsWith("/api/provider/")) {
       posts.push({ path: url.pathname, body: route.request().postDataJSON() });
       return json(providers);
@@ -107,6 +113,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       body = await sent(3);
       assert.equal(body.chat, ROOT + "/v2");
       assert.equal(body.anthropic, ROOT + "/claude");
+
+      // #11072: an API that didn't answer doesn't take the URL of one
+      // that did, even if the tabs are visited both ways before Save.
+      await page.goto("http://magpie.test/?view=providers");
+      await page.locator('#providers .row[data-id="plain"]').click();
+      await ed.getByRole("button", { name: zh ? "检测协议" : "Detect APIs", exact: true }).click();
+      await ed.getByRole("button", { name: zh ? "使用检测结果" : "Use these", exact: true }).click();
+      for (const v of ["responses", "anthropic", "gemini", "anthropic", "responses", "openai", "responses", "anthropic", "gemini"]) await api(v);
+      await press(L.save);
+      body = await sent(4);
+      assert.equal(body.responses, ROOT + "/v1", "Responses lost its detected URL");
+      assert.equal(body.anthropic || "", "", "the API that returned 404 picked up a URL");
+      assert.equal(body.gemini, ROOT + "/v1beta");
       assert.deepEqual(errors, []);
     });
   }

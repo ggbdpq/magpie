@@ -35,6 +35,130 @@ func listedIDs(t *testing.T, r *http.Request) []string {
 	return ids
 }
 
+// #11510: Gemini's names keep "models/", but the ids following it are
+// the ones /v1/models offers this caller, including under Only.
+func TestGeminiBareModelIDs(t *testing.T) {
+	fresh(t)
+	for _, p := range []provider.Provider{
+		{ID: "a", Name: "A", Key: "k", Models: []string{"gemini-helium"}},
+		{ID: "b", Name: "B", Key: "k", Models: []string{"gemini-helium", "gemini-4-neon"}},
+	} {
+		up := httptest.NewServer(&fake{t: t, ctype: "application/json", reply: `{"id":"r","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`})
+		t.Cleanup(up.Close)
+		p.Chat = up.URL + "/v1"
+		if err := provider.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := provider.SaveGroup(provider.Group{ID: "fast", Name: "Fast", Note: "first choice", Members: []string{"b/gemini-4-neon"}}); err != nil {
+		t.Fatal(err)
+	}
+	keys, secrets := newCaller(t, "Held")
+	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"b/*"}}); err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ Name, DisplayName, Description string }
+	list := func(key string, magpie bool) map[string]row {
+		t.Helper()
+		get := func(path string) *http.Request {
+			r := httptest.NewRequest("GET", path, nil)
+			r.RemoteAddr = "127.0.0.1:1234"
+			if key != "" {
+				r.Header.Set("Authorization", "Bearer "+key)
+			}
+			if magpie {
+				r.Header.Set(provider.DrawersHeader, "1")
+			}
+			return r
+		}
+		rec := httptest.NewRecorder()
+		New().Handler().ServeHTTP(rec, get("/v1beta/models"))
+		var out struct{ Models []row }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		rows := map[string]row{}
+		var got []string
+		for _, m := range out.Models {
+			id, ok := strings.CutPrefix(m.Name, "models/")
+			if !ok {
+				t.Fatalf("Gemini name %q", m.Name)
+			}
+			got = append(got, id)
+			rows[id] = m
+		}
+		if want := listedIDs(t, get("/v1/models")); !slices.Equal(got, want) {
+			t.Errorf("Gemini listed %v, want %v", got, want)
+		}
+		return rows
+	}
+	before := list("", false)
+	for _, only := range []bool{false, true} {
+		if err := provider.SetBareIDs(true, only); err != nil {
+			t.Fatal(err)
+		}
+		rows := list("", false)
+		if m, g := rows["fast"], before["group/fast"]; m.DisplayName != g.DisplayName || m.Description != g.Description || !strings.Contains(m.Description, "first choice") {
+			t.Errorf("Only %v: fast = %+v, group/fast was %+v", only, m, g)
+		}
+		list(secrets[0], false)
+		list("", true)
+		list(TokenFor("cindy"), false)
+	}
+	for id, by := range map[string]string{"gemini-helium": "a", "fast": "b", "b/gemini-helium": "b"} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/v1beta/models/"+id+":generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+		New().Handler().ServeHTTP(rec, r)
+		if rec.Code != 200 || rec.Header().Get("X-Magpie-Provider") != by {
+			t.Fatalf("%s: %d from %q, want %s: %s", id, rec.Code, rec.Header().Get("X-Magpie-Provider"), by, rec.Body)
+		}
+	}
+}
+
+// Only must leave the remote model's full name when the short one
+// would name a local group that doesn't exist (#9589).
+func TestGeminiBareRemoteGroup(t *testing.T) {
+	fresh(t)
+	up := httptest.NewServer(&fake{t: t, reply: sse(
+		`data: {"id":"r","choices":[{"index":0,"delta":{"content":"hi"}}]}`,
+		`data: {"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		"data: [DONE]")})
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "r", Name: "Remote", Preset: provider.RemoteMagpiePreset, Key: "k", Chat: up.URL + "/v1", Models: []string{"group/low"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetBareIDs(true, true); err != nil {
+		t.Fatal(err)
+	}
+	h := New().Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1beta/models", nil))
+	var out struct{ Models []struct{ Name string } }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Models) != 1 {
+		t.Fatalf("Gemini list: %d %s", rec.Code, rec.Body)
+	}
+	name := out.Models[0].Name
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1beta/"+name+":generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)))
+	if rec.Code != 200 {
+		t.Fatalf("listed %s: %d %s", name, rec.Code, rec.Body)
+	}
+
+	// The key is given the remote model but not the local group,
+	// even when the group's first member is that very model.
+	if err := provider.SaveGroup(provider.Group{ID: "low", Name: "Low", Members: []string{"r/group/low"}}); err != nil {
+		t.Fatal(err)
+	}
+	keys, secrets := newCaller(t, "Held")
+	if _, err := access.Update("models-key", access.Change{Key: keys[0].ID, Models: []string{"r/*"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec = keyDo(h, secrets[0], "GET", "/v1beta/models", "")
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Models) != 1 || out.Models[0].Name != "models/r/group/low" {
+		t.Fatalf("held key's Gemini list: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // love1sbug on X, moving from CLIProxyAPI: the old clients ask for
 // gpt-5.6-sol and pick from /v1/models, and magpie listed only
 // codex/gpt-5.6-sol, whatever Names in agents' lists said. With Model ids

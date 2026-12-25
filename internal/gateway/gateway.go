@@ -3694,11 +3694,38 @@ func (s *Server) geminiCount(w http.ResponseWriter, model string, body []byte) {
 }
 
 func (s *Server) geminiModels(w http.ResponseWriter, r *http.Request) {
+	shown := catalogFor(r)
+	var bares []provider.Bare
+	if r.Header.Get(provider.DrawersHeader) == "" && provider.BareModelIDs() {
+		// A remote's r/group/low is a model here. Its short form
+		// names a local group (#9589), even one this caller isn't
+		// given. Keep the model under its full id.
+		bares = slices.DeleteFunc(provider.BareEntries(shown), func(b provider.Bare) bool {
+			return provider.IsGroupRef(b.ID)
+		})
+	}
 	models := []map[string]any{}
-	for _, e := range catalogFor(r) {
-		// its description what its name doesn't say (#8645), not the
-		// name again
-		models = append(models, geminiModel(e.ID, e.Name, provider.ViaNote(e, e.Name)))
+	add := func(e provider.Entry, id string) {
+		// Only the id changes: the name and description (#8645)
+		// are those of the entry a request for it reaches.
+		models = append(models, geminiModel(cmp.Or(id, e.ID), e.Name, provider.ViaNote(e, e.Name)))
+	}
+	if len(bares) > 0 && provider.BareOnly() {
+		at, ids := provider.OnlyBare(shown, bares)
+		keepGroups := agentOf(r) == "cindy" // as in listModels
+		for i, j := range at {
+			if keepGroups && shown[j].Group != "" {
+				ids[i] = ""
+			}
+			add(shown[j], ids[i])
+		}
+	} else {
+		for _, e := range shown {
+			add(e, "")
+		}
+		for _, b := range bares {
+			add(shown[b.Of], b.ID)
+		}
 	}
 	writeJSON(w, 200, map[string]any{"models": models})
 }

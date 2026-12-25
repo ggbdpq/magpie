@@ -6485,6 +6485,11 @@ the row of the entry that id reaches, with its label, under the bare id.
   among one maker's models and none read as a group (jnetuuuuu on X).
   `TestCindyGroupsKeepTheirIDsUnderOnly` in
   [`cindy_groups_test.go`](../../internal/gateway/cindy_groups_test.go).
+- Gemini's `GET /v1beta/models` keeps `models/` before each id and the
+  target's name and description. It applies the same settings to the
+  caller's catalog (#11510, `TestGeminiBareModelIDs`). A remote model
+  like `r/group/low` keeps its qualified id when its short name would
+  not reach it (`TestGeminiBareRemoteGroup`).
 - Tests: `TestBareModelIDsReporterCase` (Codex `gpt-5.6-sol` listed bare and
   answered on Chat, Responses and Messages, the list unchanged when off),
   `TestBareModelIDsShared` (several providers, found groups on and off, a

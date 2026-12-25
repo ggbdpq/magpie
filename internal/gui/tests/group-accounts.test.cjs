@@ -27,7 +27,7 @@ const accounts = {
 };
 const groups = (members, held) => ({
   models, pools: [], accounts: held === false ? {} : accounts,
-  groups: [{ id: "work", name: "Work", members, routing: "order", ready: true, accounts: [],
+  groups: [{ id: "work", name: "Work", members, routing: "order", ready: true, accounts: Array.isArray(held) ? held : [],
     memberInfo: members.map((id) => ({ id, ready: true })) }],
 });
 
@@ -36,11 +36,13 @@ const words = {
   zh: { edit: "编辑", save: "保存", accounts: "账号", any: "任一账号", two: "2 个账号" },
   "zh-TW": { edit: "編輯", save: "儲存", accounts: "帳號", any: "任一帳號", two: "2 個帳號" },
   ja: { edit: "編集", save: "保存", accounts: "アカウント", any: "どのアカウントでも", two: "2 個のアカウント" },
+  ko: { edit: "편집", save: "저장", accounts: "계정", any: "모든 계정", two: "계정 2개" },
   de: { edit: "Bearbeiten", save: "Speichern", accounts: "Konten", any: "Jedes seiner Konten", two: "2 seiner Konten" },
 };
 
 function serve(lang, posts, members, held) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/codex", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
+  const data = groups(members, held);
   return async (r) => {
     const url = new URL(r.request().url());
     const json = (data) => r.fulfill({ json: data });
@@ -53,10 +55,14 @@ function serve(lang, posts, members, held) {
       return json({ mine: true, now: new Date().toISOString(), seq: 1, totals: { requests: 0, rerouted: 0, errors: 0 }, routes: [] });
     }
     if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [], routes: [] });
-    if (url.pathname === "/api/groups") return json(groups(members, held));
+    if (url.pathname === "/api/groups") return json(data);
     if (url.pathname.startsWith("/api/groups/")) {
-      posts.push({ path: url.pathname, body: JSON.parse(r.request().postData() || "{}") });
-      return json(groups(members, held));
+      if (url.pathname === "/api/groups/save") {
+        const body = JSON.parse(r.request().postData());
+        posts.push({ path: url.pathname, body });
+        data.groups[0].accounts = body.accounts;
+      }
+      return json(data);
     }
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -97,6 +103,58 @@ async function save(page, w) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const lang of ["en", "zh"]) {
+    const w = words[lang];
+    const missing = lang === "zh" ? "不可用" : "unavailable";
+    test(`${engine} ${lang}: remove one unavailable account and keep the other restrictions`, async (t) => {
+      const current = accounts.codex.map((a) => a.id);
+      const held = [...current, "codex/aaaaaaaaaa", "rl/bbbbbbbbbb"];
+      const { page, card, posts, errors } = await open(engine, lang, 1100, models.map((m) => m.id), held, t);
+      const edit = card.locator("button", { hasText: w.edit });
+      await edit.click();
+      const chip = page.locator(".rt-gacct").first();
+      const summary = await chip.textContent();
+      assert(summary.includes(w.two) && summary.includes(missing), summary);
+      assert((await chip.getAttribute("title")).includes("aaaaaaaaaa " + missing));
+      await chip.click();
+      const stale = option(page, "aaaaaaaaaa " + missing);
+      assert.equal(await stale.count(), 1);
+      assert.match(await stale.getAttribute("class"), /\bcur\b/);
+      assert((await stale.textContent()).includes(lang === "zh" ? "移除" : "Remove"));
+      await stale.click();
+      assert.equal(await chip.textContent(), w.two);
+      await save(page, w);
+      assert.deepEqual(posts.at(-1).body.accounts, [...current, "rl/bbbbbbbbbb"]);
+      await edit.click();
+      assert.equal(await chip.textContent(), w.two);
+      await chip.click();
+      assert.equal(await stale.count(), 0);
+      assert.equal(await page.locator("#pop #list li.cur").count(), 2);
+      assert.deepEqual(errors, []);
+    });
+
+    for (const model of models) {
+      test(`${engine} ${lang}: keep ${model.provider}'s last unavailable account until removed`, async (t) => {
+        const ref = model.provider + "/bbbbbbbbbb";
+        const { page, card, posts, errors } = await open(engine, lang, 420, [model.id], [ref, ref], t);
+        const edit = card.locator("button", { hasText: w.edit });
+        await edit.click();
+        await save(page, w);
+        assert.deepEqual(posts.at(-1).body.accounts, [ref]);
+        await edit.click();
+        const chip = page.locator(".rt-gacct");
+        assert((await chip.textContent()).includes(missing));
+        await chip.click();
+        await option(page, "bbbbbbbbbb " + missing).click();
+        if (accounts[model.provider]) assert.equal(await chip.textContent(), w.any);
+        else assert.equal(await chip.count(), 0);
+        await save(page, w);
+        assert.deepEqual(posts.at(-1).body.accounts, []);
+        assert.deepEqual(errors, []);
+      });
+    }
+  }
+
   for (const lang of Object.keys(words)) {
     for (const width of [1100, 420]) {
       const w = words[lang];

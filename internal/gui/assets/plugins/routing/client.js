@@ -14793,40 +14793,60 @@ function routingPage(part) {
     // group, so a task on it never spends the others (Group.Accounts, the
     // same rule as a gateway key's accounts). A provider left on all of
     // them uses each, as before; the section shows only for a member's
-    // provider with more than one account
+    // provider with a choice or an account the group still names
     const accLabel = el("label", "rt-gacc", t("Accounts")), accBox = el("div", "rt-gacc"), accList = el("div", "rt-gaccts");
     accBox.append(accList, el("div", "hint", t("Requests to this group's models spend only the accounts picked here. A provider left on any of its accounts uses them all.")));
     ed.append(accLabel, accBox);
     const accountsOf = (pid) => groups.accounts?.[pid] || [];
-    const accountPids = () => [...new Set(d.members.map((id) => modelOf(id)?.provider).filter((pid) => pid && accountsOf(pid).length))];
+    const accountPid = (id) => modelOf(id)?.provider || (!subOf(id) && id.split("/")[0]);
+    const accountPids = () => [...new Set(d.members.map(accountPid).filter(Boolean))];
+    const lower = (id) => id.toLowerCase();
+    // Like cleanGroupAccounts, keep a choice that no longer resolves
+    // until the user takes it out, even if the provider lists none.
+    const groupAccounts = () => {
+      const pids = new Set(accountPids().map(lower));
+      return [...firstBy(d.accounts, lower).values()].filter((a) => pids.has(lower(a.split("/")[0])));
+    };
     drawAccounts = () => {
-      const pids = accountPids();
-      accLabel.hidden = accBox.hidden = !pids.length;
+      const held = groupAccounts();
       accList.replaceChildren();
-      for (const pid of pids) {
-        const all = accountsOf(pid), on = d.accounts.filter((a) => a.startsWith(pid + "/"));
-        const nameOf = (a) => all.find((x) => x.id === a)?.name || a.slice(pid.length + 1);
+      for (const pid of accountPids()) {
+        const all = accountsOf(pid), on = held.filter((a) => lower(a).startsWith(lower(pid) + "/"));
+        if (!all.length && !on.length) continue;
+        const byID = firstBy(all, (a) => lower(a.id));
+        const missing = on.filter((a) => !byID.has(lower(a)));
+        const nameOf = (a) => byID.get(lower(a))?.name || t("{m} unavailable", { m: a.slice(pid.length + 1) });
         const pname = all[0]?.providerName || pid;
         const row = el("div", "fbrow");
-        const icon = d.members.find((id) => modelOf(id)?.provider === pid);
+        const icon = d.members.find((id) => accountPid(id) === pid);
         const n = el("span", "n");
         n.append(el("span", "", pname));
         row.append(memberIcon(icon), n, el("span", "grow"));
         const b = el("button", "rt-cond rt-fixed rt-gacct" + (on.length ? " on" : ""));
         b.type = "button";
         // in a span, so a long account name ellipsizes in the row
-        b.append(el("span", "", on.length === 1 ? nameOf(on[0]) : on.length ? t("{n} of its accounts", { n: on.length }) : t("Any of its accounts")));
+        const active = on.filter((a) => byID.has(lower(a)));
+        const labels = [];
+        if (active.length) labels.push(active.length === 1 ? nameOf(active[0]) : t("{n} of its accounts", { n: active.length }));
+        if (missing.length) labels.push(t("{m} unavailable", { m: missing.length }));
+        b.append(el("span", "", labels.join(" · ") || t("Any of its accounts")));
         b.title = on.length ? t("This group spends only {accounts} of {provider}", { accounts: on.map(nameOf).join(", "), provider: pname }) : t("This group may spend every account of {provider}", { provider: pname });
         b.setAttribute("aria-label", `${pname}: ${b.textContent}`);
+        const picked = (v) => d.accounts.some((x) => lower(x) === lower(v));
+        const toggle = (v) => {
+          if (!v) return;
+          d.accounts = picked(v) ? d.accounts.filter((x) => lower(x) !== lower(v)) : [...d.accounts, v];
+          draw(); // a member's account the group now leaves out says so
+        };
         b.onclick = (ev) => openPicker({ id: "", name: "", fields: [] }, { key: "account", label: "account", value: "", menu: true, multi: true,
-          options: all.map((a) => ({ value: a.id, label: a.name, note: planName(a.plan) || "" })), picked: (v) => d.accounts.includes(v), onPick: (v) => {
-            if (!v) return;
-            d.accounts = d.accounts.includes(v) ? d.accounts.filter((x) => x !== v) : [...d.accounts, v];
-            draw(); // a member's account the group now leaves out says so
-          } }, b, ev);
+          options: [
+            ...all.map((a) => ({ value: a.id, label: a.name, note: planName(a.plan) || "" })),
+            ...missing.map((v) => ({ value: v, label: nameOf(v), note: t("Remove"), run: () => toggle(v) })),
+          ], picked, onPick: toggle }, b, ev);
         row.append(b);
         accList.append(row);
       }
+      accLabel.hidden = accBox.hidden = !accList.childElementCount;
     };
     drawAccounts();
 
@@ -15034,7 +15054,7 @@ function routingPage(part) {
     const firstNow = () => (g && !g.auto && groups?.groups.find((x) => x.id === g.id)?.first) || "";
     const pinnedSince = () => gEdit?.pinnedOver !== undefined && gEdit.pinnedOver === d.members[0];
     const jumpTo = g && !g.auto ? (r) => jumpInGroup(g.id, planAccount(r), (r.kind !== "provider" && r.who ? whoOnly(r) : "") || r.name || r.provider) : null;
-    const gPlan = groupPlanBox(() => ({ id: idOf(), from: g?.id, pinnedSince: pinnedSince(), name: d.name.trim() || idOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", first: firstNow(), off: d.off.filter((x) => d.members.includes(x)), fast: d.fast.filter((x) => d.members.includes(x)), speed: d.speed, standard: d.standard, weights: Object.fromEntries(Object.entries(d.weights).filter(([x]) => d.members.includes(x))), accounts: d.accounts.filter((a) => accountPids().includes(a.slice(0, a.indexOf("/")))), rules: d.rules.filter((r) => r.pause && !bareRule(r) && !noAmount(r)).map(ruleOut) }), jumpTo, (res) => { planned = res; sayHint(); });
+    const gPlan = groupPlanBox(() => ({ id: idOf(), from: g?.id, pinnedSince: pinnedSince(), name: d.name.trim() || idOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", first: firstNow(), off: d.off.filter((x) => d.members.includes(x)), fast: d.fast.filter((x) => d.members.includes(x)), speed: d.speed, standard: d.standard, weights: Object.fromEntries(Object.entries(d.weights).filter(([x]) => d.members.includes(x))), accounts: groupAccounts(), rules: d.rules.filter((r) => r.pause && !bareRule(r) && !noAmount(r)).map(ruleOut) }), jumpTo, (res) => { planned = res; sayHint(); });
     planSoon = gPlan.soon;
     gPlanRefresh = gPlan.refresh;
     rw.append(routingSegs(withJS(GROUP_ROUTE_OPTS, d.routing).map(([id, n, js]) => [id, t(n), , js]), d.routing, (v) => { d.routing = v; sayHint(); drawFig(); draw(); drawRules(); drawSink(); drawWaitFull(); }), rHint, rFig, gPlan.box);
@@ -16448,7 +16468,7 @@ function routingPage(part) {
       if (own && !d.levels.length) return status(t("Pick a level to offer, or leave them to its models"), "warn");
       saveBtn.classList.add("busy");
       // refused, Add can be pressed again (busy, it takes no clicks)
-      groupAction("save", { id: idOf(), from: g?.id, pinnedSince: pinnedSince(), name: d.name.trim() || idOf(), note: (d.note || "").trim(), listedAs: listedOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", review: d.members.length > 1 && d.members.includes(d.review) ? d.review : "", affinity: d.affinity, noReroute: d.affinity === "strict" && !!d.noReroute, sink: d.sink === "sink" && sinkable(d.routing), noSink: d.sink === "", waitFull: !!d.waitFull, firstToken: d.firstToken || 0, patience: d.patience || 0, rules: cleanRules, effort: d.effort, classifier: d.rules.some((r) => r.intent) || d.effort === "auto" ? d.classifier : "", classifierMore: d.rules.some((r) => r.intent) || d.effort === "auto" ? d.classifierMore || [] : [], intentSure: d.intentSure ?? null, classifyPrompt: (d.classifyPrompt || "").trim(), classifyImage: !!d.classifyImage, context: d.context || 0, compact: d.compact || 0, output: d.output || 0, levels: own ? d.levels : [], family: g?.family || "", fast: d.fast.filter((x) => d.members.includes(x)), ultra: d.ultra.filter((x) => d.fast.includes(x) && d.members.includes(x)), speed: d.speed, standard: d.standard.filter((x) => d.members.includes(x) && !d.fast.includes(x)), off: d.off.filter((x) => d.members.includes(x)), weights: Object.fromEntries(Object.entries(d.weights).filter(([x]) => d.members.includes(x))), caps: Object.fromEntries(Object.entries(d.caps).filter(([x, n]) => d.members.includes(x) && n > 0)), effortMaps: Object.fromEntries(Object.entries(d.effortMaps).filter(([x, m]) => d.members.includes(x) && Object.keys(m).length)), groupEfforts: Object.fromEntries(Object.entries(d.groupEfforts).filter(([x, l]) => d.members.includes(x) && l)), accounts: d.accounts.filter((a) => accountPids().includes(a.slice(0, a.indexOf("/")))), keys: d.keys, redact: d.redact || (g || gEdit.masked ? "follow" : ""), unlists: !!d.unlists, template: d.template || "" }, t(g ? "{name} saved" : "{name} added", { name: d.name.trim() || idOf() }))
+      groupAction("save", { id: idOf(), from: g?.id, pinnedSince: pinnedSince(), name: d.name.trim() || idOf(), note: (d.note || "").trim(), listedAs: listedOf(), members: namedOf(d), placed: d.members, match: d.match, routing: d.routing, pick: d.pick || "", review: d.members.length > 1 && d.members.includes(d.review) ? d.review : "", affinity: d.affinity, noReroute: d.affinity === "strict" && !!d.noReroute, sink: d.sink === "sink" && sinkable(d.routing), noSink: d.sink === "", waitFull: !!d.waitFull, firstToken: d.firstToken || 0, patience: d.patience || 0, rules: cleanRules, effort: d.effort, classifier: d.rules.some((r) => r.intent) || d.effort === "auto" ? d.classifier : "", classifierMore: d.rules.some((r) => r.intent) || d.effort === "auto" ? d.classifierMore || [] : [], intentSure: d.intentSure ?? null, classifyPrompt: (d.classifyPrompt || "").trim(), classifyImage: !!d.classifyImage, context: d.context || 0, compact: d.compact || 0, output: d.output || 0, levels: own ? d.levels : [], family: g?.family || "", fast: d.fast.filter((x) => d.members.includes(x)), ultra: d.ultra.filter((x) => d.fast.includes(x) && d.members.includes(x)), speed: d.speed, standard: d.standard.filter((x) => d.members.includes(x) && !d.fast.includes(x)), off: d.off.filter((x) => d.members.includes(x)), weights: Object.fromEntries(Object.entries(d.weights).filter(([x]) => d.members.includes(x))), caps: Object.fromEntries(Object.entries(d.caps).filter(([x, n]) => d.members.includes(x) && n > 0)), effortMaps: Object.fromEntries(Object.entries(d.effortMaps).filter(([x, m]) => d.members.includes(x) && Object.keys(m).length)), groupEfforts: Object.fromEntries(Object.entries(d.groupEfforts).filter(([x, l]) => d.members.includes(x) && l)), accounts: groupAccounts(), keys: d.keys, redact: d.redact || (g || gEdit.masked ? "follow" : ""), unlists: !!d.unlists, template: d.template || "" }, t(g ? "{name} saved" : "{name} added", { name: d.name.trim() || idOf() }))
         .then(() => saveBtn.classList.remove("busy"));
     };
     // what goes wrong is said where it is seen, never a click that does nothing

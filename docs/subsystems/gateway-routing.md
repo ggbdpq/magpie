@@ -1571,7 +1571,11 @@ used only on the accounts it names, one it doesn't name on every account.
   (`/api/groups`' `accounts`, `groupAccounts` in
   [`groups.go`](../../internal/gui/groups.go)): "Any of its accounts" until
   some are ticked in its menu (`openPicker`, `multi`). Every save sends the
-  group's accounts, since a save replaces the group.
+  group's accounts, since a save replaces the group. Accounts the group
+  still names but the provider no longer lists are counted separately as
+  unavailable. The menu lets the user remove each one, even when none are
+  listed. Until then both the plan and the save keep those restrictions
+  (#5321, `group-accounts.test.cjs`).
 
 ### A member on one account of its own
 

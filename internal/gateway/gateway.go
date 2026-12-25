@@ -16657,18 +16657,21 @@ var paceWords = lazyre.New(`(?i)rate.?limit|per (minute|hour|day)|\bTP[MD]\b|ple
 func splitSent(sent int64, start, firstBegan, began time.Time, asked, queued int64, timing *TryNet) (own, retried, waited int64) {
 	retried = min(max(began.Sub(firstBegan).Milliseconds(), 0), sent)
 	waited = min(max(queued, 0), sent-retried)
+	// WroteRequest alone tells when the send ended, not when it began.
+	// Keep the known waits, but leave Own absent from both records (#6047).
+	if asked == 0 {
+		return 0, retried, waited
+	}
 	own = sent - retried - waited
-	if asked > 0 {
-		// before the first try, and in this one up to its going out
-		before := firstBegan.Sub(start) + time.Unix(0, asked).Sub(began)
-		own = min(max(before.Milliseconds()-waited, 0), own)
-		// asked is the last GetConn. Time from the first to the last
-		// includes the vendor's wait before a resend in this same try.
-		if timing != nil && timing.Before > 0 {
-			earlier := min(int64(timing.Before), own)
-			own -= earlier
-			retried += earlier
-		}
+	// before the first try, and in this one up to its going out
+	before := firstBegan.Sub(start) + time.Unix(0, asked).Sub(began)
+	own = min(max(before.Milliseconds()-waited, 0), own)
+	// asked is the last GetConn. Time from the first to the last
+	// includes the vendor's wait before a resend in this same try.
+	if timing != nil && timing.Before > 0 {
+		earlier := min(int64(timing.Before), own)
+		own -= earlier
+		retried += earlier
 	}
 	if own < 1 {
 		// under a ms, still known: a record with none has no split

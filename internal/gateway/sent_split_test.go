@@ -3,11 +3,13 @@ package gateway
 import (
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -64,6 +66,39 @@ func TestSentTellsMagpieFromEarlierTries(t *testing.T) {
 	}
 }
 
+// #6047: the body was written, but nothing told us when connecting began.
+// The time up to the write is known; how much was magpie's isn't.
+func TestSentWithoutGetConn(t *testing.T) {
+	fresh(t)
+	if err := provider.Save(provider.Provider{ID: "a", Name: "A", Key: "k", Models: []string{"m"}, Chat: "http://127.0.0.1:1/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return nil, err
+		}
+		// A measurable send, with only its end reported.
+		time.Sleep(10 * time.Millisecond)
+		httptrace.ContextClientTrace(r.Context()).WroteRequest(httptrace.WroteRequestInfo{})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(chatStreamOK)), Request: r}, nil
+	})
+	code, body := postTo(t, s, "/v1/responses", `{"model":"a/m","stream":true,"input":"hi"}`)
+	if code != 200 || !strings.Contains(body, "from b") {
+		t.Fatalf("%d %s", code, body)
+	}
+	recs := usage.Load(time.Time{})
+	routes := s.Trace(t.Context(), 0, 0).Routes
+	if len(recs) != 1 || len(routes) != 1 {
+		t.Fatalf("%d records and %d routes", len(recs), len(routes))
+	}
+	r, route := recs[0], routes[0]
+	if r.Sent <= 0 || r.Sent > r.TTFT || route.Sent != r.Sent || r.Own != 0 || route.Own != 0 {
+		t.Fatalf("without GetConn: sent %d of ttft %d, own %d; route sent %d, own %d", r.Sent, r.TTFT, r.Own, route.Sent, route.Own)
+	}
+}
+
 // What of Sent was whose: the try that failed first is not magpie's, nor
 // a wait for a slot, nor connecting and sending the body.
 func TestSplitSent(t *testing.T) {
@@ -82,7 +117,10 @@ func TestSplitSent(t *testing.T) {
 		{"failed try first", 104000, 30, 103000, 103900, 0, 930, 102970, 0},
 		{"one try", 200, 30, 30, 150, 0, 150, 0, 0},
 		{"slot waited for", 5200, 30, 30, 5100, 5000, 100, 0, 5000},
-		{"upload unknown", 900, 30, 30, -1, 0, 900, 0, 0},
+		{"upload unknown", 900, 30, 30, -1, 0, 0, 0, 0},
+		{"upload unknown after retry and wait", 900, 30, 430, -1, 100, 0, 400, 100},
+		{"sent immediately", 900, 30, 30, 900, 0, 900, 0, 0},
+		{"under a millisecond", 900, 0, 0, 0, 0, 1, 0, 0},
 	} {
 		asked := int64(0)
 		if c.asked >= 0 {

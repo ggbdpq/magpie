@@ -937,6 +937,13 @@ counts the span from the first to the last GetConn (`TryNet.Before`) in
 vendor's wait out of `own_ms` without adding a routing try.
 See `TestSentTellsMagpieFromResend`.
 
+If `WroteRequest` comes without `GetConn`, `sent_ms` still marks the end of
+the send, but `own_ms` is omitted. Usage shows processing and sending
+together after accounting for known retries, queueing and masking. It
+still measures the vendor's wait from the end of the send, and leaves
+an explicit `own_ms` alone even when it equals `sent_ms`
+(#6047, `TestSentWithoutGetConn`, `usage-ledger-detail.test.cjs`).
+
 ## Constraints and failure behavior
 
 - A request `serve` answers itself before routing it (`turnedAway`: an unknown or switched-off model, a paused key, an account outside a key's accounts, every account held at its usage cap, a sealed subagent task and the rest) gets a finished row on the Routing page with its status and reason (`turnedAwayRoute` in [`turned_away_route.go`](../../internal/gateway/turned_away_route.go)) beside its usage row. Before, it had the usage row only. A Codex compaction held at the cap set in magpie answered "You've hit your usage limit" every turn, and the Routing page showed nothing (canlee886 on X; `TestTurnedAwayRequestHasARoute`, `TestCodexPathCappedLeavingModelCompactsLocally`).

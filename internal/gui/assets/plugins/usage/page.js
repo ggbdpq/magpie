@@ -3323,14 +3323,15 @@ function ledDetail(r) {
   // vendor's wait from then to its first token. Before it, magpie's own
   // time is told apart from the tries that failed first, a wait for a
   // slot and connecting and sending the body (#1532: a vendor that held a
-  // try ~100 s before its 503 read as 104 s in magpie); a record from
-  // before they were kept has only the whole
+  // try ~100 s before its 503 read as 104 s in magpie). Without the
+  // start of the send, even a new record can lack that split (#6047).
   if (r.ttft_ms && r.sent_ms) {
     const split = r.own_ms != null;
-    // of magpie's own, what went on masking it (Settings → Privacy & Security)
-    const masking = split && r.masking_ms > 0 ? Math.min(r.masking_ms, r.own_ms) : 0;
-    if (masking) add("Masking", ledTook(masking));
-    add("In magpie", ledTook((split ? r.own_ms : r.sent_ms) - masking));
+    const left = r.sent_ms - (r.retried_ms || 0) - (r.queued_ms || 0);
+    // Masking is timed separately, even when Own isn't known.
+    const masking = Math.min(r.masking_ms || 0, r.own_ms ?? left);
+    if (masking > 0) add("Masking", ledTook(masking));
+    if (split) add("In magpie", ledTook(r.own_ms - masking));
     // and of it, what a group's classifier kept it waiting, which only its
     // route has (the ledger keeps no field for it): asked for a group's
     // call that spent long enough in magpie to have asked one
@@ -3344,12 +3345,10 @@ function ledDetail(r) {
         own.textContent = ledTook(r.own_ms - masking - dec);
       });
     }
-    if (split) {
-      if (r.retried_ms > 0) add("Tries that failed first", ledTook(r.retried_ms));
-      if (r.queued_ms > 0) add("Waiting for a slot", ledTook(r.queued_ms));
-      const sending = r.sent_ms - r.own_ms - (r.retried_ms || 0) - (r.queued_ms || 0);
-      if (sending > 0) add("Connecting and sending", ledTook(sending));
-    }
+    if (r.retried_ms > 0) add("Tries that failed first", ledTook(r.retried_ms));
+    if (r.queued_ms > 0) add("Waiting for a slot", ledTook(r.queued_ms));
+    const sending = left - (r.own_ms ?? masking);
+    if (sending > 0) add(split ? "Connecting and sending" : "Processing and sending (unsplit)", ledTook(sending));
     add("Vendor's first token", ledTook(Math.max(0, r.ttft_ms - r.sent_ms)));
   }
   if (r.reasoning) add("Reasoning tokens", ledNum(r.reasoning));

@@ -5339,7 +5339,10 @@ func (r *subscriptionRun) adviseOn(ctx context.Context, req *Request, advice fun
 	r.asker = access.Caller(ctx)
 	r.askerSession, _ = ctx.Value(adviseForKey{}).(adviseFor)
 	if req.Advisor != "" {
-		r.advice, r.adviceReq = advice, req
+		// The advisor copies its request while the bridge can still be
+		// filling in the reply's fields (interactive, tooOld).
+		q := *req
+		r.advice, r.adviceReq = advice, &q
 	}
 }
 
@@ -9714,6 +9717,7 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 		for _, t := range req.Tools {
 			tools[t.Name] = true
 		}
+		var advised *subscriptionRun
 		req.runTold = func(run *subscriptionRun) {
 			run.mu.Lock()
 			run.tools = tools
@@ -9727,6 +9731,12 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 				run.answerName, run.answerSchema = answer.Name, answerSchema
 			}
 			run.mu.Unlock()
+			// The advisor can call back before start returns (#8923).
+			// Don't reset the calls and words of that reply on return.
+			if advised != run {
+				run.adviseOn(withAdviseFor(r.Context(), r.Header), req, s.adviceRound)
+				advised = run
+			}
 		}
 		run, events, err = start(r.Context(), req)
 		if err == nil {
@@ -9735,7 +9745,6 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
 			}
 			// a run resumed is told this request's too
 			req.runTold(run)
-			run.adviseOn(withAdviseFor(r.Context(), r.Header), req, s.adviceRound)
 			if name == "Claude Code" {
 				s.subscription.supersede(req, run)
 			}

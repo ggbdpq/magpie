@@ -469,3 +469,38 @@ func TestClaudeRunSearchEndsWithTheRun(t *testing.T) {
 	}
 	<-answered
 }
+
+// #8923: the run's MCP helper can call back before start returns. In
+// a mixed reply the client answers Read, never the bridge's advisor.
+func TestClaudeTUIAdvisorBeforeStartReturns(t *testing.T) {
+	advisedSetup(t)
+	h := newRemapHarness(t)
+	h.first = func(run *subscriptionRun, req *Request) {
+		req.runTold(run)
+		h.calls(run, true, shownCall{"toolu_read", "Read", "{}"})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// Stop the call if it queues for a client result that cannot come.
+		run.onCall = func(_, _ string, _ json.RawMessage) { cancel() }
+		r := httptest.NewRequestWithContext(ctx, "POST", "/", strings.NewReader(`{"tool_call_id":"toolu_adv","name":"advisor","arguments":{}}`))
+		r.SetPathValue("token", run.token)
+		rec := httptest.NewRecorder()
+		h.b.mcpCall(rec, r)
+		if ctx.Err() != nil {
+			t.Fatal("the advisor was waiting for a client tool result")
+		}
+		if !strings.Contains(rec.Body.String(), "Check the tests first.") {
+			t.Fatalf("advisor reply: %s", rec.Body.String())
+		}
+	}
+	body := advisorTurn("claude/claude-sonnet-5-5", "adv/adv-pro")
+	r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	code, msg := h.s.serveSubscription(rec, r, provider.Anthropic, "Claude Code", "claude-sonnet-5-5", "", []byte(body), &Usage{}, h.start)
+	if code != 200 || !strings.Contains(rec.Body.String(), "toolu_read") {
+		t.Fatalf("client reply: %d %s %s", code, msg, rec.Body.String())
+	}
+	if got := h.started[0].advised; got != 1 {
+		t.Fatalf("start returned with %d advisor calls counted, want 1", got)
+	}
+}

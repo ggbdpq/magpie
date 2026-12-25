@@ -331,7 +331,7 @@ window.modelProxyTag = function (c, p, id) {
 // such test, so none is offered. What an image or video model makes,
 // where the provider lets the user say (kindAct).
 function mediaActs(c, p, id, kind, tag) {
-  const acts = [], ed = editorModels?.of === p.id && editorModels.chips?.isConnected && editorModels;
+  const acts = [], ed = p.id && editorModels?.of === p.id && editorModels.chips?.isConnected && editorModels;
   if (ed?.test && (kind === "image" || (kind === "embedding" || kind === "rerank") && !p.account)) {
     acts.push(ed.noTest ? { name: "Test this model", icon: PLAY_ICON, off: true, why: ed.noTest, run() {} } : { name: "Test this model", icon: PLAY_ICON, run: () => ed.test(id) });
   }
@@ -339,7 +339,7 @@ function mediaActs(c, p, id, kind, tag) {
   // it joins a group as a chat model does: Routing's Add a model offers
   // it beside them (cheez_ai on X). A Decisions model's kind is asked by
   // no group
-  if (kind !== "decision" && groupsOn()) acts.push(groupAct(c, p, id, () => ed?.draw?.()));
+  if (p.id && kind !== "decision" && groupsOn()) acts.push(groupAct(c, p, id, () => ed?.draw?.()));
   if (tag) acts.push(kindAct(c, p, id, tag));
   return acts;
 }
@@ -362,7 +362,10 @@ window.mediaRows = function (p) {
 // core: the editor waits for this file (advMod), as for its models' order.
 window.mediaChips = function (cls, ids, key, p, names, kind) {
   const chips = el("div", cls);
-  draft[key] ||= [...(p[key] || [])];
+  // Add has no provider id yet. Keep just the rows it fetched, not
+  // hidden models inherited from an editor when duplicating a provider.
+  const picks = p.id ? draft : (draft.addMedia ||= {});
+  picks[key] ||= [...(p[key] || [])];
   const shows = [];
   for (const id of ids) {
     const c = el("button", "mchip pick");
@@ -370,9 +373,9 @@ window.mediaChips = function (cls, ids, key, p, names, kind) {
     const n = names?.[id];
     c.append(el("span", "", n || id));
     if (n) c.title = id;
-    const show = () => { const on = !draft[key].includes(id); c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); };
+    const show = () => { const on = !picks[key].includes(id); c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); };
     c.onclick = () => {
-      draft[key] = draft[key].includes(id) ? draft[key].filter((x) => x !== id) : [...draft[key], id];
+      picks[key] = picks[key].includes(id) ? picks[key].filter((x) => x !== id) : [...picks[key], id];
       show();
     };
     show();
@@ -394,7 +397,7 @@ window.mediaChips = function (cls, ids, key, p, names, kind) {
   // every one ticked or none, as the chat models' (jimlee0824v2 on X:
   // ~35 image models unticked one by one)
   const box = el("div", "models"), bulk = el("div", "mbulk");
-  const set = (off) => { draft[key] = [...draft[key].filter((x) => !ids.includes(x)), ...off]; shows.forEach((f) => f()); };
+  const set = (off) => { picks[key] = [...picks[key].filter((x) => !ids.includes(x)), ...off]; shows.forEach((f) => f()); };
   const allOn = el("button", "text action", t("Select all"));
   allOn.type = "button";
   allOn.onclick = () => set([]);

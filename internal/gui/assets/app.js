@@ -9883,7 +9883,7 @@ function drawEditor(p, presetID) {
   let fillEndpoints = () => {};
   // what a pasted curl command fills beyond the key (curlOf): a custom
   // provider's Base URL and its API, and a new one's models
-  let curlBase = null, curlModel = null;
+  let curlBase = null, curlModel = null, forgetMedia = () => {};
   // a URL typed and not saved that a protocol switch carried to another
   // protocol: the protocol it was typed for, and the URL as typed
   let carried = null;
@@ -9932,6 +9932,7 @@ function drawEditor(p, presetID) {
       seg.append(b);
     }
     const showApi = (v) => {
+      forgetMedia();
       draft.api = v;
       url.value = draft[apiField[v]] || "";
       for (const x of seg.querySelectorAll(".opt")) x.classList.toggle("on", x.dataset.api === v);
@@ -9949,6 +9950,7 @@ function drawEditor(p, presetID) {
     url = input(draft[apiField[draft.api]], urlHint(draft.api), "url");
     url.classList.add("base-url");
     url.oninput = () => {
+      forgetMedia();
       draft[apiField[draft.api]] = url.value;
       if (carried) { draft[carried.from] = carried.value; carried = null; fillEndpoints(); }
       showSearch(); showLocal(); showAuth(); showCompaction(); showSocket();
@@ -10178,6 +10180,7 @@ function drawEditor(p, presetID) {
   const keyCount = el("span", "hint key-count");
   let keyNote = null;
   const countKeys = () => {
+    forgetMedia();
     const n = splitKeys(key.value).length;
     keyCount.textContent = n > 1 ? t("{n} keys", { n }) : "";
     keyCount.title = n > 1 ? t("The first is tried first; the other {n} are added to its accounts", { n: n - 1 }) : "";
@@ -10616,6 +10619,7 @@ function drawEditor(p, presetID) {
   else if (custom) {
     const ex = input(draft.extra.join(", "), t("model ids, comma separated · e.g. gpt-5.5, claude-sonnet-5"));
     const pick = addFormModels(ex);
+    forgetMedia = pick.forgetMedia;
     ex.oninput = () => { draft.extra = typedIds(ex.value); pick.draw(); };
     curlModel = (id) => {
       if (!draft.extra.includes(id)) draft.extra = [...draft.extra, id];
@@ -10713,6 +10717,7 @@ function drawEditor(p, presetID) {
     };
     fillEndpoints();
     inner.append(eps);
+    if (!p) inner.addEventListener("input", (e) => { if (e.target.type === "url") forgetMedia(); });
     // Models URL, Image and video URL with its format, and a Decisions URL
     // saved, from moreurls.js
     const mu = el("i");
@@ -10778,7 +10783,7 @@ function drawEditor(p, presetID) {
     const waiting = custom && ed.iconFlush?.();
     if (waiting) return waiting.then((ok) => ok && save());
     // new: an Add never replaces a provider that has the id already
-    const body = { id: p ? slug(draft.id) || p.id : draft.id, from: p?.id, name: draft.name, preset: draft.preset, key: draft.key || "", chat: draft.chat, responses: draft.responses, anthropic: draft.anthropic, gemini: (draft.gemini || "").trim(), catalog: draft.catalog, models: p ? chosenIds() : draft.extra, headers: headersOf(draft.headers), new: isNew };
+    const body = { id: p ? slug(draft.id) || p.id : draft.id, from: p?.id, name: draft.name, preset: draft.preset, key: draft.key || "", chat: draft.chat, responses: draft.responses, anthropic: draft.anthropic, gemini: (draft.gemini || "").trim(), catalog: draft.catalog, models: p ? chosenIds() : draft.extra, headers: headersOf(draft.headers), new: isNew, ...draft.addMedia };
     if (keyNote && draft.keyName?.trim() && splitKeys(draft.key || "").length < 2) body.keyName = draft.keyName.trim();
     if (isNew && draft.copyOf) body.copyOf = draft.copyOf;
     const xb = extraBodyOf(draft.extraBody);
@@ -11278,7 +11283,17 @@ function addFormModels(ex) {
   const out = el("div", "models add-models-list");
   out.hidden = true;
   box.append(row, out);
-  let listed = [], showAll = false;
+  let listed = [], showAll = false, media = [], source = 0;
+  // Unticks belong to the URL and key asked, not to a relay typed
+  // over it. Invalidate an answer still coming too, without keeping
+  // another copy of the key. Leave the Models field alone.
+  const forgetMedia = () => {
+    source++;
+    delete draft.addMedia;
+    for (const row of media) row.remove();
+    media = [];
+    if (!out.childElementCount || go.classList.contains("busy")) out.hidden = true;
+  };
   const q = input("", "");
   q.classList.add("add-models-filter");
   q.oninput = () => draw();
@@ -11329,10 +11344,13 @@ function addFormModels(ex) {
     out.hidden = false;
     out.replaceChildren(el("span", "hint", t("Asking the vendor…")));
     try {
+      const asked = source;
       const r = await api("provider/list", body);
+      if (!out.isConnected || source !== asked) return;
       listed = r?.models || [];
       out.replaceChildren();
-      const rr = retrievalRows(r, 1);
+      media = self.mediaRows?.(r) || [];
+      const rr = [...media, ...retrievalRows(r, 1)];
       if (!listed.length) { out.append(...rr[0] ? rr : [el("span", "hint", t("The vendor's list is empty. Type the model ids instead."))]); return; }
       q.placeholder = t("filter {n} models…", { n: listed.length });
       // the picks' count and Pick all / none above the chips: they stay put
@@ -11342,7 +11360,7 @@ function addFormModels(ex) {
     } catch (err) { out.replaceChildren(el("span", "hint err", err.message)); }
     finally { go.classList.remove("busy"); }
   };
-  return { box, draw };
+  return { box, draw, forgetMedia };
 }
 
 function detectAPIs(p, base, use) {

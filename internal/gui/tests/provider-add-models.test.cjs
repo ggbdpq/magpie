@@ -155,6 +155,59 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
 
+    // #10668: no chat models doesn't mean the list was empty.
+    test(`${engine} ${lang}: pick media before Add`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 900, height: 760 }, reducedMotion: "reduce" });
+      page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
+      const posts = [], errors = [];
+      const list = { models: [], drawIds: ["gpt-image-2", "still"], filmIds: ["clip"] };
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.route("**/*", serve(lang, posts, () => false, list));
+      await page.goto("http://magpie.test/?view=providers");
+      await page.locator("#addProvider").click();
+      await page.locator("#addSheet .row-head .custom").click();
+      const ed = page.locator(".editor.new");
+      await ed.locator('input[placeholder="e.g. My Relay"], input[placeholder="例如 My Relay"]').first().fill("Relay");
+      await ed.locator('input[type="url"][placeholder="https://…/v1"]').first().fill(URL_);
+      await ed.locator('input[type="password"]').first().fill("sk-typed");
+      const out = ed.locator(".add-models-list");
+      const fetch = async () => {
+        await ed.locator(".add-models .fetch-models").click();
+        await ed.locator(".add-models .fetch-models:not(.busy)").waitFor();
+      };
+      await fetch();
+      assert.deepEqual(await out.locator(".drawers .mchip.on").allTextContents(), list.drawIds, await out.textContent());
+      assert.deepEqual(await out.locator(".videomakers .mchip.on").allTextContents(), list.filmIds);
+      await out.locator(".drawers .mchip").last().click();
+      await out.locator(".videomakers .mchip").click();
+      assert.equal(await ed.locator(".add-models .detect-row input").inputValue(), "");
+
+      // The same picks beside chat models on a second fetch.
+      list.models.push({ id: "chat" });
+      await fetch();
+      assert.deepEqual(await out.locator(".mchip.on").allTextContents(), ["gpt-image-2"]);
+      await out.locator('[data-model="chat"]').click();
+
+      // A different relay listing the same ids doesn't inherit unticks.
+      await ed.locator("input.base-url").fill(URL_ + "/other");
+      assert.equal(await out.locator(".drawers, .videomakers").count(), 0);
+      await fetch();
+      assert.deepEqual(await out.locator(".mchip.on").allTextContents(), ["chat", ...list.drawIds, ...list.filmIds]);
+      await out.locator(".drawers .mchip").last().click();
+      await out.locator(".videomakers .mchip").click();
+      assert.deepEqual(posts.map((p) => p.path), Array(3).fill("/api/provider/list"));
+      const saved = page.waitForRequest("**/api/provider/save");
+      await ed.getByRole("button", { name: lang === "zh" ? "添加" : "Add", exact: true }).click();
+      const body = (await saved).postDataJSON();
+      assert.deepEqual(body.models, ["chat"]);
+      assert.deepEqual(body.hiddenDrawers, ["still"]);
+      assert.deepEqual(body.hiddenVideomakers, ["clip"]);
+      assert.deepEqual(errors, []);
+    });
+
     // fxzer on #10254: fetching many chat models alongside embedding models
     // nested scrollers (.add-models-list + .mchips inside .ebody) and crushed
     // .mchips to ~2 rows. Only .ebody scrolls; the fetched list and its chips

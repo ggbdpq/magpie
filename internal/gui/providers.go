@@ -4936,8 +4936,18 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			// on /v1/embeddings and /v1/rerank as listed (heatonz), and
 			// the form lists them by kind, as a saved provider's editor
 			// does (solider1394 on X: a count alone read as no models)
-			var embed, rerank, transcribe, speech []string
+			// The saved editor reads image and video models from the
+			// cached list. Use the same flags on this list without saving
+			// it, for the APIs under a custom OpenAI base (#10668).
+			var draw, film, embed, rerank, transcribe, speech []string
+			media := p.OpenAIBase() != ""
 			for _, m := range all {
+				if media && m.Draws {
+					draw = append(draw, m.ID)
+				}
+				if media && m.Films {
+					film = append(film, m.ID)
+				}
 				switch m.Serves {
 				case catalog.ServesEmbedding:
 					embed = append(embed, m.ID)
@@ -4949,7 +4959,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 					speech = append(speech, m.ID)
 				}
 			}
-			writeJSON(rw, map[string]any{"models": out, "embedIds": embed, "rerankIds": rerank, "transcribeIds": transcribe, "speechIds": speech, "apiModels": len(embed)+len(rerank)+len(transcribe)+len(speech) > 0})
+			writeJSON(rw, map[string]any{"models": out, "drawIds": draw, "filmIds": film, "embedIds": embed, "rerankIds": rerank, "transcribeIds": transcribe, "speechIds": speech, "apiModels": len(embed)+len(rerank)+len(transcribe)+len(speech) > 0})
 			return
 		case "models":
 			p, err := provider.Find(in.ID)

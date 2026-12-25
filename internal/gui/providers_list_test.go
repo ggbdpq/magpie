@@ -96,3 +96,47 @@ func TestProviderListBeforeSave(t *testing.T) {
 		t.Fatalf("no URL: %d %s", w.Code, w.Body)
 	}
 }
+
+// A relay can list only image and video models (#10668). Fetch models
+// shows them before Add, apart from chat, and Add keeps those unticked.
+func TestProviderListBeforeSaveMedia(t *testing.T) {
+	sandboxHome(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-typed" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"gpt-image-2"},{"id":"still","kind":"image"},{"id":"clip","kind":"video"}]}`)
+	}))
+	defer up.Close()
+	mux := http.NewServeMux()
+	providerRoutes(mux, nil)
+	post := func(action, body string) providerJSON {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/provider/"+action, strings.NewReader(body)))
+		var got providerJSON
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%s: %d %s", action, w.Code, w.Body)
+		}
+		return got
+	}
+	base := `"name":"Relay","key":"sk-typed","chat":"` + up.URL + `/v1"`
+	got := post("list", `{`+base+`,"typed":true}`)
+	if len(got.Models) != 0 || strings.Join(got.DrawIDs, " ") != "gpt-image-2 still" || strings.Join(got.FilmIDs, " ") != "clip" {
+		t.Fatalf("before Add: chat %v, images %v, videos %v", got.Models, got.DrawIDs, got.FilmIDs)
+	}
+	if len(provider.All()) != 0 || len(catalog.LiveDrawers("")) != 0 || len(catalog.LiveVideomakers("")) != 0 {
+		t.Fatal("preview saved the provider or its list")
+	}
+
+	post("save", `{`+base+`,"new":true,"id":"relay","hiddenDrawers":["still"],"hiddenVideomakers":["clip"]}`)
+	p, err := provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := providerInfo(*p, nil)
+	if len(p.Models) != 0 || seen.Draws != 1 || strings.Join(seen.HiddenDrawers, " ") != "still" || strings.Join(seen.HiddenVideomakers, " ") != "clip" {
+		t.Fatalf("after Add: chat picks %v, draws %d, hidden %v %v", p.Models, seen.Draws, seen.HiddenDrawers, seen.HiddenVideomakers)
+	}
+}

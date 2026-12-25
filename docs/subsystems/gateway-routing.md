@@ -5889,6 +5889,14 @@ offered to agents to chat with, and the allow list would make hiding one
 picking every chat model by hand. A Save that leaves `hiddenDrawers` out
 keeps the old list; `[]` ticks them all again.
 
+Before Add, Fetch models for a custom OpenAI-compatible provider gets
+`drawIds` and `filmIds` from the list just fetched (`/api/provider/list`),
+without saving it. The same chips keep unticked ids in `draft.addMedia`
+for Add to send as `hiddenDrawers` and `hiddenVideomakers`, never as chat
+picks. Editing the key or URL drops those media picks and a pending
+reply for the previous source (#10668, `TestProviderListBeforeSaveMedia`,
+`provider-add-models.test.cjs`).
+
 A list of two or more has the chat models' Select all / Select none row
 above its chips (jimlee0824v2 on X: ~35 image models unticked one by
 one). Select none adds every listed id to the hidden list, Select all

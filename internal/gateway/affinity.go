@@ -214,6 +214,10 @@ type stick struct {
 	// on after one that had: a stand-in, given back at a new turn once a
 	// member ahead is ready (backFromStandIn). Kept on disk too
 	stoodIn bool
+	// smartBack names the Smart group's first member when it failed
+	// and one listed before it answered (#6805). Only that member,
+	// not whoever happens to lead later, gets this conversation back.
+	smartBack string
 	// probed: it answered as a Speed first probe put it first, to be
 	// measured (probeLead), or answered on within that turn: at the next
 	// turn the conversation goes where routing puts first, whatever it
@@ -422,7 +426,8 @@ type savedStick struct {
 	// Summed is its summed, absent from a file written before it was
 	// kept: whether such a stick's conversation was compacted since isn't
 	// known, and it is kept as it was
-	Summed uint64 `json:"summed,omitempty,string"`
+	Summed    uint64 `json:"summed,omitempty,string"`
+	SmartBack string `json:"smartBack,omitempty"`
 }
 
 func sticksPath() string { return filepath.Join(filepath.Dir(provider.Path()), "affinity.json") }
@@ -456,7 +461,7 @@ func stickOf(key string) (stick, bool) {
 			continue
 		}
 		sticks.m[k] = stick{rest: v.Rest, who: v.Who, model: v.Model, effort: v.Effort, turn: v.Turn, at: v.At, cacheRead: v.CacheRead, cacheWrite: v.CacheWrite,
-			hour: hourCache{tokens: v.CacheHour, at: v.CacheHourAt}, stoodIn: v.StoodIn, pin: v.Pin, probed: v.Probed, turnFor: v.TurnFor, summed: v.Summed}
+			hour: hourCache{tokens: v.CacheHour, at: v.CacheHourAt}, stoodIn: v.StoodIn, pin: v.Pin, probed: v.Probed, turnFor: v.TurnFor, summed: v.Summed, smartBack: v.SmartBack}
 	}
 	// read before the trim: the file's may be the oldest of them all, and
 	// it is what this request asked for
@@ -655,6 +660,10 @@ func appendSavedStick(b []byte, st *stick) ([]byte, error) {
 		b = append(b, `,"summed":"`...)
 		b = strconv.AppendUint(b, st.summed, 10)
 		b = append(b, '"')
+	}
+	if st.smartBack != "" {
+		b = append(b, `,"smartBack":`...)
+		b = appendJSONString(b, st.smartBack)
 	}
 	return append(b, '}'), nil
 }
@@ -1317,8 +1326,8 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 		// cache: sending the whole prompt again to the other plan costs
 		// more than the hours save
 		a.Why = "order"
-	case !a.Within && !inOrder && !rotate && mode == "" && st.stoodIn && backFromStandIn(cs, pl.order, at):
-		// a member listed after another, in a group routed Smart or any
+	case !a.Within && !inOrder && !rotate && mode == "" && (st.stoodIn || st.smartBack != "") && st.backFromStandIn(cs, pl, at, a.summed):
+		// a member standing in for another, in a group routed Smart or any
 		// way but In order (whose order is the list's: backToFirst) or
 		// In turn (whose next turn goes round), that took the
 		// conversation only as the ones ahead couldn't (a 429, a rest,
@@ -1493,16 +1502,20 @@ func backToFirst(cs []candidate, order []Weighed, at int, accounts bool) bool {
 	return member(0) != member(at)
 }
 
-// backFromStandIn says whether, in a group, the one ready first,
-// order[0], is of a member the group lists ahead of the member of the
-// one that answered last, cs[at]: not another key or account of the same
-// member, nor of one listed after it. restLast puts a resting one behind
-// every ready one, so the first is ready only when it isn't resting.
-func backFromStandIn(cs []candidate, order []Weighed, at int) bool {
-	if at <= 0 || at >= len(order) || at >= len(cs) || order[0].Rest != nil || order[0].Aside {
+// backFromStandIn says whether the first ready member is one the
+// answerer stood in for: Smart's failed leader by name, or a member
+// listed ahead of the backup. Another account of the same member
+// never takes the conversation back.
+func (st stick) backFromStandIn(cs []candidate, pl planned, at int, summed uint64) bool {
+	if at <= 0 || at >= len(pl.order) || at >= len(cs) || pl.order[0].Rest != nil || pl.order[0].Aside {
 		return false
 	}
-	return cs[0].place > 0 && cs[0].place < cs[at].place
+	if st.stoodIn && cs[0].place > 0 && cs[0].place < cs[at].place {
+		return true
+	}
+	// A new summary already routes afresh, for compaction rather than a handoff.
+	return st.smartBack != "" && pl.grouped && pl.routing == "" && !st.resummed(summed) &&
+		cs[0].member == st.smartBack && cs[at].member != st.smartBack
 }
 
 // standsInFor says whether c, which answered, did so standing in for a
@@ -1918,6 +1931,14 @@ func answered(key string, c candidate, turn int, u Usage) {
 // none: a side question that holds none of the conversation leaves what it
 // was as it was.
 func answeredStanding(key string, c candidate, turn int, u Usage, stoodIn, within bool, asked time.Time, summed uint64) {
+	aff := &Affinity{Turn: turn, Within: within, summed: summed}
+	answeredFor(key, c, u, aff, stoodIn, "", asked)
+}
+
+// answeredFor records who answered, including the Smart leader it
+// stood in for, if any, and the compaction this answer went on from.
+func answeredFor(key string, c candidate, u Usage, aff *Affinity, stoodIn bool, smartBack string, asked time.Time) {
+	turn, within, summed := aff.Turn, aff.Within, aff.summed
 	probed := probeLead(c)
 	cacheRead, cacheWrite := u.CacheRead, u.CacheWrite
 	if cacheRead == 0 && cacheWrite == 0 {
@@ -1939,6 +1960,7 @@ func answeredStanding(key string, c candidate, turn int, u Usage, stoodIn, withi
 		// still: the member it stood in for, back and put behind it
 		// meanwhile by routing, is given it once routing puts it first
 		stoodIn = stoodIn || st.stoodIn
+		smartBack = cmp.Or(smartBack, st.smartBack)
 		// a probe's turn's tool rounds are the probe's still
 		probed = probed || within && st.probed
 		if within {
@@ -1946,7 +1968,7 @@ func answeredStanding(key string, c candidate, turn int, u Usage, stoodIn, withi
 		}
 	}
 	hour = hour.after(u, now)
-	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed}, now)
+	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, smartBack: smartBack, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed}, now)
 	delete(sticks.opening, key)
 	sticks.Unlock()
 	noteSticks()

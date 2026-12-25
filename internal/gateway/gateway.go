@@ -5338,6 +5338,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// the plan as it stands for the tries: whether the one that answers
 	// stood in for a member listed ahead of its own (standsInFor)
 	plannedCs, plannedOrder := slices.Clone(cands), pl.order
+	var smartBack string
 	// the row of the try before, when it failed and handed the request
 	// on, written once the next try begins
 	var failedRow func()
@@ -8131,6 +8132,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			sameRefusal = words5xx != ""
 			for _, f := range alike {
 				unforbid(f)
+				if f.c.member == smartBack {
+					smartBack = "" // the request was refused, not the member
+				}
 			}
 			forbade = others // each taken back once
 			try.Fail = failOther
@@ -8302,6 +8306,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				rest = modelMoment(failureOf(c, hw.code(), hw.errBody()), hw.code(), time.Now())
 			} else {
 				rest = s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
+				// Smart's first member can be listed last (#6805). It must
+				// have led before affinity too, and actually failed here.
+				if i == 0 && isGroup && g.Routing == "" && mode == "" && c.member == beforeAff[0].member && rest.Until.After(time.Now()) {
+					smartBack = c.member
+				}
 			}
 			try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 			at := -1
@@ -8742,7 +8751,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// a compaction a rule sent to a model of its own leaves the
 			// conversation, and the turn's size, where they were
 			if hit == nil || !hit.Compact {
-				answeredStanding(stuck, c, aff.Turn, call.Usage, standsInFor(c, plannedCs, plannedOrder), aff.Within, start, aff.summed)
+				if smartBack != "" && (c.place == 0 || c.place >= beforeAff[0].place) {
+					smartBack = "" // same member, or the list already covers it
+				}
+				answeredFor(stuck, c, call.Usage, aff, standsInFor(c, plannedCs, plannedOrder), smartBack, start)
 				underWay.ended = turnEnded(call.Usage.Stop) && !compacts
 				// what it answered, it holds: whatever it refused as too
 				// long on the way is forgotten (#3453)

@@ -20,11 +20,12 @@ import (
 // and its week at weekly. up has Codex back: the 5 hours renewed and every
 // rest over, as when the vendor's reset passes.
 type standInGroup struct {
-	s      *Server
-	mu     sync.Mutex
-	down   bool
-	five   float64
-	weekly float64
+	s           *Server
+	mu          sync.Mutex
+	down        bool
+	downUnknown bool // the request fails while the last allowance still shows room
+	five        float64
+	weekly      float64
 }
 
 func newStandInGroup(t *testing.T, routing, mode string, known bool) *standInGroup {
@@ -61,7 +62,7 @@ func newStandInGroup(t *testing.T, routing, mode string, known bool) *standInGro
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		five := g.five
-		if g.down {
+		if g.down && !g.downUnknown {
 			five = 100
 		}
 		a := provider.Allowance{
@@ -304,5 +305,38 @@ func TestGroupStandInSurvivesARestart(t *testing.T) {
 	g.up()
 	if on, why := g.ask(t, "s1", 2); on != "codex" || why != "back" {
 		t.Fatalf("turn 2 after a restart, Codex back, went to %s (%s), want codex (back)", on, why)
+	}
+}
+
+// Smart puts Codex first for its allowance, even when listed second.
+// A failed attempt, not the order in the list, made MiMo answer (#6805).
+func TestSmartGivesBackToFailedLeader(t *testing.T) {
+	g := newStandInGroup(t, "", "", true)
+	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "G", Members: []string{"mimo/mimo-v2.6-pro", "codex/gpt-5.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	g.downUnknown = true
+	g.mu.Unlock()
+	if on, why := g.ask(t, "s1", 1); on != "mimo" {
+		t.Fatalf("first answer from %s (%s), want mimo", on, why)
+	}
+	r := lastRoute(g.s)
+	if len(r.Order) < 2 || r.Order[0].Model != "gpt-5.5" || len(r.Tries) < 2 || r.Tries[0].Status != 429 || r.Tries[0].Rest == nil {
+		t.Fatalf("first request didn't try Codex first: %+v, %+v", r.Order, r.Tries)
+	}
+	if on, why := g.ask(t, "s1", 2); on != "mimo" || why != "cache" {
+		t.Fatalf("while Codex rests on %s (%s), want mimo (cache)", on, why)
+	}
+	saveSticks()
+	sticks.Lock()
+	sticks.m, sticks.from, sticks.mod = map[string]stick{}, "", time.Time{}
+	sticks.Unlock()
+	g.up()
+	if on, why := g.ask(t, "new", 1); on != "codex" {
+		t.Fatalf("fresh request on %s (%s), want codex", on, why)
+	}
+	if on, why := g.ask(t, "s1", 3); on != "codex" || why != "back" {
+		t.Fatalf("next user turn on %s (%s), want codex (back)", on, why)
 	}
 }

@@ -1,6 +1,7 @@
 package tuidrive
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,9 +19,10 @@ import (
 // number redrawn in place is a digit or two after the old one, which the
 // stream still holds. The grid holds the screen as it is.
 type Grid struct {
-	cells      [][]rune
-	cols, rows int
-	row, col   int
+	cells       [][]rune
+	cols, rows  int
+	row, col    int
+	top, bottom int // scrolling region, bottom excluded
 	// pending is the start of an escape or a character a read ended in
 	// the middle of
 	pending []byte
@@ -28,7 +30,7 @@ type Grid struct {
 
 // NewGrid is an empty screen of cols by rows.
 func NewGrid(cols, rows int) *Grid {
-	g := &Grid{cols: cols, rows: rows}
+	g := &Grid{cols: cols, rows: rows, bottom: rows}
 	g.cells = make([][]rune, rows)
 	for i := range g.cells {
 		g.cells[i] = blankRow(cols)
@@ -100,13 +102,31 @@ func (g *Grid) clamp() {
 	g.col = min(max(g.col, 0), g.cols)
 }
 
-func (g *Grid) lineFeed() {
-	if g.row < g.rows-1 {
-		g.row++
-		return
+// scroll moves the rows from top to the bottom margin up by n lines,
+// down for negative n. Reverse the kept rows twice to move them in order
+// to the other end, reusing the discarded rows as blanks.
+func (g *Grid) scroll(top, n int) {
+	rows := g.cells[top:g.bottom]
+	if n > 0 {
+		n = min(n, len(rows))
+		slices.Reverse(rows[n:])
+		top = g.bottom - n
+	} else {
+		n = min(-n, len(rows))
+		slices.Reverse(rows[:len(rows)-n])
 	}
-	copy(g.cells, g.cells[1:])
-	g.cells[g.rows-1] = blankRow(g.cols)
+	slices.Reverse(rows)
+	for i := range n {
+		g.erase(top+i, 0, g.cols)
+	}
+}
+
+func (g *Grid) lineFeed() {
+	if g.row == g.bottom-1 {
+		g.scroll(g.top, 1)
+	} else {
+		g.row = min(g.row+1, g.rows-1)
+	}
 }
 
 func (g *Grid) put(r rune) {
@@ -217,8 +237,12 @@ func (g *Grid) escape(b []byte) int {
 	case 'E':
 		g.col = 0
 		g.lineFeed()
-	case 'M':
-		g.row = max(g.row-1, 0)
+	case 'M': // reverse index
+		if g.row == g.top {
+			g.scroll(g.top, -1)
+		} else {
+			g.row = max(g.row-1, 0)
+		}
 	}
 	return 2
 }
@@ -257,6 +281,28 @@ func (g *Grid) csi(params string, final byte) {
 		g.row = arg(0, 1) - 1
 	case 'H', 'f':
 		g.row, g.col = arg(0, 1)-1, arg(1, 1)-1
+	case 'r': // set the top and bottom margins and home the cursor
+		top, bottom := arg(0, 1), min(arg(1, g.rows), g.rows)
+		if len(ps) <= 2 && strings.Trim(params, "0123456789;") == "" && top < bottom {
+			g.top, g.bottom = top-1, bottom
+			g.row, g.col = 0, 0
+		}
+	case 'L', 'M', 'S', 'T': // insert/delete lines, scroll up/down
+		if len(ps) != 1 || strings.Trim(params, "0123456789") != "" {
+			return // not a scroll, e.g. mouse tracking (five parameters)
+		}
+		top := g.top
+		if final == 'L' || final == 'M' {
+			if g.row < g.top || g.row >= g.bottom {
+				return
+			}
+			top, g.col = g.row, 0
+		}
+		n := arg(0, 1)
+		if final == 'L' || final == 'T' {
+			n = -n
+		}
+		g.scroll(top, n)
 	case 'K':
 		if g.row >= 0 && g.row < g.rows {
 			switch arg(0, 0) {

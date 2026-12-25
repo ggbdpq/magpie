@@ -118,6 +118,21 @@ func fiveHourOrder(t *testing.T, name, routing string, free, plugin bool, a, b p
 	return first, rows
 }
 
+// OpenCode Go still tells the end of the week and the billing month at
+// 0% (#11464). Quota first should spend the unused key whose month ends
+// in two days before one with ten days left.
+func TestQuotaFirstOnAnUnusedOpenCodeGoKey(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	a := goKey(t, now, fiveHourWindow{100, 5}, fiveHourWindow{100, 96}, fiveHourWindow{100, 48})
+	b := goKey(t, now, fiveHourWindow{90, 2}, fiveHourWindow{90, 96}, fiveHourWindow{90, 240})
+	if !a[0].Resets.IsZero() || !a[1].Resets.Equal(now.Add(96*time.Hour)) || !a[2].Resets.Equal(now.Add(48*time.Hour)) {
+		t.Errorf("resets at 0%%: five hours %v, week %v, month %v", a[0].Resets, a[1].Resets, a[2].Resets)
+	}
+	if first, _ := fiveHourOrder(t, "unused Go key", "", false, false, a, b); first != "a" {
+		t.Errorf("Quota first chose %s, want a whose month ends sooner", first)
+	}
+}
+
 // Free quota by expiry: an account whose five hours start again in half an
 // hour loses nothing then, so the one whose week ends sooner is asked
 // first, and the page says that week's end. A plan of five hours alone

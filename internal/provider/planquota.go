@@ -301,8 +301,11 @@ func readCommandCodePlan(b []byte) (string, []QuotaWindow, error) {
 //	{"usage":{"rolling":{"status":"ok","percent":37,"resetsAt":"2026-08-26T14:12:03.000Z"},
 //	          "weekly":{…},"monthly":{"status":"rate-limited","percent":100,…}}}
 //
-// A window at 0% gives now plus its length as resetsAt, a time nothing
-// happens at, so it is left out. The month runs 30 days, as every
+// At 0% the rolling reset can be a placeholder, five hours from now.
+// The week still ends on Monday at 00:00 UTC and the month at the
+// billing date (opencode.ai/docs/console/go, #11464).
+//
+// The month runs 30 days, as every
 // monthly window here does (cycleStart takes it back to the same day a
 // month before its reset): with no span it read as a rate cap to
 // Allowance.CapUsed, and a key at 90% of its month renewing in two days
@@ -336,7 +339,7 @@ func readOpenCodeGo(b []byte) (string, []QuotaWindow, error) {
 			continue
 		}
 		q := QuotaWindow{Name: x.name, Used: *w.Percent, Span: x.span, part: x.part}
-		if t, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && *w.Percent > 0 {
+		if t, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil && (q.Used > 0 || q.Used == 0 && x.key != "rolling") {
 			q.ResetsAt = &t
 		}
 		out = append(out, q)

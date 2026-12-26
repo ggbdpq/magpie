@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,8 +12,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/testenv"
 )
+
+// The authorize call timed out before the plugin gave the browser step
+// (#11569). Hold the call with its error without waiting out the minute.
+func TestAuthorizeDeadline(t *testing.T) {
+	for _, cause := range []error{context.DeadlineExceeded, fmt.Errorf("waiting for the plugin host: %w", context.DeadlineExceeded)} {
+		_, err := AuthorizeAgain(netproxy.Hold(t.Context(), cause), "sample", 0, nil, "")
+		if !errors.Is(err, cause) || err.Error() != "the sign-in failed: "+cause.Error() {
+			t.Errorf("authorize: got %v, want the sign-in failed: %v with its cause", err, cause)
+		}
+	}
+	for _, cause := range []error{context.Canceled, errors.New("context deadline exceeded")} {
+		if _, err := AuthorizeAgain(netproxy.Hold(t.Context(), cause), "sample", 0, nil, ""); err != cause {
+			t.Errorf("got %v, want %v unchanged", err, cause)
+		}
+	}
+}
 
 // signInEnd adds testdata/signinend, whose sign-ins wait on $HOME/go as
 // AStudio's waits on its desktop app's session file (plugins#658).

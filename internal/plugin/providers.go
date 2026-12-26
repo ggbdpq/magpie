@@ -1788,6 +1788,11 @@ func authorize(ctx context.Context, provider string, method int, inputs map[stri
 		args["again"] = again
 	}
 	if err := Call(ctx, "authorize", args, &r); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The host timed out, not a failure the plugin reported.
+			// Use its label but keep the deadline as the cause.
+			return Authorization{}, fmt.Errorf("%v: %w", ErrFailed, err)
+		}
 		return Authorization{}, err
 	}
 	if !r.OK {

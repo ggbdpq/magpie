@@ -272,6 +272,26 @@ var genReadOrBuilt = map[string]bool{
 	"thinkingConfig": true, "imageConfig": true, "candidateCount": true,
 }
 
+// geminiAnswerID is the id on a result right after the id-less call
+// that ends parts (#11576). A thought before the call or status text
+// after the result is fine (#650, #8872), another call or result isn't.
+func geminiAnswerID(parts, next []gPart) string {
+	if len(next) == 0 {
+		return ""
+	}
+	last := len(parts) - 1
+	call, result := parts[last].FunctionCall, next[0].FunctionResponse
+	if call.WillContinue || len(call.PartialArgs) != 0 || parts[last].FunctionResponse != nil || next[0].FunctionCall != nil || result == nil ||
+		result.Name != call.Name || strings.TrimSpace(call.Name) == "" || strings.TrimSpace(result.ID) == "" {
+		return ""
+	}
+	tool := func(p gPart) bool { return p.FunctionCall != nil || p.FunctionResponse != nil }
+	if slices.ContainsFunc(parts[:last], tool) || slices.ContainsFunc(next[1:], tool) {
+		return ""
+	}
+	return result.ID
+}
+
 func parseGemini(body []byte) (*Request, error) {
 	body = geminiCamel(body)
 	var g gRequest
@@ -340,18 +360,18 @@ func parseGemini(body []byte) (*Request, error) {
 	// call_g_2, …) skipping any explicit IDs in g.Contents, so replaying the
 	// same history on later turns produces byte-identical translated prefixes
 	// for upstream prompt caching and agy-tui continuation (#10257).
-	var usedIDs map[string]bool
+	var explicitIDs map[string]int
 	synthSeq := 0
 	nextSynthID := func() string {
-		if usedIDs == nil {
-			usedIDs = map[string]bool{}
+		if explicitIDs == nil {
+			explicitIDs = map[string]int{}
 			for _, c := range g.Contents {
 				for _, p := range c.Parts {
 					if p.FunctionCall != nil && p.FunctionCall.ID != "" {
-						usedIDs[p.FunctionCall.ID] = true
+						explicitIDs[p.FunctionCall.ID]++
 					}
 					if p.FunctionResponse != nil && p.FunctionResponse.ID != "" {
-						usedIDs[p.FunctionResponse.ID] = true
+						explicitIDs[p.FunctionResponse.ID]++
 					}
 				}
 			}
@@ -359,15 +379,14 @@ func parseGemini(body []byte) (*Request, error) {
 		for {
 			synthSeq++
 			cand := "call_g_" + strconv.Itoa(synthSeq)
-			if !usedIDs[cand] {
-				usedIDs[cand] = true
+			if explicitIDs[cand] == 0 {
 				return cand
 			}
 		}
 	}
 	names := map[string]string{}
 	open := map[string][]string{} // calls of each name not yet answered
-	for _, c := range g.Contents {
+	for i, c := range g.Contents {
 		role := "user"
 		if c.Role == "model" || c.Role == "assistant" {
 			role = "assistant"
@@ -386,7 +405,7 @@ func parseGemini(body []byte) (*Request, error) {
 				msg = Message{Role: role}
 			}
 		}
-		for _, p := range c.Parts {
+		for j, p := range c.Parts {
 			if p.FunctionResponse != nil {
 				responseTurn = true
 				turn("user")
@@ -405,7 +424,12 @@ func parseGemini(body []byte) (*Request, error) {
 				fc := p.FunctionCall
 				id := fc.ID
 				if id == "" {
-					id = nextSynthID()
+					id = nextSynthID() // keep the ordinal of every later call
+					if role == "assistant" && j == len(c.Parts)-1 && i+1 < len(g.Contents) && len(open[fc.Name]) == 0 {
+						if answer := geminiAnswerID(c.Parts, g.Contents[i+1].Parts); explicitIDs[answer] == 1 {
+							id = answer
+						}
+					}
 				}
 				names[fc.Name] = id
 				open[fc.Name] = append(open[fc.Name], id)

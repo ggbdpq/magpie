@@ -153,3 +153,94 @@ func TestGeminiIdlessCallIDsSkipExplicitCollisions(t *testing.T) {
 		t.Fatalf("results = %q, want %q", got, want)
 	}
 }
+
+// #11576: an id on just the result is enough for a single adjacent pair.
+// The output belongs in one tool result, not in the user's words beside
+// an invented interruption.
+func TestGeminiCallAndResultIDs(t *testing.T) {
+	const id = `"id":"lookup_42",`
+	for _, tc := range []struct{ call, result, want string }{
+		{id, id, "lookup_42"}, {"", "", "call_g_1"}, {id, "", "lookup_42"}, {"", id, "lookup_42"},
+	} {
+		r, err := parseGemini([]byte(`{"contents":[
+			{"role":"user","parts":[{"text":"Look up item 7"}]},
+			{"role":"model","parts":[{"thoughtSignature":"c2ln","functionCall":{` + tc.call + `"name":"lookup","args":{"item":7}}}]},
+			{"role":"user","parts":[{"functionResponse":{` + tc.result + `"name":"lookup","response":{"output":"green"}}}]}],
+			"tools":[{"functionDeclarations":[{"name":"lookup"}]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, result := r.Messages[1].Parts[0], r.Messages[2].Parts[0]
+		if call.ID != tc.want || result.CallID != tc.want || call.Signature != "c2ln" || string(call.Args) != `{"item":7}` {
+			t.Errorf("call %q, result %q, want %q; signature %q args %s", call.ID, result.CallID, tc.want, call.Signature, call.Args)
+		}
+		for _, p := range []provider.Protocol{provider.Chat, provider.Anthropic, provider.Responses} {
+			b, err := build(p, r, "example-model", "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			get := func(path string) string { return gjson.GetBytes(b, path).String() }
+			ok := false
+			switch p {
+			case provider.Chat:
+				ok = get("messages.#") == "3" && get("messages.1.tool_calls.0.id") == tc.want && get("messages.2.role") == "tool" &&
+					get("messages.2.tool_call_id") == tc.want && get("messages.2.content") == "green"
+			case provider.Anthropic:
+				ok = get("messages.#") == "3" && get("messages.1.content.0.id") == tc.want && get("messages.2.content.0.type") == "tool_result" &&
+					get("messages.2.content.0.tool_use_id") == tc.want && get("messages.2.content.0.content") == "green" &&
+					get("messages.2.content.#") == "1" && get("messages.2.content.0.is_error") != "true"
+			case provider.Responses:
+				ok = get("input.#") == "3" && get("input.1.call_id") == tc.want && get("input.2.type") == "function_call_output" &&
+					get("input.2.call_id") == tc.want && get("input.2.output") == "green"
+			}
+			if !ok || bytes.Count(b, []byte("green")) != 1 {
+				t.Errorf("%s: want one answer to %q, got %s", p, tc.want, b)
+			}
+		}
+	}
+}
+
+func TestGeminiResultIDNeedsOnePair(t *testing.T) {
+	const call = `{"functionCall":{"name":"lookup","args":{}}}`
+	const result = `{"functionResponse":{"name":"lookup","id":"r","response":{"output":"ok"}}}`
+	turn := func(parts string) string { return `{"role":"model","parts":[` + parts + `]}` }
+	pair := turn(call) + "," + turn(result)
+	for name, contents := range map[string]string{
+		"parallel calls":   turn(call+","+call) + "," + turn(result),
+		"several results":  turn(call) + "," + turn(result+`,{"functionResponse":{"name":"other","id":"s"}}`),
+		"mixed":            turn(call) + "," + turn(result+","+call),
+		"other name":       turn(call) + "," + turn(strings.Replace(result, "lookup", "other", 1)),
+		"unnamed":          strings.ReplaceAll(pair, "lookup", ""),
+		"later turn":       turn(call) + "," + turn(`{"text":"later"}`) + "," + turn(result),
+		"intervening text": turn(call+`,{"text":"wait"}`) + "," + turn(result),
+		"also a call":      turn(call) + "," + turn(strings.Replace(result, `"functionResponse"`, `"functionCall":{"name":"other"},"functionResponse"`, 1)),
+		"already open":     turn(call) + "," + pair,
+		"reused":           pair + "," + turn(`{"functionCall":{"id":"r","name":"other"}}`),
+		"repeated":         pair + "," + turn(result),
+		"conflict":         strings.Replace(pair, `"args"`, `"id":"c","args"`, 1),
+	} {
+		r, err := parseGemini([]byte(`{"contents":[` + contents + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "conflict" && r.Messages[0].Parts[0].ID != "c" {
+			t.Error("explicit call id changed")
+		}
+		for _, m := range r.Messages {
+			for _, p := range m.Parts {
+				if p.Kind == ToolCall && p.Name != "other" && p.ID == "r" {
+					t.Errorf("%s: guessed a match", name)
+				}
+			}
+		}
+	}
+	// Thought before the call, background status after the result
+	// (#650, #8872). Still consume the ordinal for that id-less call.
+	r, err := parseGemini([]byte(`{"contents":[` + turn(`{"thought":true,"text":"thinking"},`+call) + "," + turn(result+`,{"text":"done"}`) + "," + turn(call) + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Messages[0].Parts[1].ID != "r" || r.Messages[1].Parts[0].CallID != "r" || r.Messages[1].Parts[1].Text != "done" || r.Messages[2].Parts[0].ID != "call_g_2" {
+		t.Errorf("paired call or later ordinal changed: %+v", r.Messages)
+	}
+}

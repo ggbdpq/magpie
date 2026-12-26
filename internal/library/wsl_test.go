@@ -406,6 +406,72 @@ func TestWSLMagpieBuiltinServers(t *testing.T) {
 	}
 }
 
+// #5127: when only the router starts Magpie Browser, the agent doesn't
+// need WSL interop. A direct entry left beside it still does.
+func TestWSLHubBrowserWarning(t *testing.T) {
+	sandbox(t)
+	const id = "dsh@wsl:Arch"
+	const exe = `C:\test\magpie.exe`
+	root := t.TempDir()
+	web := filepath.Join(root, "home/me/.dsh/profiles/web/cordis.patch.yml")
+	desk := filepath.Join(root, "home/me/.dsh/profiles/desktop/cordis.patch.yml")
+	write(t, web, "[]\n")
+	write(t, desk, "[]\n")
+	t.Cleanup(agent.FakeWSL(map[string]string{"Arch": "home:/home/me\ndir:.dsh\nbin:dsh /usr/bin/dsh\n"}, map[string]string{"Arch": root}))
+	thisMagpie(t, exe)
+	old := wslProbe
+	wslProbe = func(string, string) (string, error) { return "interop:off\n", nil }
+	t.Cleanup(func() {
+		wslProbe = old
+		wslExes.Lock()
+		wslExes.at, wslExes.out = nil, nil
+		wslExes.Unlock()
+	})
+
+	ok(t)(SetMCPHub(true))
+	ok(t)(SaveServer("", Server{Name: "magpie-browser", Transport: "stdio", Command: exe,
+		Args: []string{"mcp", "browser"}, Agents: []string{id}}))
+	for _, p := range []string{web, desk} {
+		if got := read(t, p); !strings.Contains(got, "/mcp/magpie/hub/"+id) || strings.Contains(got, "magpie-browser") {
+			t.Fatalf("want only the router in %s:\n%s", p, got)
+		}
+	}
+	check := func(what, want string, problems ...Problem) {
+		t.Helper()
+		v, err := ReadMCP(problems)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range v.Servers {
+			if s.Name == "magpie-browser" {
+				if got := s.Problems[id]; got != want {
+					t.Errorf("%s: browser warning %q, want %q", what, got, want)
+				}
+				return
+			}
+		}
+		t.Fatal("no browser server")
+	}
+	check("router only", "")
+	check("write failed", "write failed", Problem{What: "mcp:magpie-browser", Agent: id, Error: "write failed"})
+	kept := read(t, desk)
+	write(t, desk, kept+"- insert:\n    - name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: magpie-browser\n        transport: stdio\n        command: magpie\n        args: [mcp, browser]\n")
+	check("direct in another profile", errNoInterop.Error())
+	write(t, desk, "not a patch list\n")
+	check("unreadable profile", errNoInterop.Error())
+	write(t, desk, "[]\n")
+	check("no router in one profile", errNoInterop.Error())
+	write(t, desk, strings.Replace(kept, "/mcp/magpie/hub/", "/other/", 1))
+	check("another server named magpie", errNoInterop.Error())
+	write(t, desk, kept)
+	// The agent stays on the router for another server.
+	ok(t)(SaveServer("", Server{Name: "other", Transport: "stdio", Command: "other", Agents: []string{id}}))
+	if _, err := ServerHub("magpie-browser", true); err != nil {
+		t.Fatal(err)
+	}
+	check("kept direct", errNoInterop.Error())
+}
+
 // TJHHHH on Discord: magpie kept starting WSL while they repaired it. An
 // agent made while its distro ran, which the user then stops (wsl
 // --shutdown), is no target: writing the library there would start it.

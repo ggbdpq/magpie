@@ -1032,6 +1032,32 @@ const (
 	readMCP             // ReadMCP
 )
 
+// throughWSLHub checks a direct-entry warning against what the agent
+// actually got (#5127). The router can start a Windows command even
+// when the distro can't. Every profile must have the router we gave
+// it and none may still have the command beside it.
+func (l *Library) throughWSLHub(t *Target, s *Server) bool {
+	id := t.Agent.ID
+	a := l.Applied[id]
+	if !t.MCP.WSL || !windowsPath.MatchString(s.Command) || !inHub(s, id) || a == nil || !slices.Contains(a.MCP, HubEntry) {
+		return false
+	}
+	hub := l.hubServerFor(t)
+	f := *t.MCP
+	files := f.files()
+	for _, path := range files {
+		f.Path = path
+		entries, err := f.entries()
+		if err != nil || entries[s.Name] != nil || entries[HubEntry] == nil {
+			return false
+		}
+		if cur, ok := f.current(HubEntry, entries[HubEntry], hub); !ok || !cur.same(hub) {
+			return false
+		}
+	}
+	return len(files) != 0
+}
+
 func readView(problems []Problem, kind readKind) (*View, error) {
 	glance := kind != readWhole
 	mu.Lock()
@@ -1275,7 +1301,7 @@ func readView(problems []Problem, kind readKind) (*View, error) {
 		}
 		for _, t := range targets {
 			if t.MCP != nil && slices.Contains(s.Agents, t.Agent.ID) {
-				if err := t.MCP.supports(s); err != nil {
+				if err := t.MCP.supports(s); err != nil && !(onHub[t.Agent.ID] && l.throughWSLHub(t, s)) {
 					if sv.Problems == nil {
 						sv.Problems = map[string]string{}
 					}

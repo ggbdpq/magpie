@@ -324,6 +324,7 @@ curl -s http://127.0.0.1:3425/v1/magpie/concurrency</pre>
       <tr><td>「dial tcp …: connection refused」または「nothing on … takes connections on port …」</td><td>そのコンピューターは応答したが、そのポートを受け付けるものがない：向こうで magpie が動いていない、<span class="ui">ローカルネットワークで共有</span> がオフ（オフの間、magpie はそのコンピューター自身でしか待ち受けません）、またはこのプロバイダーのアドレスのポートが違う</td></tr>
       <tr><td>「dial tcp …: i/o timeout」または「… didn’t answer on port …」</td><td>まったく応答がない：そのコンピューターがオフかスリープ中、アドレスが変わった（向こうの <span class="ui">ローカルネットワークで共有</span> の <span class="ui">アドレス</span> 行に今のアドレスが出ます）、別のネットワークにいる、またはファイアウォールがポートを遮断している。Windows ではプライベートネットワークで magpie を許可し、ネットワークを「プライベート」にしてください。macOS ではファイアウォールのオプションで magpie の受信接続を許可してください。向こうでも <span class="ui">ローカルネットワークで共有</span> をオンにする必要があります</td></tr>
       <tr><td>System One のモデルがない、または「doesn’t share its quotas」</td><td>向こうの magpie を更新し、こちらで一覧を更新する</td></tr>
+      <tr><td>Messages のストリーミング中のツール呼び出しで、共有側の入力は 0 トークンなのに手元ではもっと多い</td><td>呼び出し側だけでなく、プロバイダを設定したコンピューターの magpie を更新してください。キャッシュの読み書きがない場合、<code>message_delta.usage</code> に <code>input_tokens: 0</code> とあっても、古い共有側が送った推定値が手元に残ることがあります。この項目がない場合は 0 の報告とは異なります。Cursor 以外でも、出力トークンがある場合でも起こります</td></tr>
     </table></div>
     <div class="callout"><b>外出先からは</b>、Tailscale や WireGuard などの VPN 越しに、VPN 上のアドレスで共有する magpie に届くようにしてください。ポートをインターネットに開けないでください。</div>
 

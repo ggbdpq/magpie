@@ -11002,6 +11002,7 @@ curl -s http://127.0.0.1:3425/v1/magpie/concurrency
 | “dial tcp …: connection refused”, or “nothing on … takes connections on port …” | that computer answered, but nothing there takes the port: magpie isn’t running there, Share on local network is off there (while it is off, magpie listens on that computer only), or the port in this provider’s address is another one |
 | “dial tcp …: i/o timeout”, or “… didn’t answer on port …” | nothing answered at all: that computer is off or asleep, has another address now (the Address row under Share on local network there shows the current one), is on another network, or its firewall drops the port. On Windows, allow magpie on private networks and set the network to Private; on macOS, let magpie take incoming connections in the firewall’s options. Share on local network must be on there too |
 | no System One models, or “doesn’t share its quotas” | update magpie on that computer, then refresh the list here |
+| a streamed Messages tool call shows 0 input tokens on the shared magpie but more here | update magpie on the computer with the provider, not just the caller. With no cache reads or writes, the caller can keep an older host’s estimate even when `message_delta.usage` says `input_tokens: 0`. A missing field is not a reported zero. This isn’t limited to Cursor and can happen even with nonzero output |
 
 > **Away from home**, reach the shared magpie over a VPN such as Tailscale or WireGuard, with its address there. Don’t open its port to the internet.
 

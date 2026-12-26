@@ -324,6 +324,7 @@ curl -s http://127.0.0.1:3425/v1/magpie/concurrency</pre>
       <tr><td>「dial tcp …: connection refused」或「nothing on … takes connections on port …」</td><td>那台电脑有回应，但没有程序接受这个端口：那边的 magpie 没在运行，或没打开 <span class="ui">局域网共享</span>（关闭时 magpie 只在那台电脑本机监听），或这个供应商地址里的端口不对</td></tr>
       <tr><td>「dial tcp …: i/o timeout」或「… didn’t answer on port …」</td><td>完全没有回应：那台电脑关机或休眠了、换了地址（那边 <span class="ui">局域网共享</span> 下的 <span class="ui">地址</span> 一行显示当前地址）、在另一个网络里，或者防火墙拦掉了这个端口。Windows 上请允许 magpie 通过「专用网络」，并把网络设为「专用」；macOS 上请在防火墙选项里允许 magpie 接受传入连接。那边也必须打开 <span class="ui">局域网共享</span></td></tr>
       <tr><td>没有 System One 模型，或「doesn’t share its quotas」</td><td>更新那台电脑上的 magpie，再在本机刷新列表</td></tr>
+      <tr><td>同一次 Messages 流式工具调用，共享的 magpie 记了 0 个输入 token，本机却记了更多</td><td>在配置供应商的那台电脑上更新 magpie，不能只更新调用端。没有缓存读写时，即使 <code>message_delta.usage</code> 明确写了 <code>input_tokens: 0</code>，调用端也可能保留旧版共享端发来的估算值。没有这个字段不代表输入为 0。这不只影响 Cursor，有输出 token 时也可能发生</td></tr>
     </table></div>
     <div class="callout"><b>不在家时</b>，通过 Tailscale 或 WireGuard 等 VPN、用它在 VPN 里的地址访问共享的 magpie。不要把它的端口开放到互联网。</div>
 

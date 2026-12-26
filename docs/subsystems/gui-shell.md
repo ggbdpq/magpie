@@ -442,6 +442,13 @@ tokens over summed time, as its tooltip says, beside the same over each
 request's whole time, for comparing with tools that time a request whole;
 its window already leaves out the wait for the first token.
 
+The tray panel's Routing tab shows First token beside the duration of an
+answered request when measured (#7566, `panelRow` in
+[`plugins/routing/client.js`](../../internal/gui/assets/plugins/routing/client.js)).
+Like the window it uses the whole request's `ttft`, including time spent
+on earlier tries, not the answering try's. The figures wrap between
+metrics on a narrow panel (`panel-routing.test.cjs`).
+
 The Requests tab's trend has a First token metric beside Speed (GoForceX
 on X; `ttft` in `LED_TREND`, [`plugins/usage/page.js`](../../internal/gui/assets/plugins/usage/page.js)).
 A wait, like a speed, is a mean and doesn't add up (`ledMean` in `app.js`):

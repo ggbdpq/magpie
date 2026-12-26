@@ -27,7 +27,7 @@ const ok = (w, min, extra = {}) => ({ id: w.id, model: w.model, start: at(min), 
 // not in order: the tab sorts them newest first
 const routes = [
   { id: 101, seq: 101, time: at(6), agent: "codex", model: "relay/gpt-6-sol", provider: "relay", order: [relay],
-    tries: [{ id: relay.id, model: "gpt-6-sol", start: at(6), done: true, status: 429, ms: 300, fail: "rate" }], done: true, status: 429, ms: 300 },
+    tries: [{ id: relay.id, model: "gpt-6-sol", start: at(6), done: true, status: 429, ms: 300, fail: "rate" }], done: true, status: 429, ms: 300, ttft: 125 },
   { id: 103, seq: 103, time: at(1), agent: "codex", model: "relay/gpt-6-sol", provider: "relay", order: [relay],
     tries: [ok(relay, 1, { served: "gpt-6-luna", swapped: true })], done: true, status: 200, ms: 1500, tokens: 12400, served: "gpt-6-luna", swapped: true,
     // it wrote 2,000 tokens in the 1.2 s after its first, at 1,667 tok/s
@@ -35,7 +35,8 @@ const routes = [
   { id: 100, seq: 100, time: at(9), agent: "claude", model: "claude/claude-opus-5", provider: "claude", order: [claude],
     tries: [ok(claude, 9, { served: "claude-opus-5-20260901" })], done: true, status: 200, ms: 1500, tokens: 800 },
   { id: 102, seq: 102, time: at(3), agent: "claude", model: "claude/claude-opus-5", provider: "claude", order: [claude],
-    tries: [ok(claude, 3)], done: true, status: 200, ms: 1500, tokens: 3000 },
+    tries: [ok(claude, 3, { status: 429, fail: "rate", ms: 400 }), ok(claude, 3, { ms: 1100, ttft: 120 })],
+    done: true, status: 200, ms: 1500, ttft: 520, tokens: 67000, out: 3000 },
 ];
 
 function serve(lang, opened, live) {
@@ -116,6 +117,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         swap: r.querySelector(".swap")?.textContent || "", cls: r.className, at: r.querySelector(".at").textContent,
         meta: r.querySelector(".meta").textContent,
       })));
+      // First token counts from the request, not the winning try (#7566).
+      const first = lang === "zh" ? "首字耗时" : "First token";
+      const wait = (ms) => first + " " + ms + (lang === "zh" ? " 毫秒" : " ms");
+      assert.deepEqual(rows.map((r) => r.meta.split(" · ").find((s) => s.startsWith(first))), [wait(300), wait(520), undefined, undefined]);
       // a finished row tells how fast it wrote, as the Routing page's does
       // (#2050); one that failed or tells no speed doesn't
       assert.deepEqual(rows.map((r) => r.meta.includes(want[lang].speed)), [true, false, false, false], JSON.stringify(rows.map((r) => r.meta)));
@@ -140,8 +145,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(over, 0);
       // nor are its totals cut: with the speed they go under where it went
       // when both don't fit (#2050)
-      const cut = await page.locator(".pr-req .meta").evaluateAll((ms) => ms.filter((m) => m.scrollWidth > m.clientWidth + 1).map((m) => m.textContent));
-      assert.deepEqual(cut, []);
+      const cut = () => page.locator(".pr-req .meta").evaluateAll((ms) => ms.filter((m) => m.scrollWidth > m.clientWidth + 1).map((m) => m.textContent));
+      assert.deepEqual(await cut(), []);
       // the times and the totals line up on the right; one mark a row
       const rights = await page.locator(".pr-req").evaluateAll((rs) => rs.map((r) => [r.querySelector(".at").getBoundingClientRect().right, r.querySelector(".meta").getBoundingClientRect().right, r.querySelectorAll("i").length]));
       for (const [at, meta, marks] of rights) {
@@ -192,6 +197,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await v.evaluate((e) => e.scrollTop), 0);
       assert.deepEqual(opened, ["?view=routing&req=100", "?view=routing"]);
 
+      // Even with a retry, the wait and the speed fit a narrow panel.
+      await page.setViewportSize({ width: 360, height: 300 });
+      assert.deepEqual(await cut(), []);
+
       // the window opened so: that request picked, its story told, and the
       // address no longer asking for it
       const win = await open("http://magpie.test/?view=routing&req=101", { width: 1100, height: 760 }, []);
@@ -205,7 +214,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // a request as it comes: a dot flies from its agent, waits at the
       // account while it answers, and comes home green
       const live = { id: 104, seq: 104, time: new Date().toISOString(), agent: "claude", model: "claude/claude-opus-5", provider: "claude", order: [claude],
-        tries: [ok(claude, 0)], done: true, status: 200, ms: 900, tokens: 500 };
+        tries: [ok(claude, 0)], done: true, status: 200, ms: 900, tokens: 500, ttft: 300 };
       let show;
       live.shown = new Promise((r) => { show = r; }); // it comes once the tab is shown
       const lp = await open("http://magpie.test/?mode=panel", { width: 440, height: 640 }, [], live);
@@ -215,11 +224,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await lp.locator(".ps-dot").waitFor({ state: "attached" });
       await lp.waitForFunction(() => document.querySelector(".ps-wire.on") && document.querySelector(".ps-hub.busy"));
       await lp.locator(".ps-dot.wait").waitFor({ state: "attached" });
+      const latest = lp.locator(".pr-req").first().locator(".meta");
+      assert(!(await latest.textContent()).includes(first));
       const waitAt = await lp.evaluate(() => { const d = document.querySelector(".ps-dot").getBoundingClientRect(), n = [...document.querySelectorAll(".ps-dst")].find((e) => e.textContent.startsWith("Claude")).getBoundingClientRect(); return Math.abs((d.top + d.bottom) / 2 - (n.top + n.bottom) / 2) < 3 && d.right <= n.left + 1; });
       assert(waitAt, "the dot waits by the account answering");
       await lp.locator(".ps-dot.ok").waitFor({ state: "attached" });
       await lp.waitForFunction(() => !document.querySelector(".ps-dot") && !document.querySelector(".ps-hub.busy") && !document.querySelector(".ps-wire.on"), null, { timeout: 5000 });
-      assert.equal(await lp.locator(".pr-req").first().locator(".meta").textContent().then((s) => /500/.test(s)), true);
+      assert.match(await latest.textContent(), /500/);
+      assert((await latest.textContent()).includes(wait(300)));
       assert.deepEqual(errors, []);
     });
   }

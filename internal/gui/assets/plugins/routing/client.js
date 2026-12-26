@@ -17622,15 +17622,19 @@ function routingPage(part) {
     if (r.tries.length > 1) meta.push(t("{n} tries", { n: r.tries.length }));
     if (r.tokens) meta.push(t("{n} tokens", { n: tokens(r.tokens) }));
     if (r.done && r.ms) meta.push(took(r.ms));
+    if (r.done && !noAnswer(how) && r.ttft > 0) meta.push(t("First token") + " " + took(r.ttft));
     // and how fast it wrote, as the Routing page's row tells it (#2050):
     // none for one that failed or whose speed can't be told
     const speed = rowSpeed(r, how);
     if (speed) meta.push(speed.text);
-    // where it went and its totals share a line, and the totals, longer
-    // with the speed, go under it, at the right, when both don't fit: the
-    // panel is narrow, and neither the "served …" mark nor the speed is cut
-    const line = el("span", "pr-line");
-    line.append(to, el("span", "meta", meta.join(" · ")));
+    // The totals go under where it went when both don't fit. With the
+    // first token (#7566) even the totals can wrap: keep each figure whole.
+    const line = el("span", "pr-line"), totals = el("span", "meta");
+    for (const item of meta) {
+      if (totals.firstChild) totals.append(" · ");
+      totals.append(el("span", "", item));
+    }
+    line.append(to, totals);
     b.append(asked, when, line);
     b.title = reqTitle(r, how, tr);
     b.onclick = (e) => { api("window/main?view=routing&req=" + r.id, {}); e.currentTarget.blur(); };

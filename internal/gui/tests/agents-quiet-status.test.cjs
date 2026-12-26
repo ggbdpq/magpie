@@ -36,6 +36,10 @@ const agents = (anyOn) => [
   // its config changed outside magpie: an error, said in words
   { id: "gemini", name: "Gemini CLI", icon: "gemini-color", path: "/fixture/gemini", wired: anyOn, drift: anyOn ? { kind: "unwired", want: "", detail: "" } : undefined,
     fields: [{ key: "model", label: "model", value: "relay/m1", options: [relay] }] },
+  // its default model was cleared outside magpie, taking the switch off (#11330)
+  { id: "grok", name: "Grok Build CLI", icon: "xai", path: "/fixture/grok/config.toml", wired: false,
+    drift: anyOn ? { kind: "replaced", field: "model", want: "magpie/relay/m1", detail: "Grok Build CLI's config was changed outside magpie: model is the agent's default, not magpie/relay/m1 as magpie set it." } : undefined,
+    fields: [{ key: "model", label: "model", value: "", options: [{ ...relay, value: "magpie/relay/m1" }] }] },
   // not set up, on a key of its own
   { id: "opencode", name: "OpenCode", icon: "generic", path: "/fixture/opencode", source: "key",
     fields: [{ key: "model", label: "model", value: "", options: [relay] }] },
@@ -96,6 +100,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await line("gemini"), await said("{agent} no longer goes through magpie — its config was changed", { agent: "Gemini CLI" }));
         assert.match(await gemini.getAttribute("class"), /\bbad\b/);
 
+        // a replaced default is still a change when the switch is off
+        const grok = page.locator(row("grok"));
+        assert.equal(await grok.locator(".ag-conn").getAttribute("aria-checked"), "false");
+        assert.equal(await line("grok"), await said("{agent} was switched off {model} outside magpie", { agent: "Grok Build CLI", model: "magpie/relay/m1" }));
+        assert.equal(await grok.locator(".ag-st-t").getAttribute("title"), await said("{agent}'s config was changed outside magpie: {field} is the agent's default, not {want} as magpie set it.", { agent: "Grok Build CLI", field: "model", want: "magpie/relay/m1" }));
+        assert.equal(await grok.locator(".ag-st .ag-fix").getAttribute("aria-label"), await said("Reconnect"));
+
         // not set up: what it is on now, no "Not connected"
         const own = await line("opencode");
         assert.doesNotMatch(own, SAID_BY_SWITCH, "OpenCode's line repeats its switch");
@@ -113,7 +124,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // nothing cut or spilling at this width
         const spill = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
         assert.ok(spill <= 0, `the page scrolls sideways by ${spill}px`);
-        for (const id of ["codex", "claude", "gemini", "opencode"]) {
+        for (const id of ["codex", "claude", "gemini", "grok", "opencode"]) {
           const box = await page.locator(`${row(id)} .ag-st`).boundingBox(), r = await page.locator(row(id)).boundingBox();
           assert.ok(box.width > 0 && box.x >= r.x - 0.5 && box.x + box.width <= r.x + r.width + 0.5, `${id}'s line is outside its row`);
         }
@@ -125,6 +136,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await page.locator("#agentsLead").isVisible(), true, "no welcome with no agent connected");
         assert.match(await page.locator("#agentsLead").getAttribute("class"), /\bwelcome\b/);
         assert.doesNotMatch(await line("codex"), SAID_BY_SWITCH);
+        assert.equal(await line("grok"), await said("{agent} uses its own settings", { agent: "Grok Build CLI" }));
+        assert.equal(await grok.locator(".ag-fix").count(), 0);
         assert.deepEqual(errors, []);
       });
     }

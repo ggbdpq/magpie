@@ -1553,6 +1553,13 @@ function connectLine(a, kind) {
   const words = el("span", "ag-st-t");
   line.append(dot, words);
   const say = (s, cls) => { words.textContent = s; if (cls) line.classList.add(cls); };
+  const sayDrift = () => {
+    say(driftWhy(a), "bad");
+    words.title = tNotice(a.drift.detail) || "";
+    // another model is picked right beside it: that is never cut short
+    if (a.drift.unserved) line.classList.add("why");
+    else line.append(driftFix(a));
+  };
   // the reason wraps, never cut short: it is the row's only words
   if (kind === "no") { say(t(NATIVE_ONLY[kindOf(a)]), NATIVE_ONLY[kindOf(a)] ? "why" : ""); return line; }
   if (kind === "link") {
@@ -1598,6 +1605,8 @@ function connectLine(a, kind) {
     // runs other agents on their own settings (Orca's Codex and Claude
     // Code), so it switches with them (agent.Runs, eerttreeeert on X)
     else if (runs) say(t("Switches on and off with {agents}, which it runs", runs));
+    // a replaced default can itself be what turned the switch off (#11330)
+    else if (a.drift?.kind === "replaced" && a.drift.field === "model") sayDrift();
     else say(t("{agent} uses its own settings", { agent: a.name }));
     if (sw) line.append(sw.button);
     if (a.appRestart) line.append(appRestart(a));
@@ -1607,14 +1616,7 @@ function connectLine(a, kind) {
     say(connectSaid(a), "on");
     return line;
   }
-  if (a.drift) {
-    say(driftWhy(a), "bad");
-    words.title = tNotice(a.drift.detail) || "";
-    // another model is picked right beside it: that is never cut short
-    if (a.drift.unserved) line.classList.add("why");
-    else line.append(driftFix(a));
-    return line;
-  }
+  if (a.drift) { sayDrift(); return line; }
   line.classList.add("on");
   // an app that takes magpie's file once it is chosen and approved there, its key typed in (agent.ChosenIn: Infinitary)
   const c = a.chosenIn;

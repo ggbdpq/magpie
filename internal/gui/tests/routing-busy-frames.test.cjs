@@ -88,6 +88,53 @@ const init = () => {
 const grouped = { en: "120,000", de: "120.000", zh: "120,000" };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a 240 Hz display doesn't redraw each flight four times as often`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const hz of [60, 240]) {
+      const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+      const feed = { q: [], closed: false };
+      t.after(() => { feed.closed = true; });
+      await page.route("**/*", serve("en", feed));
+      await page.goto("http://magpie.test/?view=routing");
+      await page.locator(".rt-req").first().waitFor();
+      await page.waitForTimeout(2500); // the first play ends
+      // Drive a fresh request by the display clock, not the host's refresh rate.
+      await page.evaluate(() => {
+        const start = Math.ceil(performance.now() / 50) * 50; // whole frames at both rates
+        let now = start, frames = [];
+        performance.now = () => now;
+        window.requestAnimationFrame = (cb) => frames.push(cb);
+        window.__frame = (ms) => {
+          now = start + ms;
+          for (const cb of frames.splice(0)) cb(now);
+        };
+      });
+      feed.q.push(req(100, true));
+      const bird = page.locator(".rt-sky .rt-flier").first();
+      await bird.waitFor({ state: "attached" });
+      const { poses, landed } = await bird.evaluate((el, hz) => {
+        window.__frame(0);
+        const draws = new MutationObserver(() => {});
+        draws.observe(el, { attributes: true, attributeFilter: ["transform"] });
+        for (let i = 1; i <= hz; i++) window.__frame(i * 1000 / hz);
+        const poses = draws.takeRecords().length;
+        // The flight to the account takes 1400 ms. Its last pose is due
+        // even if the display asked for one a millisecond earlier.
+        window.__frame(1399);
+        draws.takeRecords();
+        window.__frame(1400);
+        return { poses, landed: draws.takeRecords().length };
+      }, hz);
+      t.diagnostic(`${hz} Hz: ${poses} poses in one second, ${landed} at landing`);
+      assert.equal(landed, 1);
+      assert.equal(await page.locator(".pkt.held").count(), 1);
+      assert.equal(poses, 60, `${poses} poses in one second at ${hz} Hz`);
+      feed.closed = true;
+      await page.close();
+    }
+  });
+
   for (const lang of ["en", "zh", "de"]) {
     test(`${engine} ${lang}: flights in the air don't measure their paths every frame`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));

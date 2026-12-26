@@ -2716,8 +2716,8 @@ function routingPage(part) {
   }).finally(() => { for (const l of legs) if (l.j) l.p.remove(); });
 
   // measured is a path's length, and the tips of it flights met, for the d
-  // it had: measured again only when its d changes. Every frame poses
-  // every flight, and measured each leg and each wire end anew — with
+  // it had: measured again only when its d changes. Each pose of a
+  // flight measured each leg and each wire end anew — with
   // three agents sending at once, ~10 s of a 40 s look at the page went to
   // getTotalLength and getPointAtLength alone, and the page lagged
   // (yg6888 on X: "打开页面很卡").
@@ -8548,6 +8548,12 @@ function routingPage(part) {
     for (const r of underWay()) play(r.id);
     renderAll();
   }
+  // At 240 Hz (#11362) the same flight redrew its dot and magpie four
+  // times as often. Draw them together on a 60 Hz clock, not every nth
+  // frame: a 144 Hz display need not drop to 48. Keep ordinary frames
+  // (at least 16 ms apart) even when their timestamps are rounded.
+  const flightTick = (ts) => Math.round(ts * 60 / 1000);
+
   // the loop runs only while the page is the one in sight: out of sight it
   // is not scheduled at all, so a hidden Routing page — the window hidden,
   // another view picked, another tab open — asks for no frames forever
@@ -8559,6 +8565,7 @@ function routingPage(part) {
     ticking = 0;
     const vis = shown();
     if (vis && (!seen || ts - lastFrame > 1000)) resume();
+    const draw = ts - lastFrame >= 16 || flightTick(ts) > flightTick(lastFrame);
     seen = vis;
     lastFrame = ts;
     if (vis) {
@@ -8569,7 +8576,8 @@ function routingPage(part) {
         // the sky tucked away while the page scrolls: nothing is drawn, so
         // nothing is measured along the wires either; it flies on in time
         // and is posed where it is by then once the page stops
-        if (untuckAt && k < 1) { trips.push(tr); continue; }
+        // Always land on time, even between draws.
+        if ((untuckAt || !draw) && k < 1) { trips.push(tr); continue; }
         try {
           pose(tr, (1 - Math.cos(Math.PI * k)) / 2); // eased in and out, as a bird glides to land
         } catch { tr.res(); continue; } // one that can't be flown ends, and the rest fly on

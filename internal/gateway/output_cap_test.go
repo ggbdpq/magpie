@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +116,45 @@ func TestReplyLimitOverVendorsAskedAgainWithinIt(t *testing.T) {
 	}
 }
 
+// #11555: lyber names the model after the cap. The retry and the next
+// turn must fit the cap, not the 1214 in the model's name.
+func TestReplyLimitIgnoresModelFigures(t *testing.T) {
+	fresh(t)
+	const model = "deepseek-v4.1-flash-1214-abliterated"
+	var mu sync.Mutex
+	var asked []int
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		n := bodyOutput(provider.Anthropic, b)
+		mu.Lock()
+		asked = append(asked, n)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if n > 262144 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 1048576 > 262144, which is the maximum allowed number of output tokens for `+model+`"}}`)
+			return
+		}
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "lyber", Name: "lyber", Key: "k", Models: []string{model}, Anthropic: up.URL + "/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	for range 2 {
+		body := `{"model":"lyber/` + model + `","max_tokens":1048576,"messages":[{"role":"user","content":"hi"}]}`
+		if code, raw := postJSON(t, s, "/v1/messages", body); code != 200 {
+			t.Fatalf("%d %.400s", code, raw)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []int{1048576, 262144, 262144}; !slices.Equal(asked, want) {
+		t.Fatalf("initial, retry and next max_tokens: %v, want %v", asked, want)
+	}
+}
+
 // The limit a refusal names, in each vendor's words: the figure beside the
 // field, past the ask when both are named, and none from a refusal that
 // names no figure or doesn't name the field at all.
@@ -128,6 +168,12 @@ func TestStatedOutputCap(t *testing.T) {
 		{"pydantic, the ask beside its cap", ebaoCap, 384000, ebaoMost},
 		{"OpenAI, the cap before the field", `{"error":{"message":"max_tokens is too large: 200000. This model supports at most 16384 completion tokens, whereas you provided 200000 tokens.","type":"invalid_request_error"}}`, 200000, 16384},
 		{"Anthropic, the ask past the cap", `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 200000 > 64000, which is the maximum allowed number of output tokens for claude-sonnet-4-5"}}`, 200000, 64000},
+		{"model suffix after the cap", `max_tokens: 1048576 > 262144, which is the maximum allowed number of output tokens for cyberseek-1214`, 1048576, 262144},
+		{"only a model suffix", `max_tokens is too large for cyberseek-1214`, 1048576, 0},
+		{"cap before the field", `model-v2.1214 supports at most 8192 completion tokens; lower max_completion_tokens`, 16000, 8192},
+		{"a real cap also in the name", `max_output_tokens must be at most 1214 for model_1214`, 4000, 1214},
+		{"only the ask and the model", `maxOutputTokens 64000 rejected by model-v2025`, 64000, 0},
+		{"hyphenated range", `max_tokens must be in 1-8192`, 16000, 8192},
 		{"a range", `{"error":{"message":"the valid range of max_tokens is [1, 8192]"}}`, 16000, 8192},
 		{"a window beside it", `{"error":{"message":"max_tokens 200000 exceeds the maximum allowed 64000 tokens for this model (context 128000)"}}`, 200000, 64000},
 		{"no figure", `{"error":{"message":"max_tokens must be a positive integer"}}`, 16000, 0},

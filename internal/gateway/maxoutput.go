@@ -415,8 +415,9 @@ func bodyOutput(proto provider.Protocol, body []byte) int {
 // cap it may name beside them.
 var outputCapWords = lazyre.New(`(?i)max_output_tokens|max_completion_tokens|max_tokens|maxoutputtokens|max (output |completion )?tokens`)
 
-// outputCapDigits are the figures a refusal names.
-var outputCapDigits = lazyre.New(`\d{3,9}`)
+// Keep a model name with its digits so Atoi skips the 1214 in
+// cyberseek-1214 (#11555), but still reads the end of a range like 1-8192.
+var outputCapDigits = lazyre.New(`(?:[A-Za-z_][\w.-]*)?\d{3,9}`)
 
 // outputCapSlack is how far from a mention of the reply limit's field its
 // cap may sit: pydantic names the field a sentence before its "less than

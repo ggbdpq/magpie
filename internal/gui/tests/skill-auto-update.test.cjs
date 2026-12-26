@@ -39,6 +39,7 @@ function server(lang, posts, st) {
       const what = url.pathname.split("/").pop(), body = req.postDataJSON();
       posts.push({ what, body });
       if (what === "auto-update") st.on = body.on;
+      if (what === "check") await st.check;
       // switched on, the library looked at once and updated pdf; a check
       // with it on updated docx and pdf
       const updated = what === "auto-update" && body.on && st.github ? ["pdf"] : what === "check" && st.on && st.github ? ["docx", "pdf"] : [];
@@ -108,6 +109,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const box = await row.boundingBox();
         assert(box.x >= 0 && box.x + box.width <= 400, `row out of the window: ${JSON.stringify(box)}`);
 
+        // #9952: check every source right here without turning updates on.
+        const check = row.locator(".lib-check");
+        assert.equal(await check.count(), 1, "no check beside the switch");
+        let finish;
+        st.check = new Promise((resolve) => { finish = resolve; });
+        await check.click();
+        const busy = await check.isDisabled();
+        finish();
+        assert.equal(busy, true);
+        await row.locator(".lib-check:enabled").waitFor();
+        assert.deepEqual(posts.splice(0), [{ what: "check", body: {} }]);
+        assert.equal(await sw.getAttribute("aria-checked"), "false");
+
         await sw.click();
         await page.waitForFunction((x) => document.querySelector("#status").textContent.trim() === x, w.on);
         await page.waitForFunction(() => document.querySelector('.lib-skillauto [role="switch"]')?.getAttribute("aria-checked") === "true");
@@ -135,6 +149,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await v.locator(".lib-skillmore > summary").click();
         await local.waitFor();
         assert.equal(await local.locator('[role="switch"]').getAttribute("aria-checked"), "false");
+        assert.equal(await local.locator(".lib-check").count(), 0, "nothing to check");
         const beforeLocal = posts.length;
         await local.locator('[role="switch"]').click();
         await page.waitForFunction((x) => document.querySelector("#status").textContent.trim() === x, w.onNone);

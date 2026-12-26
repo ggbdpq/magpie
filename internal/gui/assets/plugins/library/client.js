@@ -10401,15 +10401,9 @@ magpie.plugin("library", (ctx) => {
       // found to do
       if (lib.skills.length > 1 && all.length) rh.append(pickButton("skills"));
       let check = false, again = false, updAll = false;
-      if (lib.checkFolders || lib.skills.some((s) => s.kind === "github" || s.kind === "git")) {
-        const c = button(checking ? t("Checking…") : t("Check for updates"), "lib-updall lib-check", () => checkSkills());
-        c.title = lib.checkFolders
-          ? t("Look in the repositories and folders your skills came from for changes and new skills")
-          : lib.skills.some((s) => s.kind === "git")
-          ? t("Ask the repositories your skills came from which skills changed since they were installed")
-          : t("Ask GitHub which skills changed since they were installed");
-        c.disabled = checking;
-        if (checking) { c.classList.add("busy"); rh.append(c); }
+      const c = skillCheckButton();
+      if (c) {
+        if (checking) rh.append(c);
         else check = [c, REAPPLY];
       }
       // the groups traced again: a pack added a while ago is mostly older
@@ -13107,12 +13101,29 @@ magpie.plugin("library", (ctx) => {
     openLib(ed);
   }
 
+  // The same check in the library's menu and beside Update by themselves (#9952).
+  function skillCheckButton() {
+    if (!lib.checkFolders && !lib.skills.some((s) => s.kind === "github" || s.kind === "git")) return null;
+    const c = button(checking ? t("Checking…") : t("Check for updates"), "lib-updall lib-check", () => checkSkills());
+    c.title = lib.checkFolders
+      ? t("Look in the repositories and folders your skills came from for changes and new skills")
+      : lib.skills.some((s) => s.kind === "git")
+      ? t("Ask the repositories your skills came from which skills changed since they were installed")
+      : t("Ask GitHub which skills changed since they were installed");
+    c.disabled = checking;
+    c.classList.toggle("busy", checking);
+    return c;
+  }
+
   function skillAutoPart() {
     const list = el("div", "list lib-list lib-hublist lib-skillauto");
     const row = el("div", "row lib-row lib-hub");
     const who = el("div", "who");
     who.append(el("div", "name", t("Update by themselves")));
     who.append(el("div", "sub wraps", t("Fetch skills from GitHub and git again when they change there. One you changed here stays as it is.")));
+    // Keep the switch beside the words even in a narrow window.
+    const check = skillCheckButton();
+    if (check) who.append(check);
     // switched on, it looks at once: what that updated is said first
     const auto = (on) => change("skills/auto-update", { on }, on ? (res) => [updatedSaid(res), t("Skills update by themselves now")].filter(Boolean).join(" · ") : t("Skills wait for you to update them now"));
     // the first time on, with agents' own skills in the library's way,

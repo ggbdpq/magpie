@@ -285,6 +285,12 @@ var (
 
 // Main runs magpie with os.Args, at the version the build was stamped with.
 func Main(v string) {
+	// Termux can insert the executable's full path before the command
+	// (#11637). It names that path separately; argv[0] may just be "magpie".
+	if runtime.GOOS == "android" && len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "/") &&
+		os.Args[1] == os.Getenv("TERMUX_EXEC__PROC_SELF_EXE") {
+		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+	}
 	version, catalog.Build = v, v
 	log.SetOutput(applog.Stderr())
 	// before anything looks a name up: on Android, Go's resolver finds no

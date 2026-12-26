@@ -91,6 +91,27 @@ const L = {
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": gateway timing includes the wait and replies without a first-token time", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const p = await browser.newPage({ reducedMotion: "reduce" });
+    p.setDefaultNavigationTimeout(60000);
+    await p.route("**/*", server("zh"));
+    // #11043: the three visible rows are local. Of 84 gateway requests
+    // with output and a duration, 76 have a measured generation speed.
+    await p.route("**/api/usage/requests?*", (route) => route.fulfill({ json: {
+      ...ledger("day"), total: 87, calls: 87, timed: 76, decode_n: 76, floor_n: 0, rates: { s: { [bin(48)]: 76 } },
+      gateway_timing: { requests: 84, out: 29158, ms: 694966 },
+    } }));
+    await p.goto("http://magpie.test/?view=usage");
+    await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+    const card = p.locator("#ledKpi .blk").nth(4);
+    const tip = await card.getAttribute("title");
+    assert((await card.locator(".v").textContent()).startsWith("48 token/秒"));
+    assert(tip.includes("76 次实测回复的中位数"));
+    assert(tip.includes("网关端到端（含首字等待，按耗时加权） · 41.96 token/秒 · 84 个请求"), tip);
+  });
+
   test(engine + ": a group's speed is the median of its replies', not their sums", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));

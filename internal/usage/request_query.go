@@ -72,6 +72,9 @@ type RequestPage struct {
 	// Speeds are the models of the rows the filter keeps, ranked by the
 	// median speed of their requests (speed_rank.go)
 	Speeds []ModelSpeed
+	// GatewayTiming is over every page of the filtered rows, not just
+	// the replies long enough to rank.
+	GatewayTiming GatewayTiming
 	// ProviderSpeeds are the same rows' models on each provider they were
 	// tried on: speed, first token, and how the tries went (speed_rank.go)
 	ProviderSpeeds []ProviderSpeed
@@ -84,6 +87,13 @@ type RequestPage struct {
 	// Tools are the MCP tool calls the filter keeps, by tool, when it
 	// keeps those alone (mcpTools)
 	Tools []ToolCalls
+}
+
+func (p *RequestPage) setSpeeds(s speedRank) {
+	p.Speeds, p.ProviderSpeeds = s.result(), s.providers()
+	for _, m := range s {
+		p.GatewayTiming.add(m.Gateway)
+	}
 }
 
 // rowText is every string of a row's record, the upstream's own stop
@@ -2253,7 +2263,7 @@ func buildRequestBlocksIn(p Period, f Filter, offset, limit int, now time.Time, 
 	slices.Sort(out.Purposes)
 	out.CallerKeys = callerGroups(callers)
 	out.Accounts = callerGroups(accounts)
-	out.Speeds, out.ProviderSpeeds = speeds.result(), speeds.providers()
+	out.setSpeeds(speeds)
 	for _, d := range Dimensions {
 		out.By[d] = sharesOf(groups[d])
 	}
@@ -2391,7 +2401,7 @@ func pageFromLedgerAt(p Period, f Filter, offset, limit int, all Ledgered, now t
 	if f.picksMCP() {
 		out.Tools = tools.list(toolsEnd(p.Until(now), now), f.Day != "")
 	}
-	out.Speeds, out.ProviderSpeeds = speeds.result(), speeds.providers()
+	out.setSpeeds(speeds)
 	chartRows := l.Rows
 	if f.Day != "" {
 		chartFilter := f

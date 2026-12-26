@@ -442,6 +442,17 @@ tokens over summed time, as its tooltip says, beside the same over each
 request's whole time, for comparing with tools that time a request whole;
 its window already leaves out the wait for the first token.
 
+The Requests tab's Output speed tooltip also gives the gateway's end-to-end
+rate (#11043), without changing that median. Over the filtered rows on all
+pages, `gateway_timing` counts final, answered gateway requests with positive
+output and duration, even short replies or ones without a first-token time.
+It divides their output by their summed seconds, counting the wait for the
+first token and each concurrent request's time. No such calls or an older
+page without these sums: no extra line. The sums travel with the model
+counts in [`speed_rank.go`](../../internal/usage/speed_rank.go), before the
+ranking's cutoffs. Version 15 of the settled counts rebuilds those derived
+sums once, not the log or row caches.
+
 The Requests tab's trend has a First token metric beside Speed (GoForceX
 on X; `ttft` in `LED_TREND`, [`plugins/usage/page.js`](../../internal/gui/assets/plugins/usage/page.js)).
 A wait, like a speed, is a mean and doesn't add up (`ledMean` in `app.js`):

@@ -3944,6 +3944,12 @@ function renderLedgerDash(l) {
   const ttft = ledTTFT(l) ? t("first token in {ms} on average", { ms: ledTook(ledTTFT(l)) }) + " · " + t(l.timed === 1 ? "{k} timed reply" : "{k} timed replies", { k: ledNum(l.timed) }) : t("no streamed replies timed");
   const speedCard = block("Output speed", gs ? gs.mainParts : "—", gs?.other ? line(gs.other) : null,
     "", [gs?.title, t("All output tokens the vendor counted, reasoning and tool calls included, a second from the first output to the end, over the streamed replies") + ". " + t("A reply whose stream didn't show its reasoning being written is timed from when its request went out")].filter(Boolean).join("\n"));
+  const gw = l.gateway_timing;
+  if (gw?.requests > 0 && gw.out > 0 && gw.ms > 0) {
+    const rate = ledNum(+(1000 * gw.out / gw.ms).toFixed(2));
+    speedCard.title += "\n" + [t("Gateway end to end (including the wait for the first token, weighted by duration)"),
+      t("{n} tok/s", { n: rate }), t(gw.requests === 1 ? "{n} request" : "{n} requests", { n: ledNum(gw.requests) })].join(" · ");
+  }
   speedCard.append(Object.assign(line(ttft), { className: "sub ttft" }));
   drawLedTrend();
 }

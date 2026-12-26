@@ -1,6 +1,7 @@
 package usageapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,49 @@ func TestLedgerSendsTheModelSpeedRanking(t *testing.T) {
 	for _, k := range []string{`"speeds":[{`, `"tps":`, `"ttft_ms":`, `"requests":3`, `"speed_min":100`} {
 		if !strings.Contains(string(b), k) {
 			t.Fatalf("the page lacks %s", k)
+		}
+	}
+}
+
+// #11043: count the whole request, not just the time after the first
+// token. A short reply without a first-token time still belongs in it.
+func TestLedgerGatewayTimingAcrossPages(t *testing.T) {
+	now := time.Now()
+	recapHome(t, now)
+	for i, r := range []usage.Record{
+		{Output: 500, TTFT: 1000, Millis: 11000, Tries: 2},
+		{Output: 4, Millis: 1000},
+		{Output: 50, Millis: 200, Status: 500},
+		{Output: 50, Millis: 200, Status: 499, Error: usage.AgentCanceled},
+		{Output: 50, Millis: 200, HandedOn: true},
+		{Output: 50, Millis: 200, Source: usage.SourceReported},
+		{Output: 50}, {Millis: 200},
+		{Output: 50, Millis: 200, Provider: "other"},
+		{Output: 50, Millis: 200, Model: "other"},
+	} {
+		r.Time, r.Agent = now.Add(-time.Duration(i+1)*time.Minute), "codex"
+		r.Status = cmp.Or(r.Status, 200)
+		r.Provider = cmp.Or(r.Provider, "p")
+		r.Model = cmp.Or(r.Model, "m")
+		usage.Append(r)
+	}
+	for _, offset := range []int{0, 1} {
+		page := LedgerPage(usage.All, usage.Filter{Provider: "p", Model: "m"}, offset, 1)
+		if len(page.Rows) != 1 || page.Offset != offset {
+			t.Fatalf("page at %d: got %d rows at %d", offset, len(page.Rows), page.Offset)
+		}
+		b, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Timing struct{ Requests, Out, Ms int } `json:"gateway_timing"`
+		}
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if g := got.Timing; g.Requests != 2 || g.Out != 504 || g.Ms != 12000 {
+			t.Fatalf("gateway timing at offset %d: %+v, want 2 requests, 504 tokens in 12000 ms", offset, g)
 		}
 	}
 }

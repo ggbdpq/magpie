@@ -18,7 +18,7 @@ import (
 // settled days, under settledCountVersion. A change that counts them
 // otherwise changes it: raise settledCountVersion and set this to the new
 // hash in the same commit.
-const settledCounted = "2c617e078d24f5d705683464cc51f00da26be0a8d86cd356affc4365c50b11a3"
+const settledCounted = "2ce36485a3c1975ae68ce29eef70f50f862573521e6b1b2226fef6c5f88c7493"
 
 // The settled days, a page's cells and Codex's effort are kept on disk
 // under settledCountVersion, not under this package's source: an upgrade

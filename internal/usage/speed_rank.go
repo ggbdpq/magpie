@@ -252,6 +252,21 @@ type ProviderSpeed struct {
 	Swapped int `json:"swapped,omitempty"`
 }
 
+// GatewayTiming counts answered gateway requests with output and a
+// duration (#11043). The wait for the first token is part of each one's
+// time, so neither a stream nor a first-token time is needed.
+type GatewayTiming struct {
+	Requests int   `json:"requests"`
+	Out      int64 `json:"out"`
+	Ms       int64 `json:"ms"`
+}
+
+func (g *GatewayTiming) add(o GatewayTiming) {
+	g.Requests += o.Requests
+	g.Out += o.Out
+	g.Ms += o.Ms
+}
+
 // modelHist is what one model's counted requests measured on one
 // provider, and how its tries there went.
 type modelHist struct {
@@ -262,6 +277,8 @@ type modelHist struct {
 	Tries    int       `json:"r,omitempty"`
 	Failed   int       `json:"f,omitempty"`
 	Swapped  int       `json:"w,omitempty"`
+	// Gateway includes replies too short or untimed for the ranking.
+	Gateway GatewayTiming `json:"g,omitzero"`
 }
 
 // speedRank collects the histograms of every model on every provider,
@@ -316,6 +333,9 @@ func (s speedRank) add(r *Row) {
 	case r.Swapped:
 		m.Swapped++
 	}
+	if r.Source == "" && r.Output > 0 && r.Millis > 0 {
+		m.Gateway.add(GatewayTiming{Requests: 1, Out: int64(r.Output), Ms: r.Millis})
+	}
 	if r.TTFT <= 0 || r.Output < MinRankTokens {
 		return
 	}
@@ -337,6 +357,7 @@ func (s speedRank) merge(o speedRank) {
 		m.Tries += x.Tries
 		m.Failed += x.Failed
 		m.Swapped += x.Swapped
+		m.Gateway.add(x.Gateway)
 		m.Speed = m.Speed.plus(x.Speed)
 		m.TTFT = m.TTFT.plus(x.TTFT)
 		m.Took = m.Took.plus(x.Took)

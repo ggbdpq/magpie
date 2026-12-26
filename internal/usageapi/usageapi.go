@@ -479,6 +479,8 @@ type Ledger struct {
 	ProviderSpeeds []ProviderSpeed `json:"provider_speeds"`
 	// SpeedMin is the fewest output tokens a request wrote to count in it
 	SpeedMin int `json:"speed_min"`
+	// GatewayTiming includes the wait for the first token over all pages.
+	GatewayTiming usage.GatewayTiming `json:"gateway_timing,omitzero"`
 	// BigWrite: the request that wrote the most to the cache, of the rows
 	// the filter keeps
 	BigWrite usage.BigWrite `json:"big_write"`
@@ -618,6 +620,7 @@ func ledgerOf(p usage.Period, f usage.Filter, offset int, l usage.RequestPage) L
 	out.Bucket, out.Series = l.Bucket, l.Series
 	out.Purposes = l.Purposes
 	out.BigWrite = l.Big
+	out.GatewayTiming = l.GatewayTiming
 	out.Tools = l.Tools
 	out.Day = f.Day
 	out.Unread = unread()

@@ -15239,6 +15239,7 @@ function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key sp
     b.setAttribute("role", o.go ? "menuitem" : o.group || multi && o.v && o.v !== "\x00" || typeof o.ticked === "boolean" ? "menuitemcheckbox" : "menuitemradio");
     const words = el("span", "pm-words");
     words.append(el("span", "pm-name", o.literalName ? o.name : t(o.name)), el("span", "pm-note", t(o.note)));
+    if (o.font) words.firstChild.style.fontFamily = o.font;
     b.append(el("span", "pm-tick"), words);
     tick(b, o);
     b.onclick = (e) => {
@@ -19159,6 +19160,11 @@ function closestFont(styles, old) {
   return [...styles].sort((a, b) =>
     Number(a.style !== "normal") - Number(b.style !== "normal") || Math.abs(a.weight - 400) - Math.abs(b.weight - 400) || Math.abs(a.stretch - 100) - Math.abs(b.stretch - 100))[0];
 }
+function fontOpts(none) {
+  return [{ v: "", name: none, literalName: true },
+    ...(fontList || []).map(({ name }) => ({ v: name, name, font: desktopFonts.quoted(name), literalName: true })),
+    { v: null, name: "Refresh fonts", note: fontListError ? "Couldn't read installed fonts" : "", always: true }];
+}
 function renderFonts(s) {
   const current = fontChoices(s);
   for (const [key, id, label] of [["uiFont", "uiFontRow", "Interface font"], ["codeFont", "codeFontRow", "Code font"]]) {
@@ -19186,13 +19192,10 @@ function renderFonts(s) {
       e.stopPropagation();
       if (pill.classList.contains("open")) return closeProtoMenu();
       if (web) await window.webFonts?.ask();
-      const options = [{ v: "", name: t("System default"), note: "", literalName: true },
-        ...(fontList || []).map((f) => ({ v: "family:" + f.name, name: f.name, note: "", literalName: true })),
-        { v: "refresh", name: t("Refresh fonts"), note: fontListError ? t("Couldn't read installed fonts") : "", literalName: true, always: true }];
-      openProtoMenu(pill, options, chosen ? "family:" + chosen.family : "", (v) => {
-        if (v === "refresh") { loadFonts(true); return; }
-        if (!v) { chooseFont(key, null); return; }
-        const next = fontList.find((f) => "family:" + f.name === v);
+      openProtoMenu(pill, fontOpts(t("System default")), chosen?.family || "", (v) => {
+        if (v === null) return loadFonts(true);
+        if (!v) return chooseFont(key, null);
+        const next = fontList.find((f) => f.name === v);
         if (next?.styles.length) chooseFont(key, closestFont(next.styles, chosen));
       }, label, "sess-menu font-menu", "right", false, "Search fonts…");
       if (web) window.webFonts?.typing(key);

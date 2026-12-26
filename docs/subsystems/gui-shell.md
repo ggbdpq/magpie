@@ -1952,7 +1952,8 @@ selected by a distro's `PI_CODING_AGENT_DIR`, XDG variables or
 ### Desktop fonts
 
 Settings → General offers independent interface and code fonts, each with
-the installed family's actual styles. `GET /api/fonts` calls
+the installed family's actual styles. The interface, code and fallback font
+menus draw each family name in its own font (#8698). `GET /api/fonts` calls
 [`fonts.List`](../../internal/fonts/fonts.go): DirectWrite on Windows,
 CoreText on macOS and Fontconfig on Linux. Discovery is lazy, cached in the
 handler, and refreshed by the menu. It returns names and CSS traits, never

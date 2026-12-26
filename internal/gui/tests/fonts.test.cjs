@@ -118,6 +118,29 @@ const css = (page, selector) => page.locator(selector).evaluate(e => {
 const engines = [["chromium", chromium], ["webkit", webkit]].filter(([name]) => !process.env.BROWSER || process.env.BROWSER === name);
 
 for (const [engine, runtime] of engines) {
+  test(`${engine}: each font family name previews itself`, async () => {
+    const browser = await runtime.launch();
+    try {
+      const list = [...catalogue.slice(0, 3), { name: "refresh", styles: [face("refresh")] }];
+      const { page, api, errors } = await open(browser, "en", { list });
+      for (const key of ["uiFont", "codeFont", "fallbackFont"]) {
+        if (key === "fallbackFont") await fallbackPick(page);
+        else await page.locator("#" + key + "Row .font-family").click();
+        const menu = page.locator(".font-menu");
+        const previews = await menu.locator(".pm-name").evaluateAll(names => names.map(n => {
+          const expected = document.createElement("span");
+          expected.style.fontFamily = JSON.stringify(n.textContent);
+          return n.style.fontFamily === expected.style.fontFamily;
+        }));
+        assert.deepEqual(previews, [false, true, true, true, true, false], "only family names preview their font");
+        await menu.getByText("refresh", { exact: true }).click();
+        await settled(page);
+        assert.equal(key === "fallbackFont" ? api.cur[key] : api.cur[key].family, "refresh");
+      }
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   for (const lang of ["en", "zh"]) test(`${engine} ${lang}: independent installed fonts, real styles, persistence and reset`, async () => {
     const browser = await runtime.launch();
     try {

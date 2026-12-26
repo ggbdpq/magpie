@@ -24,12 +24,9 @@ window.drawFallbackFont = function drawFallbackFont(s) {
     e.stopPropagation();
     if (pick.classList.contains("open")) return closeProtoMenu();
     if (web) await window.webFonts?.ask();
-    const options = [{ v: "", name: t("None"), note: "", literalName: true },
-      ...(fontList || []).map((f) => ({ v: "family:" + f.name, name: f.name, note: "", literalName: true })),
-      { v: "refresh", name: t("Refresh fonts"), note: fontListError ? t("Couldn't read installed fonts") : "", literalName: true, always: true }];
-    openProtoMenu(pick, options, chosen ? "family:" + chosen : "", (v) => {
-      if (v === "refresh") { loadFonts(true); return; }
-      chooseFont("fallbackFont", v ? v.slice("family:".length) : "");
+    openProtoMenu(pick, fontOpts(t("None")), chosen, (v) => {
+      if (v === null) return loadFonts(true);
+      chooseFont("fallbackFont", v);
     }, "Fallback font", "sess-menu font-menu", "right", false, "Search fonts…");
     if (web) window.webFonts?.typing("fallbackFont");
   };

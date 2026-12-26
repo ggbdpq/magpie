@@ -614,6 +614,9 @@ func libraryStatus() error {
 	if err != nil {
 		return err
 	}
+	// Compare the same IDs across sections. Sort a copy before adding
+	// any "not installed here" labels, leaving the library's order alone.
+	byID := func(ids []string) []string { return slices.Sorted(slices.Values(ids)) }
 	on := func(ids []string) string {
 		if len(ids) == 0 {
 			return muted.Render("no agent")
@@ -630,7 +633,7 @@ func libraryStatus() error {
 	}
 	here := func(ids []string, holds func(library.AgentView) string) []string {
 		out := []string{}
-		for _, id := range ids {
+		for _, id := range byID(ids) {
 			a, ok := listed[id]
 			switch {
 			case !ok:
@@ -654,7 +657,7 @@ func libraryStatus() error {
 	if strings.TrimSpace(v.Instructions.Shared) == "" {
 		fmt.Println(" ", muted.Render("none yet · magpie library instructions set <file>"))
 	} else {
-		fmt.Printf("  %d lines → %s\n", strings.Count(strings.TrimRight(v.Instructions.Shared, "\n"), "\n")+1, on(to))
+		fmt.Printf("  %d lines → %s\n", strings.Count(strings.TrimRight(v.Instructions.Shared, "\n"), "\n")+1, on(byID(to)))
 	}
 	for _, a := range v.Instructions.Agents {
 		if a.Edited {
@@ -696,7 +699,7 @@ func libraryStatus() error {
 				keep[a.Hub] = append(keep[a.Hub], a.ID)
 			}
 		}
-		fmt.Printf("  %s → %s\n", bold.Render("magpie")+muted.Render(" (one server in place of these, at "+v.HubPath+"<agent>)"), on(given))
+		fmt.Printf("  %s → %s\n", bold.Render("magpie")+muted.Render(" (one server in place of these, at "+v.HubPath+"<agent>)"), on(byID(given)))
 		for _, why := range []string{"no-remote", "commands", "taken", "own"} {
 			if len(keep[why]) == 0 {
 				continue
@@ -707,15 +710,16 @@ func libraryStatus() error {
 				"taken":     "a library server is called magpie, so each agent keeps each server's own entry",
 				"own":       "has an MCP server called magpie of its own, so it keeps each server's own entry",
 			}[why]
-			fmt.Println("   ", amber.Render("!"), strings.Join(keep[why], ", "), muted.Render(say))
+			fmt.Println("   ", amber.Render("!"), strings.Join(byID(keep[why]), ", "), muted.Render(say))
 		}
 	}
 	var found, own []string
 	for _, f := range v.FoundServers {
+		agents := strings.Join(byID(f.Server.Agents), ", ")
 		if f.Own {
-			own = append(own, f.Server.Name+muted.Render(" ("+strings.Join(f.Server.Agents, ", ")+"'s own)"))
+			own = append(own, f.Server.Name+muted.Render(" ("+agents+"'s own)"))
 		} else {
-			found = append(found, f.Server.Name+muted.Render(" ("+strings.Join(f.Server.Agents, ", ")+")"))
+			found = append(found, f.Server.Name+muted.Render(" ("+agents+")"))
 		}
 	}
 	if len(found) > 0 {
@@ -744,7 +748,7 @@ func libraryStatus() error {
 			fmt.Println("   ", muted.Render("calls "+strings.Join(missing, ", ")+", not in the library yet · magpie library skill add-calls "+s.Name))
 		}
 		if len(ungiven) > 0 {
-			fmt.Println("   ", muted.Render("calls "+strings.Join(ungiven, ", ")+", not given to "+strings.Join(agents, ", ")))
+			fmt.Println("   ", muted.Render("calls "+strings.Join(ungiven, ", ")+", not given to "+strings.Join(byID(agents), ", ")))
 		}
 	}
 	fmt.Println(muted.Render("  kept in " + v.Dir + " · magpie library help"))

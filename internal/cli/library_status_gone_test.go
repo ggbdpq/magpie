@@ -69,3 +69,34 @@ func TestLibraryStatusLeavesOutAgentsNotHere(t *testing.T) {
 		}
 	}
 }
+
+// #11031: the instructions follow the order agents were found in, which
+// need not be the order of the same agents beside a skill or a server.
+func TestLibraryStatusAgentOrder(t *testing.T) {
+	projectSandbox(t)
+	agy := filepath.Join(os.Getenv("HOME"), "bin", "agy")
+	testenv.Program(t, agy, "#!/bin/sh\n")
+	if err := os.WriteFile(agy+".exe", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text := "Answer briefly.\nUse examples."
+	who := []string{"claude", "codex", "agy"}
+	if _, err := library.SaveInstructions(library.InstructionsChange{Shared: &text, Agents: who}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.SkillAgents("pdf", who); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.SaveServer("", library.Server{Name: "fs", Transport: "stdio", Command: "npx", Agents: []string{"codex", "agy"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error { return libraryCmd([]string{"library"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{"2 lines → agy, claude, codex", "pdf → agy, claude, codex", "fs npx → agy, codex", "docx → no agent"} {
+		if !strings.Contains(out, row+"\n") {
+			t.Errorf("want agents in ID order: %q in\n%s", row, out)
+		}
+	}
+}

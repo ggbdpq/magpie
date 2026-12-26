@@ -227,16 +227,18 @@ func publicRef(ref string, spelling func(string) string) string {
 // whose id is not auto-…, or none of whose members is its model: one the
 // user made, whatever it is called, stays group/<id>. Every spelling it
 // had before is still the group (CanonicalRef).
-func spelledIn(g Group, same map[string]string) string {
+// For a newly found group es has the entries in g.Members' order; nil
+// for a saved group, whose members need not be in the catalog.
+func spelledIn(g Group, same map[string]string, es []Entry) string {
 	if !strings.HasPrefix(g.ID, "auto-") {
 		return ""
 	}
 	var own, alike []string
-	for _, id := range g.Members {
+	for i, id := range g.Members {
 		if strings.HasPrefix(id, GroupPrefix) || IsPattern(id) {
 			continue
 		}
-		model, _ := MemberEffort(id)
+		model, _ := memberEffortIn(es, id)
 		pid, m, ok := strings.Cut(model, "/")
 		if !ok || m == "" {
 			continue
@@ -249,11 +251,21 @@ func spelledIn(g Group, same map[string]string) string {
 		}
 		if "auto-"+Slug(mergeName(m)) == g.ID {
 			own = append(own, lastPart(windowless(m)))
-		} else if v := unprefixedOf(pid, m); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
+			continue
+		}
+		var cs []string
+		var e *Entry
+		if es != nil {
+			e = &es[i]
+			cs = e.Provider.Catalogs()
+		} else {
+			cs = catalogsOfProvider(pid)
+		}
+		if v := catalog.Unprefixed(cs, m); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
 			alike = append(alike, v) // Kimi Code's k3.1-pro: kimi-k3.1-pro
-		} else if v := releaseOf(pid, m); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
+		} else if v := catalog.Release(cs, windowless(m)); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
 			alike = append(alike, v) // Ark's deepseek-v4-1-flash-261214: deepseek-v4.1-flash-1214
-		} else if v := foundAsOf(pid, m); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
+		} else if v := foundAsOf(pid, m, e); v != "" && "auto-"+Slug(mergeName(v)) == g.ID {
 			alike = append(alike, v) // AutoClaw's zai_glm-5.3-flash, Qoder's gmodel
 		}
 	}

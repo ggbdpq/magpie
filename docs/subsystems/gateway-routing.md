@@ -93,6 +93,13 @@ goes to its model (`AutoStandIn`); a group of one that one of the user's
 holds keeps it on until taken out (`foundHeld`, as `SetAutoGroups` does;
 `TestAutoGroupsOfOne`).
 
+A newly found group's spelling comes from the same catalog entries that
+made it (`autoGroupsOf`, `spelledIn`). Looking up each provider again to
+name the group could wait on another request's build of the provider list
+once per member, long enough for a request to be stopped before routing
+(#11596, `TestFoundGroupSpelledFromEntries`). Saved groups can name members
+outside that catalog and still look them up.
+
 The Routing groups page lists the user's own groups first and the found
 ones after them, under a fold of their own ("Found by magpie", with how
 many; `gFoundFold` in `plugins/routing/client.js`), folded until opened and

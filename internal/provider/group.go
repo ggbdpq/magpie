@@ -793,6 +793,13 @@ func buildGroupsIn(entries []Entry) []Group {
 	if !served(f.Groups) { // plugins/groups is off: the user's own aren't served
 		out = slices.DeleteFunc(out, func(g Group) bool { return !g.Auto })
 	}
+	// The groups found below already have their spelling, from the entries
+	// they were made of. Asking for the providers again for each member
+	// can wait on another request's build each time (#11596).
+	same := heldSettings().ModelSameAs
+	for i := range out {
+		out[i].Spelled = spelledIn(out[i], same, nil)
+	}
 	if !f.NoAutoGroups {
 		for _, g := range found {
 			if slices.ContainsFunc(out, func(o Group) bool { return o.ID == g.ID }) {
@@ -801,10 +808,6 @@ func buildGroupsIn(entries []Entry) []Group {
 			g.Hidden = hidden[g.ID]
 			out = append(out, g)
 		}
-	}
-	same := heldSettings().ModelSameAs
-	for i := range out {
-		out[i].Spelled = spelledIn(out[i], same)
 	}
 	return orderedGroups(out, f.GroupOrder)
 }
@@ -1274,18 +1277,6 @@ func catalogsOfProvider(pid string) []string {
 	return nil
 }
 
-// unprefixedOf is the model pid's catalogs say its model is, listed with
-// the maker's name left off (catalog.Unprefixed), "" for none.
-func unprefixedOf(pid, model string) string {
-	return catalog.Unprefixed(catalogsOfProvider(pid), model)
-}
-
-// releaseOf is the release of a model pid's model is, by a snapshot date
-// in its id or by pid's catalogs (catalog.Release), "" for none.
-func releaseOf(pid, model string) string {
-	return catalog.Release(catalogsOfProvider(pid), windowless(model))
-}
-
 // mergeKeyIn is what the groups magpie finds merge pid's model by: the
 // model the user said it is the same as (same, by "<provider>/<model>"),
 // spelt as vendors agree on it, else the model pid's catalogs (cs) say an
@@ -1317,9 +1308,12 @@ func mergeKeyIn(cs []string, pid, model, name string, same map[string]string) st
 	return mergeName(model)
 }
 
-// foundAsOf is foundAs of provider pid's model, its name read from pid's
-// list only for an id models.dev knows no model by.
-func foundAsOf(pid, model string) string {
+// foundAsOf is foundAs with the vendor's name from the entry, or,
+// without one, read from pid's list for an id models.dev doesn't know.
+func foundAsOf(pid, model string, e *Entry) string {
+	if e != nil {
+		return foundAs(pid, model, cmp.Or(e.Default, e.Name))
+	}
 	if v := makerGlued(model); v != "" {
 		return v
 	}
@@ -1643,7 +1637,7 @@ func autoGroupsOf(entries []Entry, same map[string]string, least int) []Group {
 		// it, that spelling itself, not the first provider's (XYenon on
 		// Discord: glm-5-3-flash beside auto/glm-5.3-flash). A group the
 		// user changed is stored with their name, never this one.
-		g.Spelled = spelledIn(g, same)
+		g.Spelled = spelledIn(g, same, es)
 		if n := catalog.NameOf(g.Spelled); g.Spelled != "" && n != "" {
 			g.Name = n
 		} else if g.Spelled != "" && g.Name == es[0].Model {

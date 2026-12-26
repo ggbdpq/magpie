@@ -152,3 +152,28 @@ func TestFoundGroupTakesKimiCodesPreset(t *testing.T) {
 		})
 	}
 }
+
+// The providers are in the entries the group is being built from. A new
+// look can wait on another request (#11596), or give another catalog: here
+// neither provider is on disk, but both entries say whose k3.1-pro it is.
+func TestFoundGroupSpelledFromEntries(t *testing.T) {
+	unprefixedHome(t)
+	entry := func(id, catalog string) Entry {
+		p := &Provider{ID: id, Catalog: catalog}
+		return Entry{ID: id + "/k3.1-pro", Model: "k3.1-pro", Name: "k3.1-pro", Provider: p}
+	}
+	es := []Entry{entry("kc", "kimi-code-plan-global"), entry("kccn", "kimi-code-plan-cn")}
+	before := AllBuilt.Load()
+	found := autoGroups(es, nil)
+	if n := AllBuilt.Load() - before; n != 0 {
+		t.Errorf("finding one group read all providers %d more times", n)
+	}
+	for _, gs := range [][]Group{found, groupsIn(es)} {
+		if len(gs) != 1 {
+			t.Fatalf("got %d groups, want one", len(gs))
+		}
+		if got := gs[0].Spelled; got != "kimi-k3.1-pro" {
+			t.Errorf("%s spelt %q, want kimi-k3.1-pro", gs[0].ID, got)
+		}
+	}
+}

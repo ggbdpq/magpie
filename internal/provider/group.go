@@ -2311,7 +2311,7 @@ func listedSpelling(entries []Entry, pid, m string) string {
 // Resolve, which still takes it.
 func ResolveRoute(id string) (Provider, string, bool) {
 	entries := providerEntries()
-	p, m, ok := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	p, m, ok := resolveIn(entries, ThroughSelf(WithoutClaudeMark(id)))
 	// one pass for the one model, not a map of every entry (entriesBy):
 	// a request asks it for each fallback it may go to
 	find := func(pid, model string) int {
@@ -2338,7 +2338,7 @@ func ResolveRoute(id string) (Provider, string, bool) {
 // others (JNDliuliuM on X: Codex CLI still on it after a restart).
 func Unpicked(id string) (pid string, ok bool) {
 	entries := providerEntries()
-	p, m, found := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	p, m, found := resolveIn(entries, ThroughSelf(WithoutClaudeMark(id)))
 	if !found {
 		return "", false
 	}
@@ -2374,7 +2374,7 @@ func Unpicked(id string) (pid string, ok bool) {
 // video, embedding, speech or transcription model), whose picks are kept
 // apart from the chat models'.
 func Unticked(id string) (Provider, string, bool) {
-	id = ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]"))
+	id = ThroughSelf(WithoutClaudeMark(id))
 	if id == "" || IsGroupRef(id) {
 		return Provider{}, "", false
 	}

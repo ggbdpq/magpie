@@ -1260,3 +1260,45 @@ func TestUpstreamNamesAreReadOnceInATurn(t *testing.T) {
 		t.Errorf("the relay answered with the name the turn went out under, which is no swap: %+v", route)
 	}
 }
+
+// Claude Code's mark for a 1M window can be part of the id itself.
+// A relay serves both ids, and can have a wire name for just one (#11592).
+func TestListedOneMillionID(t *testing.T) {
+	fresh(t)
+	const plain = "DeepSeek-V4.1-Flash-1214"
+	const long = plain + "[1m]"
+	const claude = "claude-sonnet-4-6"
+	var seen asked
+	relay := asking(t, &seen)
+	if err := catalog.SaveLive("relay", relay.URL, []catalog.Model{{ID: plain}, {ID: long}, {ID: claude}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: t.Name(), Chat: relay.URL}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	ask := func(model, want string) {
+		t.Helper()
+		code, body := askOf(s, "/v1/messages", `{"model":"relay/`+model+`","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", model, code, body)
+		}
+		seen.wire(t, model, []string{want})
+	}
+	ask(long, long)
+	ask(claude+"[1m]", claude)
+	if err := provider.SetUpstreamName("relay/"+long, "vendor-max"); err != nil {
+		t.Fatal(err)
+	}
+	ask(long, "vendor-max")
+	ask(plain, plain)
+
+	// With just the plain model ticked, the other must not go there.
+	if err := provider.SetModels("relay", []string{plain}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := askOf(s, "/v1/chat/completions", everyTalk("relay/" + long)[0].body)
+	if code != 403 || len(seen.all()) != 0 {
+		t.Errorf("unticked %s: %d %.200s, sent %v", long, code, body, seen.all())
+	}
+}

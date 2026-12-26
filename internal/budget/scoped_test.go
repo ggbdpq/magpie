@@ -201,3 +201,35 @@ func TestScopedLimitCountsEverySpelling(t *testing.T) {
 		t.Error("another model refused:", r)
 	}
 }
+
+// The models a relay lists with and without [1m] are held separately
+// (#11592), by price and by a limit naming just one of them.
+func TestHoldListedOneMillionID(t *testing.T) {
+	const long = "plan/m1[1m]"
+	who := scopedKey(t, access.Limit{Period: "day", Tokens: 1000, Models: []string{long}})
+	if err := catalog.SaveLive("plan", "https://plan.example/v1", []catalog.Model{{ID: "m1"}, {ID: "m1[1m]"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SetModels("plan", []string{"m1", "m1[1m]"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for id, price := range map[string]float64{"plan/m1": 1, long: 7} {
+		if err := provider.SetModelPrice(id, &catalog.Price{Input: price, Output: price}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := HoldPrice(long, 1000, now) * 1e6; got < 6.999999 || got > 7.000001 {
+		t.Errorf("%s held at %v per million, want 7", long, got)
+	}
+	Append(usage.Record{Time: now, Provider: "plan", Model: "m1[1m]", Input: 1200, Status: 200, CallerKeyID: who.KeyID})
+	if release, r := Reserve(who, -1, long, now); r == nil {
+		release()
+		t.Errorf("%s not held to its own limit", long)
+	}
+	if release, r := Reserve(who, -1, "plan/m1", now); r != nil {
+		t.Errorf("plain model refused: %v", r)
+	} else {
+		release()
+	}
+}

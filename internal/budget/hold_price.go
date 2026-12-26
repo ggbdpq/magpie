@@ -52,7 +52,7 @@ func reachedPrice(s settings.Settings, model string, tokens int64, now time.Time
 	// Claude Code's 1M mark is the model (a longer input's tier is
 	// tokens'), and so is a model asked at an effort of its own, "m:high"
 	// (a Claude Code tier, the gateway's askedAt)
-	ref := strings.TrimSuffix(strings.TrimSpace(model), "[1m]")
+	ref := provider.WithoutClaudeMark(model)
 	if m, e := provider.MemberEffort(ref); e != "" && !strings.Contains(e, "+") {
 		ref = m
 	}

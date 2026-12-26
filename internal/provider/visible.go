@@ -117,7 +117,7 @@ func ShownEntry(agent, id string) (Entry, bool) {
 // An agent that keeps magpie's models in its own file asks it for the model
 // it starts on, whose entry outlives its place in the list.
 func ServedFor(agent, ref string) (Entry, bool) {
-	e, ok := servedEntry(agent, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(ref), "[1m]")))
+	e, ok := servedEntry(agent, ThroughSelf(WithoutClaudeMark(ref)))
 	if !ok {
 		return Entry{}, false
 	}
@@ -126,7 +126,7 @@ func ServedFor(agent, ref string) (Entry, bool) {
 }
 
 // servedEntry is ServedFor before the agent's own windows and levels, for
-// an id with no mark on it.
+// an id with Claude Code's mark taken off.
 func servedEntry(agent, id string) (Entry, bool) {
 	e, ok := answeredEntry(agent, id)
 	if !ok || barsEntry(agent, e) && !fallsBackFor(agent, e) {

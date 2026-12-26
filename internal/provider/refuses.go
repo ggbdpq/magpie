@@ -22,7 +22,7 @@ import (
 // unticked, the plugin taken out or turned off, the group removed or none
 // of its models left.
 func Refuses(agent, ref string) bool {
-	id := ThroughSelf(strings.TrimSuffix(strings.TrimSpace(ref), "[1m]"))
+	id := ThroughSelf(WithoutClaudeMark(ref))
 	if _, ok := servedEntry(agent, id); ok {
 		return false
 	}
@@ -46,7 +46,7 @@ func Has(id string) bool {
 	if _, _, _, ok := resolveRef(id); ok {
 		return true
 	}
-	id = ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]"))
+	id = ThroughSelf(WithoutClaudeMark(id))
 	if _, group := GroupIDOf(id); !group && !seen(id) {
 		return false
 	}

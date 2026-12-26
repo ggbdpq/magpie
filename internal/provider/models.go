@@ -5808,15 +5808,41 @@ func ownResolved(p *Provider, model string, own, ok bool) (Provider, string, boo
 	return *p, model, true
 }
 
+// WithoutClaudeMark takes Claude Code's 1M window mark off a request, unless
+// the named provider lists that very id (#11592). Look at its whole list:
+// an unticked model must not go to the ticked one without the mark.
+func WithoutClaudeMark(id string) string {
+	id = strings.TrimSpace(id)
+	bare, marked := strings.CutSuffix(id, "[1m]")
+	if !marked {
+		return id
+	}
+	target := ThroughSelf(id)
+	pid, model, ok := strings.Cut(target, "/")
+	if !ok || IsGroupRef(target) {
+		return bare
+	}
+	if p := lookIn(sharedAll(), pid); p != nil && p.On() {
+		if slices.Contains(p.Models, model) {
+			return id // also one the user added by hand
+		}
+		list := p.keptAvailable()
+		for i := range list {
+			if list[i].ID == model {
+				return id
+			}
+		}
+	}
+	return bare
+}
+
 // resolveRef is Resolve without its copy, only for reading: own says p is
 // one of the providers the request holds (sharedAll's), which Resolve
 // copies. IsDecider asked it of each member of each group on every load
 // of the Routing page, and the copy of the provider's keys, headers and
 // maps was all it allocated.
 func resolveRef(id string) (p *Provider, model string, own, ok bool) {
-	// Claude Code's mark for a model with a 1M window; it drops it before
-	// asking, but a value in its settings still has it
-	id = ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]"))
+	id = ThroughSelf(WithoutClaudeMark(id))
 	if IsGroupRef(id) {
 		// the groups' entries first: Catalog copies every entry, and was
 		// built for each group an agent's settings name (the window's drift

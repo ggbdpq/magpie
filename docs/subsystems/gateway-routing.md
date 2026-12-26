@@ -6400,6 +6400,14 @@ groups and fallbacks left such a model out (#3911, `unpicked`). A Claude
 account with four models ticked, a remote magpie shown those four, served
 a fifth that Claude Code asked for (JackyFill on X).
 
+For a request naming a provider, `provider.Resolve` and the route and pick
+checks keep a trailing `[1m]` when that provider lists the whole model id
+or the user picked it by hand (`WithoutClaudeMark` in
+[`models.go`](../../internal/provider/models.go)). A relay can serve it
+beside the plain id, each with its own wire name, picks, price and key
+limits (#11592, `TestListedOneMillionID`, `TestHoldListedOneMillionID`).
+Otherwise it is Claude Code's window mark as before.
+
 - `provider.Unticked(id)` (in
   [`group.go`](../../internal/provider/group.go)) is true when the provider
   has picks, by id or by pattern (`Match`, whose matches count as

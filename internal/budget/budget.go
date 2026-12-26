@@ -1103,7 +1103,7 @@ func servedAs(model string) provider.CountedNames {
 	var none provider.CountedNames
 	// Claude Code's 1M mark, and an effort of its own ("m:high"), are how
 	// the model is asked for (reachedPrice)
-	model = strings.TrimSuffix(strings.TrimSpace(model), "[1m]")
+	model = provider.WithoutClaudeMark(model)
 	if m, e := provider.MemberEffort(model); e != "" && !strings.Contains(e, "+") {
 		model = m
 	}

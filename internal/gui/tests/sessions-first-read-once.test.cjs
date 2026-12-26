@@ -91,7 +91,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     const seen = { sessions: 0, stats: 0, progress: 0 }, opts = { hold: true, held: [], failing: false };
     const { page, errors } = await open(t, engine, "en", 1100, seen, opts);
     await page.locator(".sess-indexing").waitFor();
-    await page.waitForFunction(() => asked > 5);
+    await page.waitForFunction(() => asked > 5 && document.querySelector(".si-pct b")?.textContent);
+    // #11136: the dots keep moving between whole percentages. Replacing
+    // the same number made the browser lay the words out again each frame.
+    const repeats = await page.locator(".si-pct b").evaluate(async (num) => {
+      let last = num.textContent, same = 0;
+      const watch = new MutationObserver(() => {
+        if (num.textContent === last) same++;
+        last = num.textContent;
+      });
+      watch.observe(num, { childList: true, characterData: true, subtree: true });
+      for (let i = 0; i < 48; i++) await new Promise(requestAnimationFrame);
+      watch.disconnect();
+      return same;
+    });
+    assert.equal(repeats, 0, "the animation rewrote an unchanged percentage");
     await page.evaluate(() => document.querySelector("button[data-view=providers]").click());
     await page.waitForFunction(() => quiet >= 60, null, { timeout: 10000 });
     assert.equal(await page.locator(".sess-indexing").count(), 1, "nothing was left to draw");

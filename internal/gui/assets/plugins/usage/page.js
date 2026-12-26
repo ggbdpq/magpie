@@ -5982,7 +5982,8 @@ function sessIndexHero() {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    num.textContent = known ? String(Math.floor(shown * 100)) : "";
+    const text = known ? String(Math.floor(shown * 100)) : "";
+    if (num.textContent !== text) num.textContent = text;
   }
   // it runs while it is in sight
   let raf = 0;

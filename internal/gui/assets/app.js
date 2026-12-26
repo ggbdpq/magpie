@@ -11448,6 +11448,9 @@ function renderModels(p) {
   const names = el("div", "mnames");
   names.dataset.provider = names.dataset.keep = p.id;
   const q = p.models.length > 24 ? input("", t("filter {n} models…", { n: p.models.length })) : null;
+  // Unpicking a chip past the first 80 leaves it there to pick again.
+  const kept = new Set();
+  const matches = (m, f) => !f || m.id.toLowerCase().includes(f) || (m.name || "").toLowerCase().includes(f) || (m.default || "").toLowerCase().includes(f);
   let showAll = false;
   // the chips are held to a few lines, scrolled within, and let out to
   // their full height and folded back (#833), while taller than those lines;
@@ -11475,13 +11478,13 @@ function renderModels(p) {
     if (chips.isConnected) measure();
     else queueMicrotask(() => chips.isConnected ? measure() : requestAnimationFrame(measure));
   };
-  const draw = () => {
+  const draw = (pressed) => {
     if (agentMenu && chips.contains(agentMenu.anchor)) closeAgentMenu();
     const picks = draft.chosen[0] || draft.match?.[0], byPat = matchedIds();
     if (picks) draft.picking = false;
     chips.replaceChildren();
     const f = (q?.value || "").trim().toLowerCase();
-    let shown = 0, hidden = 0, unpicked = 0;
+    let shown = 0, hidden = 0;
     // Picked only, unfiltered: the picks alone (unpickedShown), and those
     // new to the user, marked (freshModels in newmodels.js, which Providers
     // loads, drawn again if it isn't yet; Usage only routes none of them)
@@ -11501,13 +11504,15 @@ function renderModels(p) {
     // a filter is a search: what it doesn't match is left out
     for (const m of mo ? mo.list : p.models) {
       const on = draft.chosen.includes(m.id), pat = byPat.includes(m.id);
-      if (f && !m.id.toLowerCase().includes(f) && !(m.name || "").toLowerCase().includes(f) && !(m.default || "").toLowerCase().includes(f)) continue;
+      if (!matches(m, f)) continue;
       // past the first 80 only the picked are drawn, till the rest are asked for (#685)
-      if (picksOnly && !on && !pat && !fresh.has(m.id)) { unpicked++; continue; }
-      if (shown >= 80 && !f && !showAll && !on && !pat && !fresh.has(m.id)) { hidden++; continue; }
+      if (!f && !on && !pat && !fresh.has(m.id) && (picksOnly || shown >= 80 && !showAll && !kept.has(m.id))) { hidden++; continue; }
       const off = m.disabled;
       const c = el("button", "mchip pick" + (on || pat ? " on" : served.has(m.id) ? " auto" : "") + (noAPI(m) || off ? " noapi" : ""));
       c.dataset.model = m.id; // the Routing page's model names lead here
+      // Other models can come in before the chip just pressed. Let
+      // holdModal follow that model rather than its old slot (#8859).
+      if (m === pressed) modalHold.copy = c;
       c.append(el("span", "", m.name && m.name !== m.id ? m.name : m.id));
       if (fresh.has(m.id)) c.append(el("span", "badge new", t("New")));
       if (pat) c.append(el("span", "badge", t("by pattern")));
@@ -11566,8 +11571,9 @@ function renderModels(p) {
       if (!pat) c.onclick = () => {
         draft.chosen = on ? draft.chosen.filter((x) => x !== m.id) : [...served.has(m.id) ? [] : served, ...draft.chosen, m.id];
         draft.none = true;
+        if (on && !f) kept.add(m.id);
         unpickedShown = p.id;
-        draw();
+        draw(modalHold.at === c && m);
       };
       put(c, m);
       shown++;
@@ -11582,7 +11588,7 @@ function renderModels(p) {
       c.onclick = () => { draft.chosen = draft.chosen.filter((x) => x !== id); draft.none = true; draw(); };
       put(c, { id });
     }
-    if (hidden || unpicked) chips.append(showRest(hidden || unpicked, () => { if (unpicked) unpickedShown = p.id; else showAll = true; draw(); }));
+    if (hidden) chips.append(showRest(hidden, () => { if (picksOnly) unpickedShown = p.id; else showAll = true; draw(); }));
     if (!p.models.length && !draft.chosen[0]) chips.append(el("span", "hint", t(emptyModelsHint(p))));
     // the list is of models agents chat with: image, embedding and speech
     // models are left out of it, and an image model is set in Settings
@@ -12036,6 +12042,7 @@ function renderModels(p) {
     b.dataset.serves = v;
     b.title = t(tip, { n: v === "best" ? 48 : 24 });
     b.onclick = () => {
+      kept.clear();
       if (v !== "picked" && (draft.chosen[0] || draft.match?.[0])) picksLeft = { id: p.id, picks: [...draft.chosen], match: draft.match };
       if (v !== "picked") { draft.chosen = []; draft.match = []; draft.typed = ""; draft.none = v === "none"; draft.best = v === "best"; draft.free = v === "free"; draft.picking = false; draft.away = []; }
       else {
@@ -12062,7 +12069,7 @@ function renderModels(p) {
   allOn.title = t("Pick every model listed that this provider can serve (those the filter shows)");
   allOn.onclick = () => {
     const f = (q?.value || "").trim().toLowerCase();
-    const ids = p.models.filter((m) => !noAPI(m)).filter((m) => !f || m.id.toLowerCase().includes(f) || (m.name || "").toLowerCase().includes(f) || (m.default || "").toLowerCase().includes(f)).map((m) => m.id);
+    const ids = p.models.filter((m) => !noAPI(m) && matches(m, f)).map((m) => m.id);
     draft.chosen = [...draft.chosen, ...ids.filter((id) => !draft.chosen.includes(id))];
     draft.none = true;
     draw();

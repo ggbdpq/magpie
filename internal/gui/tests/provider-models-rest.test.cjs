@@ -70,6 +70,22 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
       // the picks alone at first, the other 74 a click away
       assert.deepEqual(await names(".mchip"), chosen);
+      // Unpicking lets the other models in ahead of the pressed one
+      // (#8859). It stays in sight, even past 80, ready to pick again.
+      for (const id of ["zen/model-77", "zen/model-82"]) {
+        const chip = chips.locator(`[data-model="${id}"]`);
+        await chip.click();
+        assert.deepEqual(await names(".mchip.on"), chosen.filter((x) => x !== id));
+        assert.equal(await chip.count(), 1, id + " vanished when unpicked");
+        const inside = await chip.evaluate((c) => {
+          const b = c.parentElement.getBoundingClientRect(), r = c.getBoundingClientRect();
+          return r.top >= b.top && r.bottom <= b.bottom;
+        });
+        assert.ok(inside, id + " moved outside the list's viewport");
+        await chip.click();
+        assert.deepEqual(await names(".mchip.on"), chosen);
+        await editor.locator(".mserves [data-serves=picked]").click();
+      }
       await chips.getByRole("button", { name: rest(lang, 74), exact: true }).click();
 
       // all ten picked are drawn, the three past 80 too; one unpicked is left out

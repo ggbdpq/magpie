@@ -151,6 +151,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await page.waitForFunction(() => [...document.querySelectorAll(".rt-accts > li.rt-fold")].some((l) => !l.classList.contains("nobar") && l.querySelector(":scope > em")?.textContent), null, { timeout: boot });
             const lit = routed === "ours";
             assert.equal(await fold.evaluate((l) => l.classList.contains("on")), lit, `${lang} at ${width}: the fold is lit only while routing has it`);
+            // Here the list, not the window, is 461–560px wide (#6386).
+            if (width === 960) {
+              const head = await fold.evaluate((li) => {
+                const whole = (e) => e.scrollWidth <= e.clientWidth + 1;
+                const b = li.querySelector("b"), status = li.querySelector("em");
+                const bottom = b.getBoundingClientRect().bottom;
+                return {
+                  name: whole(b.querySelector(".who")), count: whole(b.querySelector(".n")),
+                  below: status.getBoundingClientRect().top >= bottom, align: getComputedStyle(status).textAlign,
+                  beside: li.querySelector(".chev").getBoundingClientRect().top < bottom,
+                };
+              });
+              assert.deepEqual(head, { name: true, count: true, below: true, align: "left", beside: true });
+            }
             const f = await measure(page, fold);
             assert.ok(f.rows >= 3 * scale - 1, `${lang} at ${width}, ${routed}: the fold's bar paints ${f.rows} rows`);
             seen[routed] = f;

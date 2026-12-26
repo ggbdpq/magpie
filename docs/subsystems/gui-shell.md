@@ -726,7 +726,10 @@ group-in-group heading) fold into one stage row, `li.rt-fold` in
 lit and what it is doing, how many are available and how many rest
 (`together`). Requests that land on a folded seat fly to the fold
 (`shownRow`). Clicking it (or Enter / Space) shows each in place, wired
-from the fold. Accounts and keys folds a provider's keys, and its accounts,
+from the fold. In a list 560px wide or narrower, the fold's status goes
+under the name as on an account row, with the chevron beside the name
+(#6386, `routing-fold-bar-size.test.cjs`).
+Accounts and keys folds a provider's keys, and its accounts,
 into one `.rt-keys` row each with their summed tally. A tally wraps rather
 than being cut, so every reason requests failed can be read
 (`routing-tally-whole.test.cjs`).

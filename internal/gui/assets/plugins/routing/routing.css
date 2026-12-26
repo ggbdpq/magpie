@@ -446,9 +446,9 @@
 .rt-accts:where(.max460) li { grid-template-columns: 10px minmax(0, 1fr); }
 .rt-accts:where(.max460) em { grid-column: 2; }
 .rt-accts:where(.max460) .bar { grid-column: 2; }
-.rt-accts:where(.max460) li.rt-fold { grid-template-columns: 10px minmax(0, 1fr) auto; }
-.rt-accts:where(.max460) li.rt-fold em { grid-row: 2; text-align: left; }
-.rt-accts:where(.max460) li.rt-fold .chev { grid-column: 3; grid-row: 1; }
+.rt-accts:where(.max560) li.rt-fold { grid-template-columns: 10px minmax(0, 1fr) auto; }
+.rt-accts:where(.max560) li.rt-fold em { grid-row: 2; text-align: left; }
+.rt-accts:where(.max560) li.rt-fold .chev { grid-column: 3; grid-row: 1; }
 /* narrow (the tray panel): magpie and the agent side by side, the
    accounts under them, on a lane down their left */
 :where(.rt.max560) .rt-stage { grid-template-columns: 1fr 1fr; column-gap: 28px; row-gap: 26px; padding: 16px 0; }

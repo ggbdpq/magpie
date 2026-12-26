@@ -19706,6 +19706,9 @@ function provPrefsField(agent, opened) {
     slot.hidden = true;
     return slot;
   });
+  // A write outside Settings (Usage's quota switch, for one) can fill
+  // prefs before Settings has drawn the rows this editor borrows (#11621).
+  if (prefs && !renderSettings.done) renderSettings();
   if (prefs) mountProvPrefs(slots, agent), opened?.();
   else loadSettings().then(() => slots[0].isConnected && (mountProvPrefs(slots, agent), opened?.()), () => {});
   return slots.flatMap((x) => x.fieldRow);
@@ -20176,6 +20179,7 @@ function renderSettings() {
   for (const r of [$("#plainNamesSegs").parentElement, ...$$("#alertHead, #alertList, #telegramApiRow, #ntfyServerRow")]) r.hidden = gatewayMode;
   // the parts' tabs, one gone whose rows are all hidden here
   setSetTab(setTab);
+  renderSettings.done = true;
 }
 
 // renderLangPick: Settings' language, one menu button showing the language

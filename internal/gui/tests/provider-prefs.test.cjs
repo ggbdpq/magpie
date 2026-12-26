@@ -47,6 +47,10 @@ function serve(lang, posted) {
       Object.assign(settings, b);
       return json(settings);
     }
+    if (url.pathname === "/api/settings/quota-left") {
+      settings.quotaLeft = req.postDataJSON().on;
+      return json(settings);
+    }
     if (url.pathname === "/api/settings") return json(settings);
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
@@ -61,6 +65,23 @@ function serve(lang, posted) {
 const LANGS = ["en", "zh", "zh-TW", "ja", "de"];
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a quota switch before Settings leaves the provider's controls usable (#11621)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    await page.route("**/*", serve("en", []));
+    await page.goto("http://magpie.test/?view=providers");
+    const row = page.locator('#providers .row.provider[data-id="codex"] .who');
+    await row.waitFor();
+    await page.evaluate(() => setQuotaLeft(true));
+    await row.click();
+    const box = page.locator(".editor .prov-prefs");
+    await box.locator("#warmSegs").waitFor({ state: "attached" });
+    assert.equal(await box.locator("#warmSegs .opt").count(), 3, "warm-up choices before visiting Settings");
+    await box.locator("#codexResetList .ar-own").first().waitFor();
+    await box.locator("#warmAtSegs .opt").first().waitFor();
+  });
+
   for (const width of [1100, 420]) {
     for (const lang of LANGS) {
       test(`${engine} ${width} ${lang}: each subscription's warm-up, check-in and resets are in its provider's editor`, async (t) => {

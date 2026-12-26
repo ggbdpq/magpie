@@ -424,7 +424,15 @@ func Sync() (*Result, error) {
 	}
 	// the agents are found under the lock, as a change finds them
 	var npxDirs map[string]bool
-	if err := step(func(l *Library) { all = Targets(); gone = l.held(all); npxDirs = l.npxDirs() }); err != nil {
+	var firstLinks map[string]fileSeen
+	if err := step(func(l *Library) {
+		all = Targets()
+		gone = l.held(all)
+		npxDirs = l.npxDirs()
+		if linkSeen == nil {
+			firstLinks = l.linkedFiles()
+		}
+	}); err != nil {
 		return nil, err
 	}
 	// the plugins given whole to the agents with plugins of their own,
@@ -435,6 +443,15 @@ func Sync() (*Result, error) {
 		if err := step(f); err != nil {
 			return nil, err
 		}
+	}
+	// At startup KeepLinked begins after Sync. A save between steps
+	// has already noted the files it gave the agents; don't undo it.
+	if len(firstLinks) > 0 && len(res.Problems) == 0 {
+		mu.Lock()
+		if linkSeen == nil {
+			linkSeen = firstLinks
+		}
+		mu.Unlock()
 	}
 	res.Backup = b.dir
 	if b.dir != "" {

@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yetone/magpie/internal/agent"
@@ -521,13 +520,16 @@ func hash(s string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-// unreadable is the error reading a text of the library's gives, nil
-// when it reads or isn't there at all.
+// A text need not exist: the page can link a file before it saves
+// anything there. Losing a file we read before isn't an empty set.
 func unreadable(p string) error {
-	if _, err := os.ReadFile(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	_, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		if seen, ok := linkSeen[p]; !ok || seen.size < 0 {
+			return nil
+		}
 	}
-	return nil
+	return err
 }
 
 // instructionsLost says whether the library has no instructions to give
@@ -1045,6 +1047,10 @@ func changeInstructions(f func(l *Library) error) (*Result, error) {
 	if err := f(l); err != nil {
 		return nil, err
 	}
+	return l.writeInstructions(l.linkedFiles())
+}
+
+func (l *Library) writeInstructions(seen map[string]fileSeen) (*Result, error) {
 	if err := l.save(); err != nil {
 		return nil, err
 	}
@@ -1061,7 +1067,11 @@ func changeInstructions(f func(l *Library) error) (*Result, error) {
 	if b.dir != "" {
 		pruneBackups()
 	}
-	return res, l.save()
+	err := l.save()
+	if err == nil && len(res.Problems) == 0 {
+		linkSeen = seen
+	}
+	return res, err
 }
 
 // SaveInstructions saves the change and writes it into the agents.
@@ -1483,49 +1493,45 @@ type fileSeen struct {
 	size int64
 }
 
-// linkSeen are the linked files SyncLinked last looked at, as they were then.
-var linkSeen struct {
-	sync.Mutex
-	files map[string]fileSeen
+// linkSeen is protected by mu. Note the files before the agents read
+// them, not afterwards: an edit during the write still has to go out.
+var linkSeen map[string]fileSeen
+
+func (l *Library) linkedFiles() map[string]fileSeen {
+	now := map[string]fileSeen{}
+	for _, s := range l.onSets() {
+		if s.File == "" {
+			continue
+		}
+		seen, known := linkSeen[s.File]
+		if st, err := os.Stat(s.File); err == nil {
+			seen = fileSeen{st.ModTime(), st.Size()}
+		} else if !known {
+			seen.size = -1 // no file seen yet
+		}
+		now[s.File] = seen
+	}
+	return now
 }
 
 // SyncLinked writes the instructions into the agents again when a set on
-// is kept in a file of the user's that changed since it was last looked
-// at — edited by hand, or by another tool that keeps it — and not
-// otherwise: nil, nil. The first look at a file only notes it.
+// is kept in a file of the user's that changed since the agents got it,
+// and not otherwise: nil, nil.
 func SyncLinked() (*Result, error) {
 	mu.Lock()
+	defer mu.Unlock()
 	l, err := load()
-	now := map[string]fileSeen{}
-	if err == nil {
-		for _, s := range l.onSets() {
-			if s.File == "" {
-				continue
-			}
-			seen := fileSeen{size: -1}
-			if st, err := os.Stat(s.File); err == nil {
-				seen = fileSeen{st.ModTime(), st.Size()}
-			}
-			now[s.File] = seen
-		}
-	}
-	mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	linkSeen.Lock()
-	changed := false
+	now := l.linkedFiles()
 	for file, seen := range now {
-		if was, ok := linkSeen.files[file]; ok && (!was.mod.Equal(seen.mod) || was.size != seen.size) {
-			changed = true
+		if was, ok := linkSeen[file]; ok && (!was.mod.Equal(seen.mod) || was.size != seen.size) {
+			return l.writeInstructions(now)
 		}
 	}
-	linkSeen.files = now
-	linkSeen.Unlock()
-	if !changed {
-		return nil, nil
-	}
-	return changeInstructions(func(*Library) error { return nil })
+	linkSeen = now
+	return nil, nil
 }
 
 // KeepLinked runs SyncLinked, Woken and a due PublishMemory every

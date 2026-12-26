@@ -32,8 +32,7 @@ func TestLinkedSet(t *testing.T) {
 		t.Error("a linked set has a copy in the library too")
 	}
 
-	// edited outside magpie: the first look notes the file, the next one
-	// after a change writes it into the agents
+	// no write until the file changes outside magpie
 	if res, err := SyncLinked(); err != nil || res != nil {
 		t.Fatalf("first look: %v %v", res, err)
 	}
@@ -202,5 +201,35 @@ func TestKeepLinkedEndsWithItsContext(t *testing.T) {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatal("KeepLinked went on after its context ended")
+	}
+}
+
+// #11547: a set saved to a file and edited there before KeepLinked's
+// next look. That first look used to take the edit for what dsh had.
+func TestLinkedEditBeforeFirstLook(t *testing.T) {
+	h := sandbox(t)
+	file := filepath.Join(h, ".agents/AGENTS.2.md")
+	agent := filepath.Join(h, ".dsh/AGENTS.md")
+	// The page adds the set before it saves the text in it.
+	ok(t)(SaveInstructions(InstructionsChange{Agents: []string{"dsh"}}))
+	ok(t)(SaveInstructions(InstructionsChange{Create: &InstrSet{ID: "rules", Name: "Rules", File: file}}))
+	text := "测试2"
+	ok(t)(SaveInstructions(InstructionsChange{Texts: map[string]*string{"rules": &text}}))
+	before := read(t, agent)
+	if before != mpart(text) {
+		t.Fatalf("dsh after saving: %q", before)
+	}
+
+	// A different size, so the clock needn't tick.
+	write(t, file, "外部文件实验-第一版\n")
+	res, err := SyncLinked()
+	if got := read(t, agent); err != nil || got != mpart("外部文件实验-第一版") {
+		t.Fatalf("dsh missed the edit before the first look: %q, %v", got, err)
+	}
+	if res == nil || res.Backup == "" || read(t, filepath.Join(res.Backup, "dsh", "AGENTS.md")) != before {
+		t.Fatalf("dsh's old instructions weren't kept aside: %+v", res)
+	}
+	if res, err := SyncLinked(); err != nil || res != nil {
+		t.Fatalf("unchanged file written again: %v %v", res, err)
 	}
 }

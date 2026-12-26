@@ -1,14 +1,46 @@
 package gateway
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
 )
+
+// A long turn's model at an effort of its own used to be rewritten
+// twice. Only one copy was held, so each read of the other summed
+// the whole conversation again (#8765).
+func TestServeHoldsEffortModel(t *testing.T) {
+	s, a, _ := ruled(t)
+	if err := provider.SetModelEfforts("a/small", []string{"low", "high"}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"a/small:high","stream":true,"input":"` + strings.Repeat("hello ", validMemoMin/4) + `"}`
+	plain := []byte(strings.Replace(body, ":high", "", 1))
+	var sums atomic.Int32
+	hashed := func(data []byte) {
+		if bytes.Equal(data, plain) {
+			sums.Add(1)
+		}
+	}
+	validHashed.Store(&hashed)
+	defer validHashed.Store(nil)
+	code, reply := postTo(t, s, "/v1/responses", body)
+	if code != http.StatusOK || !strings.Contains(reply, "from ka") {
+		t.Fatalf("reply: %d %s", code, reply)
+	}
+	if sent := sentBody(t, a); sent["model"] != "small" || sent["reasoning_effort"] != "high" {
+		t.Fatalf("sent model %v at %v", sent["model"], sent["reasoning_effort"])
+	}
+	if n := sums.Load(); n != 0 {
+		t.Fatalf("the rewritten %d-byte turn was hashed %d times instead of held", len(plain), n)
+	}
+}
 
 // A model asked for at an effort of its own, "<model>:<level>" — a Claude
 // Code tier magpie set one on (#536) — is that model, asked for that effort

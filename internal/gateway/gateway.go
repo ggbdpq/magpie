@@ -3761,7 +3761,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// unmasked (unredactedRoute). The body is masked once the route is
 	// known (below): one that goes as written isn't masked on its way,
 	// where masking it took up to minutes for nothing (#3973)
-	plain := body
 	var maskedHits maskHits
 	maskDone, sentWhole := false, false
 	unmask := func() {}
@@ -3789,7 +3788,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	byName := askedFor
 	if id, ok := namedFor(r, askedFor); ok {
 		body = rewriteModel(body, id)
-		plain = rewriteModel(plain, id)
 		byName = id
 	}
 	// a model asked for at an effort of its own (a Claude Code tier, #536)
@@ -3797,8 +3795,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	asked, askedEffort := askedAt(byName)
 	if askedEffort != "" {
 		body = rewriteModel(body, asked)
-		plain = rewriteModel(plain, asked)
 	}
+	// Keep the same bytes until masking: rewriting the model twice
+	// left a second copy outside the hold below (#8765).
+	plain := body
 	// the body as the agent wrote it is rarely the one read (requestModel,
 	// spawnAgentModels and the Lite lift each write a new one), and its
 	// turn, folder and git are read from it two or three times (affine,

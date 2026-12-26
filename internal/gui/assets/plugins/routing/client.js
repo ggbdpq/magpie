@@ -3043,15 +3043,30 @@ function routingPage(part) {
     slowTick();
     slowTimer = setInterval(slowTick, SLOW_EVERY);
   }
-  const flowSoon = () => { if (!flowAsked) flowAsked = requestAnimationFrame(() => { flowAsked = 0; flowNear(); }); };
-  function flowNear() {
-    const live = new Set([...wires.querySelectorAll("path.live[d]")].filter((p) => !p.classList.contains("rest")));
-    for (const [p, f] of flowing) if (!live.has(p)) { f.copy.remove(); p.classList.remove("flown"); flowing.delete(p); }
-    if (!live.size || !sight) return;
+  function flowBand() {
     // in the stage's own terms, a screen more each way, in steps of 200px
     // so a scroll redashes a wire only now and then
     const at = sight.at - (scrolled - sight.scroll), m = Math.max(sight.hi - sight.lo, 200);
     const top = Math.floor((sight.lo - m - at) / 200) * 200, bottom = Math.ceil((sight.hi + m - at) / 200) * 200;
+    return { top, bottom };
+  }
+  function flowSoon(scroll = false) {
+    if (flowAsked) return;
+    // A scroll alone can't change the wires. Layout and render always get
+    // a full pass, even on a frame already asked for by a scroll (#11402).
+    if (scroll) {
+      if (!flowing.size || !sight) return;
+      const { top, bottom } = flowBand();
+      if (top === sight.band?.top && bottom === sight.band.bottom) return;
+    }
+    flowAsked = requestAnimationFrame(() => { flowAsked = 0; flowNear(); });
+  }
+  function flowNear() {
+    const live = new Set([...wires.querySelectorAll("path.live[d]")].filter((p) => !p.classList.contains("rest")));
+    for (const [p, f] of flowing) if (!live.has(p)) { f.copy.remove(); p.classList.remove("flown"); flowing.delete(p); }
+    if (!live.size || !sight) return;
+    sight.band = flowBand();
+    const { top, bottom } = sight.band;
     for (const p of live) {
       // the same wire with the same in sight is dashed as it was: this is
       // asked after every update
@@ -3100,7 +3115,7 @@ function routingPage(part) {
     return a <= 0 && z >= len ? "" : `0 ${a} ${"3 5 ".repeat((z - a) / 8)}0 ${Math.ceil(len) + 64}`;
   };
   let scrollAt = -1e9; // when the reader last scrolled the page or its list (bird)
-  $("#view-routing").addEventListener("scroll", (e) => { scrolled = e.currentTarget.scrollTop; scrollAt = performance.now(); tuck(); flowSoon(); if (win) placeSoon(); }, { passive: true });
+  $("#view-routing").addEventListener("scroll", (e) => { scrolled = e.currentTarget.scrollTop; scrollAt = performance.now(); tuck(); flowSoon(true); if (win) placeSoon(); }, { passive: true });
 
   // with hundreds of keys open (#3164) only the keys near sight are in the
   // list: a run of the others is one gap as tall as they are, and a key in

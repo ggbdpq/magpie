@@ -251,3 +251,43 @@ for (const engine of engines) for (const lang of langs) for (const width of [128
     assert.deepEqual(errors, []);
   });
 }
+
+// #11402: the page itself scrolls, with just one request. Its wires are
+// below the fold; their dashes should come into sight with them.
+for (const engine of engines) test(`${engine}: a short scroll within a dash band doesn't rescan the wires every frame`, async (t) => {
+  const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1280, height: 620 } });
+  await context.addInitScript(init);
+  const page = await context.newPage(), f = feeder(), a = accts.at(-1), r = mk(f, 1, Date.now(), a);
+  page.setDefaultNavigationTimeout(60000);
+  r.order = [...accts];
+  r.tries = [{ id: a.id, model: a.model, start: r.time }];
+  f.put(r);
+  await page.route("**/*", serve("en", f));
+  await page.goto("http://magpie.test/?view=routing");
+  await page.waitForFunction(() => document.querySelector(".rt-flows path"));
+  await page.waitForTimeout(1500);
+  const inSight = () => [...document.querySelectorAll(".rt-flows path")].some((p) => !p.style.strokeDasharray);
+  assert.equal(await page.evaluate(inSight), false);
+  await page.mouse.move(990, 450);
+  await page.evaluate(() => {
+    const wires = document.querySelector("#view-routing .rt-wires"), query = wires.querySelectorAll.bind(wires);
+    window.__n.scans = 0;
+    wires.querySelectorAll = (sel) => { if (sel === "path.live[d]") window.__n.scans++; return query(sel); };
+  });
+  for (let i = 0; i < 14; i++) {
+    await page.mouse.wheel(0, 3);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  const scans = await page.evaluate(() => ({ top: document.querySelector("#view-routing").scrollTop, n: window.__n.scans }));
+  assert.equal(scans.top, 42);
+  // 42px can cross at most one step at either edge; allow a refresh too.
+  assert.ok(scans.n <= 4, `rescanned the wires ${scans.n} times in 42px`);
+  await page.mouse.wheel(0, 1558);
+  await page.waitForFunction(inSight);
+  Object.assign(r.tries[0], { done: true, status: 200 });
+  Object.assign(r, { done: true, status: 200 });
+  f.put(r);
+  await page.waitForFunction(() => !document.querySelector(".rt-flows path"));
+});

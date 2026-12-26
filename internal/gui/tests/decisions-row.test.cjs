@@ -32,8 +32,7 @@ function settingsPayload(lang) {
   };
 }
 
-function serve(lang, seen) {
-  const saved = { decisionIds: [], hiddenApiModels: [] };
+function serve(lang, seen, saved = { decisionIds: [], hiddenApiModels: [] }) {
   const providers = () => ({ providers: [providerFor(saved)], presets: [{ id: "openai", name: "OpenAI", kind: "vendor", icon: "openai", chat: "https://api.openai.com/v1", responses: "https://api.openai.com/v1", added: true }], excluded: [], gateway: { running: true, window: true }, plugins: [] });
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
@@ -79,6 +78,32 @@ const words = {
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": drawing the Decisions row is not an edit (#11590)", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const decisionIds of [undefined, ["gpt-6-luna-pro"]]) {
+      const page = await browser.newPage({ reducedMotion: "reduce" });
+      page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
+      await page.route("**/*", serve("en", { tests: [], saves: [] }, { decisionIds }));
+      await page.goto("http://magpie.test/?view=providers&edit=openai");
+      const editor = page.locator("#modal:not([hidden]) .editor");
+      const chip = editor.locator(".decisions-models .mchip").first();
+      await chip.waitFor();
+      assert.deepEqual(await editor.locator(".decisions-models .mchip.on").allInnerTexts(), ["gpt-6-luna", ...(decisionIds || [])]);
+      await editor.locator(".ed-cancel").click();
+      const discard = page.locator("dialog.action-confirm[open]");
+      await page.locator("#modal[hidden], dialog.action-confirm[open]").first().waitFor({ state: "attached" });
+      assert.equal(await discard.count(), 0, "nothing changed to discard");
+
+      await page.locator(".row.provider", { hasText: "OpenAI" }).first().click();
+      await chip.click();
+      await editor.locator(".ed-cancel").click();
+      await discard.waitFor();
+      await page.close();
+    }
+  });
+
   test(engine + ": an OpenAI key's Decisions models take an id by hand, and Endpoints tests its Decisions API", async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

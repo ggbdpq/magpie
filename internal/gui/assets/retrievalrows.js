@@ -6,9 +6,10 @@
 // draft.hiddenApiModels): shown as plain pills, they read as unticked
 // beside the image models, and a click did nothing (南京最清纯 on Discord).
 // The add form's Fetch models (inline) lists them under its list. app.js
-// imports this as either draws them (retrievalRows), so it weighs nothing
+// imports this as either draws them (apiRows), so it weighs nothing
 // on the core.
-window.retrievalField = function (p, inline) {
+window.retrievalAt = function (at, p, inline) {
+  if (!at.isConnected) return;
   const rows = [["Embedding models", p.embedIds, "/v1/embeddings", null, "embedding"], ["Rerank models", p.rerankIds, "/v1/rerank", null, "rerank"], ["Speech to text", p.transcribeIds, "/v1/audio/transcriptions", p.audioNames, "transcription"], ["Text to speech", p.speechIds, "/v1/audio/speech", p.audioNames, "speech"]].flatMap(([l, ids, path, names, kind]) => {
     if (!ids?.length) return [];
     const how = p.id ? t("Call them on {path}, e.g. as {model}", { path, model: p.id + "/" + ids[0] }) : t("Call them on {path}", { path });
@@ -28,7 +29,7 @@ window.retrievalField = function (p, inline) {
     return [g];
   });
   if (!inline && self.mediaChips && p.decisionModels?.length) rows.push(...decisionsField(p));
-  return rows;
+  at.replaceWith(...rows);
 };
 
 // decisionsField: an OpenAI key's Decisions models (new_niu_ma on X: its
@@ -39,7 +40,6 @@ window.retrievalField = function (p, inline) {
 // One and a routing group's classifier ask this key with.
 function decisionsField(p) {
   const box = el("div", "stack decisions-models");
-  draft.decisionIds ||= [...(p.decisionIds || [])];
   const draw = () => {
     const ids = [...new Set([...p.decisionModels, ...draft.decisionIds])];
     const chips = mediaChips("mchips apimodels", ids, "hiddenApiModels", { ...p, marksKinds: false }, null, "decision");

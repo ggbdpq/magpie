@@ -10059,8 +10059,7 @@ function drawEditor(p, presetID) {
     // OpenAI's Daybreak, as Codex's /daybreak, where an account's list
     // offers it or a choice is set (IcyLiqu1d on X)
     if (p.daybreak) ed.append(...field("Daybreak", codexMenuBtn([{ v: "", name: "Automatic" }, { v: "on", name: "On" }, { v: "off", name: "Off" }], "Daybreak", "codexDaybreak", "daybreak", p.daybreak)));
-    ed.append(...self.mediaRows?.(p) || []);
-    ed.append(...retrievalRows(p));
+    ed.append(...apiRows(p));
     // the subscription's own warm-up, check-in and resets first
     // and Advanced opened when one is on, as for Routing: the user who set
     // a warm-up finds it where it went (ChrisYagao on X: "我的预热去哪里了")
@@ -10611,8 +10610,7 @@ function drawEditor(p, presetID) {
   if (p) ed.append(...field(t("Models"), renderModels(p), ""));
   // Azure's models are its deployments, listed with the key (#1995)
   else if (pr?.id === "azure") ed.append(...field(t("Models"), el("div", "hint azure-models", t("No need to type them: once added, magpie lists the deployments this key can call. Type a deployment's name as a model id only if that list can't be fetched.")), ""));
-  ed.append(...self.mediaRows?.(p) || []);
-  ed.append(...retrievalRows(p));
+  ed.append(...apiRows(p));
   {
     // the window agents are told a model has, over what the vendor or
     // models.dev says: one for all of them, and model=size for one
@@ -11348,7 +11346,7 @@ function addFormModels(ex) {
       const r = await api("provider/list", body);
       listed = r?.models || [];
       out.replaceChildren();
-      const rr = retrievalRows(r, 1);
+      const rr = apiRows(r, 1);
       if (!listed.length) { out.append(...rr[0] ? rr : [el("span", "hint", t("The vendor's list is empty. Type the model ids instead."))]); return; }
       q.placeholder = t("filter {n} models…", { n: listed.length });
       // the picks' count and Pick all / none above the chips: they stay put
@@ -12518,7 +12516,8 @@ function renderModels(p) {
   return box;
 }
 
-// retrievalRows: its embedding, rerank and audio models, which aren't
+// apiRows: an editor's image and video rows, then the API rows shared
+// with Fetch models. Embedding, rerank and audio models aren't
 // among its models since agents don't chat with them: they were nowhere
 // to be seen (@rfiacne on X). Each kind with the path it is asked on,
 // drawn by retrievalrows.js, in an editor ticked as its image models are
@@ -12526,11 +12525,15 @@ function renderModels(p) {
 // count alone read as no models (solider1394 on X), listed only. The
 // server says whether there are any (apiModels), so the core asks one
 // field however many kinds there are
-function retrievalRows(p, inline, at = el("span")) {
-  if (!p?.apiModels) return [];
+function apiRows(p, inline, at = el("span")) {
+  const rows = !inline && self.mediaRows?.(p) || [];
+  if (!p?.apiModels) return rows;
+  // Seed the Decisions row before renderEditor takes its snapshot. Doing
+  // it when retrievalrows.js loads made an untouched form dirty (#11590).
+  if (!inline && p.decisionModels?.length) draft.decisionIds ||= [...p.decisionIds || []];
   at.hidden = 1;
-  import("./retrievalrows.js").then(() => at.isConnected && at.replaceWith(...retrievalField(p, inline)), () => {});
-  return [at];
+  import("./retrievalrows.js").then(() => retrievalAt(at, p, inline), () => {});
+  return [...rows, at];
 }
 
 // what a model makes, said by the user (shen-joe, #1399), staged in

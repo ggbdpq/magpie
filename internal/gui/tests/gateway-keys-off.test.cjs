@@ -2,18 +2,12 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const { fixture } = require("./fixtures/caller-keys.cjs");
+const { openPage } = require("./reader.cjs");
 
-// Gateway keys are left out of Gateway while magpie isn't shared, and a
-// tunnel to loopback (Cloudflare Tunnel) is refused until it is. DD on
-// Discord looked for the keys to put a tunnel behind one and found none:
-// the page says where they come from, and sharing is switched on right
-// there, on the gateway's card. Shared, the line gives way to the keys.
-// So it does with a web page listed in Settings › Network: such a page is
-// refused without a key, shared or not, and the refusal sends the user
-// here for one (the scattered settings audit after netube99 on X found
-// the keys hidden from them).
+// Gateway shows how to make keys available while sharing, tunnels and
+// web pages are all off. Switching on any one of them brings the keys back.
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  for (const locale of ["en", "zh", "zh-TW", "ja", "de"]) {
+  for (const locale of ["en", "zh", "zh-TW", "ja", "de", "ko"]) {
     for (const width of [1100, 420]) {
       test(`${engine} ${locale} ${width}: Gateway says where gateway keys come from while not shared`, async (t) => {
         const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
@@ -33,6 +27,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await page.locator("#gatewayKeysBlock").isVisible(), false);
         const text = await hint.textContent();
         assert(text.includes("Cloudflare Tunnel"), text);
+        if (locale === "en") assert(text.includes("Answer tunnels on this computer"), text);
         if (locale !== "en") assert(!text.includes("other computers"), "translated: " + text);
         // the line fits the page
         const fits = await hint.evaluate((p) => p.getBoundingClientRect().right <= document.documentElement.clientWidth + 1);
@@ -55,9 +50,9 @@ const { I18N } = strings();
 const tr = (lang, w) => (lang === "en" ? w : I18N[lang]?.[w] ?? w);
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  for (const locale of ["en", "zh", "zh-TW", "ja", "de"]) {
+  for (const locale of ["en", "zh", "zh-TW", "ja", "de", "ko"]) {
     for (const width of [1100, 420]) {
-      test(`${engine} ${locale} ${width}: Gateway shows its keys, not shared, for a listed web page`, async (t) => {
+      test(`${engine} ${locale} ${width}: Gateway shows its keys, not shared, for a tunnel or a listed web page`, async (t) => {
         const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
         t.after(() => browser.close());
         const open = async (options, settings, at = "?view=gateway") => {
@@ -86,6 +81,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const { page, errors } = await open({});
           await page.locator("#gatewayKeysOff").waitFor({ state: "visible" });
           assert.equal(await page.locator("#gatewayKeysBlock").isVisible(), false);
+          assert.deepEqual(errors, []);
+        }
+        // A tunnel alone needs a key, even before the first one is made (#11034).
+        {
+          const { page, errors } = await open({ keys: [] }, { tunnels: true }, "?view=settings&tab=network");
+          await page.locator('#netMoreList .tunnels-row .opt.on[data-seg="on"]').waitFor();
+          await openPage(page, "gateway");
+          await page.locator("#gatewayKeysBlock:visible, #gatewayKeysOff:visible").first().waitFor();
+          assert.ok(await page.locator("#addGatewayKey").isVisible(), "a tunnel alone needs Add gateway key");
+          assert.equal(await page.locator("#gatewayKeysOff").isVisible(), false);
           assert.deepEqual(errors, []);
         }
         // no keys yet, a web page listed: the block, and a key is added there

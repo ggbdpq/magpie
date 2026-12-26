@@ -439,8 +439,9 @@ fails, and the error goes to the status line.
 Gateway page, including creation, copying, renaming, disabling, enabling,
 rotation and deletion. It verifies key-level usage overview, request filtering and
 CSV export in Chinese and English on Chromium and WebKit. The fixtures do
-not access local credentials. Gateway keys appear only while sharing is on, with one create entry point
-and confirmation before rotation/removal (Cancel and Escape send no mutation).
+not access local credentials. Gateway keys appear with sharing, tunnel access
+or a listed web page (`gateway-keys-off.test.cjs`). There is one create entry
+point and confirmation before rotation/removal (Cancel and Escape send no mutation).
 Creation, renaming and confirmation focus their controls without scrolling.
 Gateway is the only key-management page;
 Settings controls sharing and shows addresses. The test checks that toggling

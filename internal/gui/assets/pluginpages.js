@@ -81,6 +81,10 @@
     return m[locale] || m[locale.split("-")[0]] || e.title;
   }
 
+  function helloTimeout(e) {
+    return t("Startup timed out: no hello in {seconds}s ({name})", { name: titled(e), seconds: HELLO_MS / 1000 });
+  }
+
   // a page is told when the reader leaves it and comes back
   // (magpie.onVisibility): a frame in a hidden view isn't hidden to itself
   function seen(p, visible) {
@@ -123,7 +127,7 @@
     p.ready = new Promise((resolve, reject) => {
       p.said = resolve;
       clearTimeout(p.timer);
-      p.timer = setTimeout(() => { if (!p.hello) reject(new Error(t("{name}'s page didn't answer", { name: titled(p.entry) }))); }, HELLO_MS);
+      p.timer = setTimeout(() => { if (!p.hello) reject(new Error(helloTimeout(p.entry))); }, HELLO_MS);
     });
     main.replaceChildren(f);
     return p.ready;
@@ -451,7 +455,7 @@
       if (!r.contentRect.width) return;
       wait.disconnect();
       f.src = framed(e.url);
-      p.timer = setTimeout(() => { if (!p.hello) panelBroke(p, t("{name}'s page didn't answer", { name: titled(e) })); }, HELLO_MS);
+      p.timer = setTimeout(() => { if (!p.hello) panelBroke(p, helloTimeout(e)); }, HELLO_MS);
     });
     wait.observe(f);
     body.replaceChildren(f);

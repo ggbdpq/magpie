@@ -5700,6 +5700,7 @@ body.panel #find { display: none; }
 .view.plugin-page { padding: 0; }
 .plugin-frame { flex: 1; display: block; width: 100%; min-height: 240px; border: 0; background: transparent; }
 .view.plugin-page > .slot-error { margin: 0 12px; }
+.view.plugin-page > .slot-error .sub { white-space: normal; }
 /* a plugin's panels in magpie's own pages (P5): each a card, as tall as
    what its frame draws, under its title */
 .plugin-slot { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }

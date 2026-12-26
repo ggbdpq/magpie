@@ -106,6 +106,35 @@ async function panelIn(page, sel, ok, arg) {
 const fits = (page, sel) => page.evaluate((sel) => { const v = document.querySelector(sel); return v.scrollWidth <= v.clientWidth + 1; }, sel);
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a panel and a page that never say hello explain the startup timeout`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.clock.install();
+    await page.route("**/*", server("en", {}, { panels: allPanels, pages }));
+    // Both documents load, but neither starts the bridge.
+    await page.route("**/_magpie/bridge.js", (route) => route.fulfill({ contentType: "text/javascript", body: "" }));
+    await page.goto("http://magpie.test/");
+    const tall = page.locator('[data-panel="plugin-tall-0"]');
+    await tall.frameLocator("iframe").locator("#box").waitFor();
+    await page.clock.fastForward(10e3);
+    const panel = await tall.locator(".plugin-panel-broke .note").textContent();
+
+    await page.evaluate(() => show("library"));
+    const library = page.locator("#view-plugin-my-library");
+    await library.frameLocator("iframe").locator("#mine").waitFor();
+    await page.clock.fastForward(10e3);
+    const reason = await library.locator(".slot-error .sub").textContent();
+    assert.deepEqual([panel, reason], [
+      "Startup timed out: no hello in 10s (Tall)",
+      "Startup timed out: no hello in 10s (My library)",
+    ]);
+    assert.ok(await fits(page, "#view-plugin-my-library .slot-error .sub"), "the timeout is not cut off on a phone");
+    assert.deepEqual(errors, []);
+  });
+
   test(`${engine}: a plugin's panels draw in magpie's own pages, shut in`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

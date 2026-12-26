@@ -3783,6 +3783,10 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .use.add { background: none; box-shadow: none; border: 1px dashed var(--line); color: var(--faint); }
 .use.add:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .uses.lapsed { min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+/* Several Change model buttons wrap together below the name and switch (#11037). */
+.row.provider.lapsed-agents { flex-wrap: wrap; row-gap: 3px; }
+.row.provider.lapsed-agents > .who { flex-basis: 0; }
+.row.provider.lapsed-agents > .uses { order: 1; width: 100%; justify-content: flex-start; }
 .uses.lapsed .use-labelled { width: auto; max-width: 100%; padding: 0 8px; gap: 6px; }
 .uses.lapsed .use-labelled .ic { flex: none; }
 .uses.lapsed .use-label { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font-family: var(--ui-font, var(--font)); font-size: 11px; font-weight: calc(500 + var(--ui-shift, 0)); }

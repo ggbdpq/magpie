@@ -25,10 +25,10 @@ const W = {
   de: { label: "{agent} · Modell ändern", warn: "Der aktuelle Anbieter muss erneut angemeldet werden" },
 };
 
-function fixture(lang) {
-  const agents = [{
-    id: "dsh",
-    name: AGENT,
+function fixture(lang, names = [AGENT], web = true) {
+  const agents = names.map((name, i) => ({
+    id: i ? `agent${i}` : "dsh",
+    name,
     path: "/test/dsh.json",
     icon: "deepseek-color",
     wired: true,
@@ -38,7 +38,7 @@ function fixture(lang) {
       value: REF,
       options: [{ value: REF, ref: REF, label: MODEL, group: "Trae CN", icon: "trae" }],
     }],
-  }];
+  }));
   const providers = {
     providers: [{
       id: "trae-cn",
@@ -54,7 +54,7 @@ function fixture(lang) {
       headers: {},
       keyList: [],
       proxy: "",
-      agents: [{ id: "dsh", name: AGENT, current: true, model: MODEL, icon: "deepseek-color" }],
+      agents: agents.map(({ id, name, icon }) => ({ id, name, icon, current: true, model: MODEL })),
       account: {
         agent: "trae-cn",
         agentName: "Trae CN",
@@ -71,7 +71,7 @@ function fixture(lang) {
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
-    if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
+    if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:${web}};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/providers") return json(providers);
@@ -87,6 +87,31 @@ function fixture(lang) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: seven agents on a signed-out provider leave its name and switch in view (#11037)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const names = [AGENT, "Claude Code", "Codex", "OpenCode", "Pi", "VS Code", "Kilo Code"];
+    for (const [width, lang, web] of [[900, "zh", false], [560, "en", false], [360, "zh", true]]) {
+      const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: "reduce" });
+      page.setDefaultNavigationTimeout(60000);
+      await page.route("**/*", fixture(lang, names, web));
+      await page.goto("http://magpie.test/?view=providers");
+      const row = page.locator('.row.provider[data-id="trae-cn"]');
+      const labels = row.locator(".uses .use-label");
+      await labels.last().waitFor();
+      assert.equal(await labels.count(), names.length);
+      assert(await row.evaluate((r) => {
+        const name = r.querySelector(".who .name");
+        return name.clientWidth >= name.scrollWidth &&
+          r.querySelector(".pswitch").getBoundingClientRect().right <= r.getBoundingClientRect().right;
+      }), `${width}: the provider name and switch fit beside the agents`);
+      assert(await labels.evaluateAll((ls) => ls.every((l) => l.clientWidth >= l.scrollWidth)), `${width}: every change model label fits`);
+      await labels.last().click();
+      await page.locator("#pop:not([hidden]) #list li", { hasText: MODEL }).waitFor();
+      await page.close();
+    }
+  });
+
   for (const lang of Object.keys(W)) {
     test(`${engine} ${lang}: a signed-out provider names the agent and the model change`, async (t) => {
       const words = W[lang], label = words.label.replace("{agent}", AGENT);

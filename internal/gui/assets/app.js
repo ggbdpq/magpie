@@ -6567,6 +6567,7 @@ function renderProviders(quiet) {
     const uses = window.agentModelUses?.(p, lapsed) || el("div", "uses");
     let key;
     if (p.account && lapsed) {
+      if (uses.childElementCount > 1) row.classList.add("lapsed-agents");
       key = el("span", "key acct none", t("Signed out"));
       key.title = t("Signed out — choose Sign in again on this account under Providers");
     } else if (p.account) {

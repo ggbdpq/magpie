@@ -15874,6 +15874,8 @@ function renderQuotas(lazy) {
   const subscriptions = $("#subscriptionUsage");
   const restoreFlash = keepQuotaFlash(subscriptions);
   const restoreRefresh = keepQuotaRefresh(subscriptions);
+  // Keep just the legend choices on the cards being replaced (#7231).
+  const hiddenLines = new Set([...subscriptions.querySelectorAll(".qc-key[aria-pressed=false]")].map((k) => k.quotaLine));
   const was = [...subscriptions.children];
   subscriptions.replaceChildren();
   // the allowances' heading: used or left, shown with a card that has one;
@@ -16034,7 +16036,7 @@ function renderQuotas(lazy) {
       // (#694); the switch on the first card of each vendor's
       if (sub.checkins && !history) box.append(checkinRow(sub, sub === subs.find((x) => x.checkins && (x.checkinBy || "") === (sub.checkinBy || "")), subs));
       // what was left over time, against an even burn (#651)
-      const curve = !brief && !sub.error && quotaCurve(sub);
+      const curve = !brief && !sub.error && quotaCurve(sub, hiddenLines);
       if (curve) box.append(curve);
       // the account's credits, day by day, as magpie counted them (#568):
       // each pool on its own, named when there are several (#3321)
@@ -16504,7 +16506,7 @@ function drawQuotaPlot(g, lines, x0, x1, w, h, now, thin) {
     // drawn without its even burn, an all but upright dash
     const short = !thin && c.reset && c.reset - c.start < (x1 - x0) / 12;
     if (c.reset && c.start < c.reset && !short) {
-      const e = sv("line", { x1: X(c.start), y1: 0, x2: X(c.reset), y2: h, class: "qc-even", "data-series": s }, { stroke: color });
+      const e = sv("line", { x1: X(c.start), y1: 0, x2: X(c.reset), y2: h, class: "qc-even", "data-name": l.name, "data-series": s }, { stroke: color });
       g.append(e);
     }
     // and only its current cycle: the cycles before it, each a drop of its
@@ -16529,7 +16531,7 @@ function quotaCurveTitle() {
 
 // quotaCurve: an account's windows over time, under its meters, with the
 // range turned for every card at once
-function quotaCurve(sub) {
+function quotaCurve(sub, hiddenLines) {
   if (quotaRange === "off") return null;
   const lines = quotaLines(sub);
   if (!lines.length) return null;
@@ -16550,18 +16552,12 @@ function quotaCurve(sub) {
   // picked has none: it is over.
   const drawLegend = (shown, now, picked) => {
     legend.replaceChildren();
+    const many = shown.filter((l) => l.points.length).length > 1;
     shown.forEach((l, i) => {
-      const k = el("span", "qc-key");
-      const s = i % 7, color = `var(--c${s + 1})`;
-      k.dataset.series = s;
-      const sw = el("i");
-      sw.style.background = color;
-      // colorblind mode shows this for the dot: the window's line in its dash
-      const sample = sv("svg", { class: "qc-sample", viewBox: "0 0 22 6", "aria-hidden": "true" });
-      sample.append(sv("line", { x1: 1, y1: 3, x2: 21, y2: 3, class: "qc-dash", "data-series": s }, { stroke: color }));
       const last = l.points[l.points.length - 1];
       if (!last) return;
-      k.append(sw, sample, el("span", "", l.label), el("b", "", Math.round(last.left) + "%"));
+      const k = quotaLegendKey(box, key, l.name, i, many ? hiddenLines : null);
+      k.append(el("span", "", l.label), el("b", "", Math.round(last.left) + "%"));
       k.title = [t("{name}: {n} left, read {when}", { name: l.label, n: Math.round(last.left) + "%", when: quotaTimeText(last.at, now) }),
         "", t("Latest readings:"), ...quotaReadings(l, now)].join("\n");
       // the instant with its year behind a phrase that holds day and minute
@@ -16607,7 +16603,7 @@ function quotaCurve(sub) {
   };
   box.append(head, g, axis, legend);
   box.draw();
-  curveHover(box, g, W, H);
+  legend.onclick = curveHover(box, g, W, H);
   return box;
 }
 // what a reading left, as exact as it was read: 73.46%, 100%

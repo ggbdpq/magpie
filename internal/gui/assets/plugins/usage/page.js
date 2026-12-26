@@ -7845,6 +7845,40 @@ function quotaCycleLength(c) {
     new Intl.NumberFormat(intlLang(), { style: "unit", unit, unitDisplay: "short" }).format(n)).join(" ");
 }
 
+// An account's lines are named (including the pool), even when two
+// labels read alike. The colour repeats at eight, so it isn't an id.
+function quotaLegendKey(box, account, name, i, hidden) {
+  const k = el(hidden ? "button" : "span", "qc-key");
+  const s = i % 7, color = `var(--c${s + 1})`;
+  k.dataset.series = s;
+  const sw = el("i");
+  // Colorblind mode shows this for the dot: the window's own dash.
+  const sample = sv("svg", { class: "qc-sample", viewBox: "0 0 22 6", "aria-hidden": "true" });
+  const dash = sv("line", { x1: 1, y1: 3, x2: 21, y2: 3, class: "qc-dash", "data-series": s });
+  sw.style.background = dash.style.stroke = color;
+  sample.append(dash);
+  k.append(sw, sample);
+  if (!hidden) return k;
+  k.type = "button";
+  k.quotaLine = JSON.stringify([account, name]);
+  const show = (on) => {
+    k.setAttribute("aria-pressed", on);
+    sw.style.background = dash.style.stroke = on ? color : "var(--muted)";
+    box.hover.lines[i].hidden = !on;
+    for (const p of box.querySelectorAll(".qc-plot [data-name]")) {
+      if (p.dataset.name === name) p.style.display = on ? "" : "none";
+    }
+  };
+  k.onclick = () => {
+    const on = hidden.has(k.quotaLine);
+    if (on) hidden.delete(k.quotaLine); else hidden.add(k.quotaLine);
+    show(on);
+  };
+  if (hidden.has(k.quotaLine)) show(false);
+  else k.setAttribute("aria-pressed", "true");
+  return k;
+}
+
 // curveHover: a curve's readings nearest the pointer, each line's with its
 // figure and when it was read (shangyuan0818 on X), from what box.hover says
 // was drawn last; a mouse's alone, a touch is the click that zooms
@@ -7869,6 +7903,7 @@ function curveHover(box, g, W, H) {
     const at = h.x0 + ((e.clientX - r.left) / r.width) * (h.x1 - h.x0);
     // each line's reading nearest the pointer, of those drawn
     const near = h.lines.map((l) => {
+      if (l.hidden) return null;
       let best = null;
       for (const p of l.points) if (p.at >= h.x0 && p.at <= h.x1 && (!best || Math.abs(p.at - at) < Math.abs(best.at - at))) best = p;
       return best && { l, p: best };
@@ -7896,4 +7931,5 @@ function curveHover(box, g, W, H) {
     tip.style.left = Math.max(0, px + 12 + w > bx.width ? px - w - 12 : px + 12) + "px";
     tip.style.top = r.top - bx.top + "px";
   });
+  return hide; // a keyboard toggle can leave the pointer over the curve
 }

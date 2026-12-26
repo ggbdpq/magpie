@@ -532,7 +532,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // the range is picked once, in the allowances' head, not on every card
         const pick = page.locator("#quotaHead #quotaTrend");
         assert.equal(await pick.textContent(), w.trend(w.cycle), "Cycle first");
-        assert.equal(await page.locator(".quota-curve .segs, .quota-curve button:not(.qc-range), .quota-curve select").count(), 0, "only the account's cycle picker on a card");
+        assert.equal(await page.locator(".quota-curve .segs, .quota-curve button:not(.qc-range, .qc-legend > .qc-key[aria-pressed]), .quota-curve select").count(), 0, "only the cycle picker and legend keys on a card");
         assert.equal(await curve.locator(".qc-range").textContent(), w.cycle);
         // the window whose reset is furthest off, in words: a 52px plot
         // leaves the reader to work out which side of the dashes it is on,
@@ -963,6 +963,57 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
   }
+
+  test(`${engine}: quota legend toggles one window and its pace without renumbering the others (#7231)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    // OpenCode Go: 5 hours, 7 days and Month (t0mmy4).
+    const now = Date.now(), data = fixtures(now), q = data.quotas[0], h = data.history[0];
+    q.provider = h.provider = "opencode-go";
+    q.name = "OpenCode Go";
+    q.windows[1].name = h.lines[1].name = "7 days";
+    const resetsAt = iso(now + 12 * 24 * H);
+    q.windows.push({ name: "Month", used: 15, resetsAt });
+    h.lines.push({ name: "Month", points: [48, 0].map((n) => ({ at: iso(now - n * H), left: 85 + n / 12, start: iso(now - 18 * 24 * H), resetsAt })) });
+    const { page, errors, posts } = await colorblindPage(browser, "zh", data, false);
+    await page.goto("http://magpie.test/?view=usage");
+    const curve = page.locator('.subscription-card[data-key="opencode-go"] .quota-curve'), keys = curve.locator(".qc-key");
+    await curve.waitFor();
+    // Two days: even the 5-hour line has its even burn.
+    await page.locator("#quotaTrend").click();
+    await page.locator(".sess-menu .pm-item").nth(1).click();
+    const series = () => curve.locator(".qc-plot").evaluate((g) =>
+      [".qc-line", ".qc-even"].map((s) => [...g.querySelectorAll(s)].filter((n) => getComputedStyle(n).display !== "none").map((n) => n.dataset.series)));
+    const dot = () => keys.first().locator("i").evaluate((n) => getComputedStyle(n).backgroundColor);
+    const initial = await dot(), values = await keys.allTextContents();
+    assert.deepEqual(await series(), [["0", "1", "2"], ["0", "1", "2"]]);
+    await keys.first().locator("i").click();
+    assert.deepEqual(await series(), [["1", "2"], ["1", "2"]], "the first curve and its pace are still drawn");
+    assert.notEqual(await dot(), initial);
+    assert.equal(await keys.first().getAttribute("aria-pressed"), "false");
+    const plot = curve.locator(".qc-plot");
+    const r = await plot.boundingBox();
+    await plot.hover({ position: { x: r.width - 2, y: 12 } });
+    const tip = curve.locator(".qc-tip");
+    await tip.waitFor();
+    assert.equal(await tip.locator("div").count(), 2, "a hidden window still has a reading under the pointer");
+    await keys.nth(1).press("Space");
+    assert.ok(await tip.isHidden());
+    assert.ok(await keys.nth(1).evaluate((k) => k === document.activeElement));
+    assert.deepEqual(await series(), [["2"], ["2"]]);
+    await keys.last().press("Enter");
+    assert.deepEqual(await series(), [[], []]);
+    assert.deepEqual(await keys.allTextContents(), values);
+    await keys.first().click();
+    assert.deepEqual(await series(), [["0"], ["0"]]);
+    assert.equal(await dot(), initial);
+    assert.deepEqual(posts, []);
+    // The account is redrawn on a change of range; the legend keeps its choices.
+    await page.locator("#quotaTrend").click();
+    await page.locator(".sess-menu .pm-item").nth(2).click();
+    assert.deepEqual(await series(), [["0"], []], "the short window has no pace over a month");
+    assert.deepEqual(errors, []);
+  });
 
   test(`${engine}: in colorblind mode seven windows have seven dashes, each in its legend key (#2073)`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));

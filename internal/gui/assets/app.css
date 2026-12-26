@@ -1608,6 +1608,8 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .quota-curve .qc-legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 5px; font-size: 10.5px; color: var(--muted); }
 /* a key never breaks inside: a long name ends in … rather than its % on a line of its own */
 .qc-key { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; white-space: nowrap; }
+button.qc-key { padding: 0; cursor: pointer; }
+button.qc-key[aria-pressed="false"] > span:first-of-type { text-decoration: line-through; }
 .qc-key > span { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .qc-key i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .qc-key b { color: var(--fg-2); font-weight: calc(600 + var(--ui-shift, 0)); font-variant-numeric: tabular-nums; }

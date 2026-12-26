@@ -133,6 +133,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await email.inputValue(), bot.email);
         assert.equal(await name.getAttribute("aria-label"), w("Name"));
         assert.equal(await email.getAttribute("aria-label"), w("Email"));
+        assert.equal((await email.boundingBox()).height, (await name.boundingBox()).height, "Email and Name have the same height");
         assert.equal(await reset.isVisible(), false, "Use default with the default");
         assert.equal(await form.locator(".sync-commit-say").textContent(), w("A GitHub App's bot: <slug>[bot] and <app id>+<slug>[bot]@users.noreply.github.com"));
         await noneWider(page);

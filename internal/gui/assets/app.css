@@ -4997,7 +4997,7 @@ body.window :is(#pvHead, #addSheet > .row-head) { top: -2px; }
 .stepplan .qw-key .state { overflow-wrap: anywhere; }
 .stepplan .ended { display: block; margin-bottom: 8px; color: var(--fg); }
 .stepplan .bookmarklet { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--pill); text-decoration: none; cursor: var(--grab); white-space: nowrap; }
-.editor input[type="text"], .editor input[type="password"], .editor input[type="url"], .editor input[type="number"], .acc .kf input, .acc input.rename-in {
+.editor input[type="text"], .editor input[type="password"], .editor input[type="url"], .editor input[type="email"], .editor input[type="number"], .acc .kf input, .acc input.rename-in {
   height: 27px; padding: 0 9px; border-radius: 7px;
   border: 1px solid var(--line); background: var(--card);
   font-size: 12.5px; outline: none; width: 100%; min-width: 0;

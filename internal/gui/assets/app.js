@@ -11628,6 +11628,10 @@ const queuedSaid = (x) => t("Queued at its vendor, not answered: {queue}", { que
 // window's language (xybioinfo on X)
 const testSaid = (x) => { const e = x.error || "", w = t(e); return x.status ? `${x.status} · ${tHint(e)}` : w !== e ? w : tHint(e); };
 function renderModels(p) {
+  // A plugin lists even pure image and video models here. Pick those
+  // in their own rows, but leave an old pick in reach to unpick (#11265).
+  const all = p.models, media = new Set(p.mediaOnly);
+  if (media.size) p = { ...p, models: all.filter((m) => !media.has(m.id) || draft.chosen.includes(m.id)) };
   // a chip's dot: how its model answered, when it has been asked
   const tested = (c, id) => {
     const got = modelTests[p.id];
@@ -11650,7 +11654,8 @@ function renderModels(p) {
   // in family: m.best, 48 of them; Free only: every free one, uncut, as
   // another magpie's are; else the first 24, but for those magpie found
   // for Bedrock)
-  const dashed = () => p.models.filter((m) => !noAPI(m) && (draft.free ? listsFree(m) : draft.best ? m.best : !m.found)).slice(0, draft.free || p.preset === "remote-magpie" ? 1e9 : draft.best ? 48 : 24).map((m) => m.id);
+  // Cut the actual list first: a hidden model doesn't promote the 25th.
+  const dashed = () => all.filter((m) => !noAPI(m) && (draft.free ? listsFree(m) : draft.best ? m.best : !m.found)).slice(0, draft.free || p.preset === "remote-magpie" ? 1e9 : draft.best ? 48 : 24).filter((m) => !media.has(m.id)).map((m) => m.id);
   const noAPI = (m) => {
     const set = draft.modelPrefs?.[m.id]?.api;
     if (set === "decide") return false;
@@ -11722,6 +11727,7 @@ function renderModels(p) {
   const chips = el("div", "mchips");
   const names = el("div", "mnames");
   names.dataset.provider = names.dataset.keep = p.id;
+  const hit = (m, f) => !f || [m.id, m.name, m.default].some((s) => s?.toLowerCase().includes(f));
   const q = p.models.length > 24 ? input("", t("filter {n} models…", { n: p.models.length })) : null;
   let showAll = false;
   // the chips are held to a few lines, scrolled within, and let out to
@@ -11776,7 +11782,7 @@ function renderModels(p) {
     // a filter is a search: what it doesn't match is left out
     for (const m of mo ? mo.list : p.models) {
       const on = draft.chosen.includes(m.id), pat = byPat.includes(m.id);
-      if (f && !m.id.toLowerCase().includes(f) && !(m.name || "").toLowerCase().includes(f) && !(m.default || "").toLowerCase().includes(f)) continue;
+      if (!hit(m, f)) continue;
       // past the first 80 only the picked are drawn, till the rest are asked for (#685)
       if (picksOnly && !on && !pat && !fresh.has(m.id)) { unpicked++; continue; }
       if (shown >= 80 && !f && !showAll && !on && !pat && !fresh.has(m.id)) { hidden++; continue; }
@@ -12337,8 +12343,8 @@ function renderModels(p) {
   allOn.title = t("Pick every model listed that this provider can serve (those the filter shows)");
   allOn.onclick = () => {
     const f = (q?.value || "").trim().toLowerCase();
-    const ids = p.models.filter((m) => !noAPI(m)).filter((m) => !f || m.id.toLowerCase().includes(f) || (m.name || "").toLowerCase().includes(f) || (m.default || "").toLowerCase().includes(f)).map((m) => m.id);
-    draft.chosen = [...draft.chosen, ...ids.filter((id) => !draft.chosen.includes(id))];
+    const ids = p.models.filter((m) => !noAPI(m) && hit(m, f)).map((m) => m.id);
+    draft.chosen = [...new Set([...draft.chosen, ...ids])];
     draft.none = true;
     draw();
   };

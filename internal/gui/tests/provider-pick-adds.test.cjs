@@ -35,6 +35,7 @@ const best40 = ids.slice(0, 40);
 const claude = first24.slice(0, 12), gpt = first24.slice(12), found = ids.slice(24, 34);
 
 function relay(chosen, bestOn, of) {
+  if (of === "media") return { ...relay(chosen), drawIds: [ids[0], ids[2]], filmIds: [ids[1]], mediaOnly: ids.slice(0, 2) };
   if (of === "bedrock") {
     const on = new Set(chosen.length ? chosen : gpt), r = relay(chosen);
     r.models = r.models.slice(0, 34).map((m) => ({ ...m, on: on.has(m.id), noAPI: claude.includes(m.id), found: found.includes(m.id) }));
@@ -189,6 +190,36 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await editor.locator(".mfoot input").fill("my-own-model");
         await save();
         assert.deepEqual(saves.at(-1), [...ids, "my-own-model"]);
+        at.of = "";
+
+        // A plugin's first two are image and video only; its third also
+        // chats (#11265). A pick past the 24 adds just the dashed chat
+        // models, not the two hidden ones or two from past the cut.
+        at.of = "media";
+        await again([], false);
+        const main = (id) => editor.locator('.mchip[data-model="' + id + '"]');
+        assert.equal(await main(ids[0]).count(), 0, "image-only model among chat choices");
+        assert.equal(await main(ids[1]).count(), 0, "video-only model among chat choices");
+        assert.equal(await main(ids[2]).count(), 1);
+        assert.equal(await editor.locator(".drawers .mchip, .videomakers .mchip").count(), 3);
+        const query = editor.locator(".mbulk input");
+        await query.fill(ids[1]);
+        assert.equal(await main(ids[1]).count(), 0, "video-only model in search");
+        await query.fill("");
+        await main(ids[29]).click();
+        await save();
+        assert.deepEqual(saves.at(-1), [...first24.slice(2), ids[29]]);
+        // Select all adds only matches from that same list, once.
+        await again([ids[2], ids[11]], false);
+        await query.fill(ids[1]);
+        await editor.locator(".mbulk .action").first().click();
+        await save();
+        assert.deepEqual(saves.at(-1), [ids[2], ...ids.slice(2).filter((id) => id.includes(ids[1]))]);
+        // A model already picked is still there to unpick.
+        await again([ids[0], ids[2]], false);
+        await main(ids[0]).click();
+        await save();
+        assert.deepEqual(saves.at(-1), [ids[2]]);
         at.of = "";
 
         // Usage only: nothing served, so a click picks just it

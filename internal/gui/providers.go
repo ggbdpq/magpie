@@ -768,6 +768,9 @@ type providerJSON struct {
 	FilmIDs           []string          `json:"filmIds,omitempty"`
 	FilmNames         map[string]string `json:"filmNames,omitempty"`
 	HiddenVideomakers []string          `json:"hiddenVideomakers,omitempty"`
+	// Plugin models offering only the output of their own row. Keep
+	// them in Models for saved picks and the vendor's order (#11265).
+	MediaOnly []string `json:"mediaOnly,omitempty"`
 	// what the user said those image and video models make
 	// (provider.ModelKind), by id: they aren't among Models, whose kind is
 	// said there, and a chip's right-click starts from it (iceloon on X)
@@ -2237,6 +2240,9 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 	// lists them apart, as Settings → Models → Images is where one is picked
 	for _, m := range gateway.DrawersOf(p, func() []catalog.Model { return ls.Available }) {
 		out.DrawIDs = append(out.DrawIDs, m.ID)
+		if p.IsPlugin() && !deciderSet[m.ID] && slices.Equal(m.OutputModalities, []string{"image"}) {
+			out.MediaOnly = append(out.MediaOnly, m.ID)
+		}
 		if held.IDNames {
 			// by its id too, as the chat models above (#8645)
 			m.Name = provider.ShownName(held, p.ID+"/"+m.ID, m.Name)
@@ -2259,6 +2265,9 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 	// Seedance had nowhere to be ticked)
 	for _, m := range gateway.VideomakersOf(p, func() []catalog.Model { return ls.Available }) {
 		out.FilmIDs = append(out.FilmIDs, m.ID)
+		if p.IsPlugin() && !deciderSet[m.ID] && slices.Equal(m.OutputModalities, []string{"video"}) {
+			out.MediaOnly = append(out.MediaOnly, m.ID)
+		}
 		if held.IDNames {
 			m.Name = provider.ShownName(held, p.ID+"/"+m.ID, m.Name)
 		}

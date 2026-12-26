@@ -3038,6 +3038,13 @@ image model, for Codex under another app's name too (`drawingModel`, #6346,
 | `GET /v1/videos/{id}/content` | | the video (`video/mp4`, or `video/quicktime` for a MOV: `videoType`), or 409 while it isn't made |
 | `GET`, `POST`, `PUT`, `PATCH`, `DELETE /v1/magpie/native/{provider}/{path...}` | the vendor's own request | the vendor's own answer, a stream as it comes (`native.go`, below) |
 
+Image generation and edits keep an images API's `usage.generated_images`
+when it gives a nonnegative integer, including zero (#6434, dludream).
+When one request takes several calls (Ark's Seedream), the answer gives
+the sum only if every call succeeded and gave a count and the sum fits.
+Neither `n` nor the pictures returned supply a missing count. This is
+for the caller only; the usage record and price are unchanged.
+
 A video's status check that the vendor answers 429 or 503, or with a
 Retry-After (WorkBuddy's edge answered SKULLVEK's Kling-V3 and MiniMax-H3
 polls "429 Too Many Requests: Too many requests."), hasn't failed the

@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,9 +21,10 @@ import (
 // (https://www.volcengine.com/docs/82379/1541523): JSON only, at
 // /api/v3/images/generations, one image an answer.
 type arkImages struct {
-	mu     sync.Mutex
-	bodies []string
-	types  []string
+	mu      sync.Mutex
+	bodies  []string
+	types   []string
+	replies []string
 }
 
 func (a *arkImages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +36,10 @@ func (a *arkImages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(r.Body)
 	a.mu.Lock()
+	var reply string
+	if i := len(a.bodies); i < len(a.replies) {
+		reply = a.replies[i]
+	}
 	a.bodies = append(a.bodies, string(body))
 	a.types = append(a.types, r.Header.Get("Content-Type"))
 	a.mu.Unlock()
@@ -45,6 +52,10 @@ func (a *arkImages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if json.Unmarshal(body, &req) != nil {
 		w.WriteHeader(400)
 		io.WriteString(w, `{"error":{"code":"InvalidParameter","message":"the request body is not valid JSON"}}`)
+		return
+	}
+	if reply != "" {
+		io.WriteString(w, reply)
 		return
 	}
 	io.WriteString(w, `{"model":"doubao-seedream-4-5-251128","created":1,"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(pngBytes)+`","size":"2048x2048"}],"usage":{"generated_images":1,"output_tokens":16384,"total_tokens":16384}}`)
@@ -177,5 +188,46 @@ func TestIsArk(t *testing.T) {
 		if got := isArk(provider.Provider{ID: "x", Chat: base}); got != want {
 			t.Errorf("%s: %v", base, got)
 		}
+	}
+}
+
+// The images API's own count isn't the number asked for or the number
+// of pictures sent back. A missing count isn't zero, even on just one
+// of the calls Ark takes for a drawing (#6434).
+func TestDrawingGeneratedImages(t *testing.T) {
+	const image = `{"data":[{"b64_json":"YQ=="}],"usage":{"output_tokens":7`
+	answer := func(n string) string { return image + `,"generated_images":` + n + `}}` }
+	for _, tc := range []struct {
+		name    string
+		replies []string
+		images  int
+		want    string
+	}{
+		{"zero", []string{answer("0")}, 1, "0"},
+		{"sum", []string{answer("2"), answer("1")}, 2, "3"},
+		{"absent", []string{image + `}}`}, 1, ""},
+		{"incomplete", []string{answer("1"), image + `}}`}, 2, ""},
+		{"failed", []string{answer("1"), `{"data":[],"usage":{"generated_images":0}}`}, 1, ""},
+		{"null", []string{answer("null")}, 1, ""},
+		{"negative", []string{answer("-1")}, 1, ""},
+		{"string", []string{answer(`"2"`)}, 1, ""},
+		{"fraction", []string{answer("1.5")}, 1, ""},
+		{"too large", []string{answer("9223372036854775808")}, 1, ""},
+		{"overflow", []string{answer(strconv.Itoa(math.MaxInt)), answer("1")}, 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, a := arked(t)
+			a.mu.Lock()
+			a.replies = tc.replies
+			a.mu.Unlock()
+			body := `{"model":"ark/doubao-seedream-4-5-251128","prompt":"a bird","n":` + strconv.Itoa(len(tc.replies)) + `}`
+			code, ans, raw := postImages(t, s, "/v1/images/generations", "application/json", body)
+			if code != 200 || len(ans.Data) != tc.images || ans.Usage.Output != 7*tc.images {
+				t.Fatalf("images or tokens changed: %d %s", code, raw)
+			}
+			if got := topGet([]byte(raw), "usage").Get("generated_images").Raw; got != tc.want {
+				t.Errorf("usage.generated_images = %q, want %q: %s", got, tc.want, raw)
+			}
+		})
 	}
 }

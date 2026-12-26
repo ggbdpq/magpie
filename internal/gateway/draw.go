@@ -796,8 +796,26 @@ type drawn struct {
 	// Tokens are an images API's tokens by part, as a media price counts
 	// them (catalog.MediaPart), when it said them; textIn is its input
 	// tokens when it didn't say what they were of
-	Tokens catalog.MediaUse
-	textIn int
+	Tokens    catalog.MediaUse
+	textIn    int
+	generated imageCount // the vendor's count, for the reply only, not drawnUse
+}
+
+// An images API may say how many images it generated, even zero.
+// A bad count says nothing; it must not cost the caller the image.
+type imageCount struct {
+	n     int
+	known bool
+}
+
+func (c *imageCount) UnmarshalJSON(b []byte) error {
+	*c = imageCount{}
+	if len(b) <= 19 { // at most the digits of a signed 64-bit count
+		if n, err := strconv.Atoi(string(b)); err == nil && n >= 0 {
+			*c = imageCount{n, true}
+		}
+	}
+	return nil
 }
 
 // drawTokens is gpt-image's split of a call's tokens.
@@ -1073,8 +1091,11 @@ func (s *Server) imagesIn(edit bool, format func(r *http.Request, model string) 
 			}
 			data = append(data, e)
 		}
-		res := map[string]any{"created": start.Unix(), "model": p.ID + "/" + model, "data": data,
-			"usage": map[string]int{"input_tokens": out.Input, "output_tokens": out.Output, "total_tokens": out.Input + out.Output}}
+		used := map[string]int{"input_tokens": out.Input, "output_tokens": out.Output, "total_tokens": out.Input + out.Output}
+		if out.generated.known {
+			used["generated_images"] = out.generated.n
+		}
+		res := map[string]any{"created": start.Unix(), "model": p.ID + "/" + model, "data": data, "usage": used}
 		if out.Text != "" {
 			res["text"] = out.Text
 		}
@@ -2280,10 +2301,11 @@ func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (draw
 		} `json:"data"`
 		OutputFormat string `json:"output_format"`
 		Usage        struct {
-			Input      int `json:"input_tokens"`
-			Output     int `json:"output_tokens"`
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
+			Input      int        `json:"input_tokens"`
+			Output     int        `json:"output_tokens"`
+			Prompt     int        `json:"prompt_tokens"`
+			Completion int        `json:"completion_tokens"`
+			Generated  imageCount `json:"generated_images"`
 			// gpt-image's split of its tokens into text and image ones
 			InDetails  *drawTokens `json:"input_tokens_details"`
 			OutDetails *drawTokens `json:"output_tokens_details"`
@@ -2299,7 +2321,7 @@ func readImagesAnswer(p provider.Provider, url string, b []byte, code int) (draw
 	if output == 0 {
 		output = res.Usage.Completion
 	}
-	out := drawn{Input: input, Output: output}
+	out := drawn{Input: input, Output: output, generated: res.Usage.Generated}
 	// the tokens by part, as gpt-image's price is given (drawnUse): an
 	// answer that counted tokens and didn't split its input counts it as
 	// the prompt's text, unless the call was given images to draw from
@@ -2772,6 +2794,7 @@ func (s *Server) eachDrawing(ctx context.Context, n int, ask func(context.Contex
 	}
 	wg.Wait()
 	var out drawn
+	out.generated.known = len(results) > 0
 	code := 200
 	var firstErr error
 	var headers, errorHeaders http.Header
@@ -2781,6 +2804,12 @@ func (s *Server) eachDrawing(ctx context.Context, n int, ask func(context.Contex
 		}
 		out.Input += r.out.Input
 		out.Output += r.out.Output
+		// A subtotal isn't the vendor's count for the drawing (#6434).
+		if c := r.out.generated; r.err != nil || !c.known || c.n > math.MaxInt-out.generated.n {
+			out.generated.known = false
+		} else {
+			out.generated.n += c.n
+		}
 		out.Images = append(out.Images, r.out.Images...)
 		if r.out.Text != "" && out.Text == "" {
 			out.Text = r.out.Text

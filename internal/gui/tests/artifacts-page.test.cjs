@@ -206,6 +206,27 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     }
   });
 
+  test(`${engine}: Share access fits without scrolling sideways (#11186)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const { page, got, errors } = await openPage(browser, { lang: "zh", web: false, width: 980,
+      items: [{ ...artifacts[0], shared: LINK, title: "report-" + "a".repeat(48) }] });
+    got.accessState.acl[0].label = "a".repeat(40) + "@example.com";
+    await page.locator("#view-artifacts .art-more").click();
+    await page.locator(".row-menu .rm-item", { hasText: words.zh.manageAccess }).click();
+    const dlg = page.locator("dialog.art-access-dlg[open]");
+    await dlg.locator("input[type=email]").waitFor();
+    for (const width of [980, 320]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const box of [dlg, dlg.locator(".art-access-body")]) {
+        const extra = await box.evaluate((b) => b.scrollWidth - b.clientWidth);
+        assert.ok(extra <= 1, `Share access at ${width}px overflows by ${extra}px`);
+      }
+    }
+    await dlg.locator(".art-dacts button").click();
+    assert.deepEqual(errors, []);
+  });
+
   test(`${engine}: an import says when the page's server code stayed with its author`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

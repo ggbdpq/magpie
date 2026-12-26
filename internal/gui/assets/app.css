@@ -1508,7 +1508,7 @@ body.panel .row.pref.flash { border-radius: 10px; }
    while they fit, the accounts as they were below it */
 .quota-all { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; padding: 8px 10px 9px; border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); font-size: 10.5px; color: var(--muted); }
 .quota-all-head { flex: 1 1 calc(100% - 40px); color: var(--muted); font-weight: calc(600 + var(--ui-shift, 0)); cursor: help; }
-.quota-all-w { flex: 1 1 130px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 6px; min-width: 0; cursor: help; }
+.quota-all-w { flex: 1 1 130px; display: flex; flex-wrap: wrap; align-items: baseline; align-content: space-between; justify-content: space-between; gap: 2px 6px; min-width: 0; cursor: help; }
 .quota-all-name { min-width: 0; overflow-wrap: anywhere; }
 .quota-all-n { min-width: 0; color: var(--fg-2); font-weight: calc(600 + var(--ui-shift, 0)); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .quota-all-bar { flex-basis: 100%; height: var(--px3); margin-top: 2px; border-radius: 2px; background: var(--pill); overflow: hidden; }

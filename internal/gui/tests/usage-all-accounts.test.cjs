@@ -107,6 +107,24 @@ async function open(browser, lang, theme, tray, url, width = 440, height = 900, 
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine} zh: the panel's quota bars line up when one figure wraps (#5301)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const cards = () => [0, 194.25].map((amount, i) => {
+      const c = credits("wb-" + i + "@example.com", 0, { provider: "workbuddy", name: "WorkBuddy" });
+      c.windows.push({ name: "Extra credits", amount, limit: 1550, unit: "credits", used: 100 * amount / 1550 });
+      return c;
+    });
+    const { page, errors } = await open(browser, "zh", "light", "panel", "http://magpie.test/?mode=panel", 440, 560, cards);
+    await page.locator('#ptabs [data-ptab="usage"]').click();
+    const bars = page.locator("#panelQuota .pq-all .quota-all-bar");
+    await bars.nth(1).waitFor();
+    const [a, b] = await bars.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+    assert.ok(Math.abs(a - b) < 1, `quota bars should line up: ${a} and ${b}`);
+    assert.deepEqual(await fits(page, ".pq-all"), []);
+    assert.deepEqual(errors, []);
+  });
+
   for (const lang of Object.keys(words)) {
     const w = words[lang];
     for (const theme of lang === "en" || lang === "zh" ? ["light", "dark"] : ["light"]) {

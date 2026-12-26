@@ -2952,6 +2952,11 @@ page and the Settings rows.
 System One uses `RouteDecider` and `postDecide` in
 [`decide.go`](../../internal/gateway/decide.go), taking one provider prefix
 off at each hop and preserving the state, questions and vendor errors.
+When several providers list the same bare decision model, the one offering
+it in `OfferedDeciders(nil)` (as for `/v1/models` with `X-Magpie-Deciders`)
+gets the call if it is the only one to do so (#11616). With none or several
+offering it, the caller must name the provider. An unpicked model remains
+callable by its full name; disabled models are still refused.
 A model naming a group of decision models (`provider.Group.Decides`: every
 member a decision model; `cleanDecisionGroup` in
 [`decide_group.go`](../../internal/provider/decide_group.go) refuses a mixed

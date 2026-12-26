@@ -882,3 +882,43 @@ func TestClefOnCloudflare(t *testing.T) {
 		t.Fatalf("Clef asked as %v", models)
 	}
 }
+
+// #11616: OpenCode Go and Zen list Gemini's decision model, but the
+// user picked it only on Google. System One gets the same single choice
+// by bare name that /v1/models offers.
+func TestSystemOneBareDecisionPicks(t *testing.T) {
+	fresh(t)
+	up := &googleDecisionsUp{reply: googleChoiceReply}
+	s := googleKey(t, up)
+	for preset, pick := range map[string]string{"opencode-go": "jev-1.16", "opencode-zen": "jev-1.13-free"} {
+		p, err := provider.FromPreset(preset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Key, p.Models = "sk-test", []string{pick}
+		if err := provider.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.SaveLive(p.ID, p.Chat, []catalog.Model{
+			{ID: pick, Decides: true}, {ID: provider.GoogleDecision, Decides: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := httptest.NewRequest("GET", "/v1/models", nil)
+	r.Header.Set(provider.DecidersHeader, "1")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	listed := w.Body.String()
+	if w.Code != 200 || !strings.Contains(listed, "google/"+provider.GoogleDecision) ||
+		strings.Contains(listed, "opencode-go/"+provider.GoogleDecision) || strings.Contains(listed, "opencode-zen/"+provider.GoogleDecision) {
+		t.Fatalf("offered: %d %s", w.Code, w.Body)
+	}
+	code, out := sendTo(s, "/v1/systemone", `{"model":"gemini-decision-1","state":{"message":"hello"},"questions":{"ticket_route":{"type":"choice","instructions":"Route it.","criteria":{"billing":"b","technical_support":"t"}}}}`)
+	if code != 200 || !strings.Contains(out, `"choice":"technical_support"`) {
+		t.Fatalf("bare decision: %d %s", code, out)
+	}
+	if asked, bodies := up.got(); len(asked) != 1 || bodies[0]["model"] != provider.GoogleDecision {
+		t.Fatalf("Google asked %q with %v", asked, bodies)
+	}
+}

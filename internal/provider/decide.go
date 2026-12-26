@@ -1469,6 +1469,21 @@ func RouteDecider(model string) (Provider, string, error) {
 			}
 		}
 	}
+	// When several providers list the same name, prefer the ones
+	// /v1/models offers (#11616). An unpicked model is still callable
+	// by its full name, or alone where there is no clash.
+	if len(listed) > 1 {
+		offered := OfferedDeciders(nil)
+		var picked []Provider
+		for _, p := range listed {
+			if _, ok := entryIn(offered, p.ID+"/"+model); ok {
+				picked = append(picked, p)
+			}
+		}
+		if len(picked) > 0 {
+			listed = picked
+		}
+	}
 	switch len(listed) {
 	case 1:
 		return listed[0], model, nil

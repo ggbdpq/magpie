@@ -6022,6 +6022,9 @@ function routingPage(part) {
   // the tag a request's row has: what the call was for, else why magpie
   // put it on another model
   const rowTags = (r) => tagKind(r) ? [kindTag(r)] : movedSays(r) ? [movedTag(r)] : [];
+  // When the purpose takes the stand-in tag's place, say which model
+  // the agent asked for, not just which one answered (#11251).
+  const askedModel = (r) => movedSays(r) && tagKind(r) ? t("Requested") + ": " + r.model : r.model;
   function kindWhy(r) {
     const agent = agentName(r.agent);
     if (purposeOf(tagKind(r)) === "kind:collab_spawn" && r.subagent) return subagentWhy(r);
@@ -6732,7 +6735,7 @@ function routingPage(part) {
     // a request in flight's numbers too (60 B, ≈ tokens, ago): measured
     // without them, its column was as wide as no numbers, and they were
     // drawn past the list's edge, cut off (normalcoder_ on X)
-    const s = ["t" + digits(rowClock(r.time)), "a" + JSON.stringify([r.model, tagKind(r) ? kindName(tagKind(r)) : ""]),
+    const s = ["t" + digits(rowClock(r.time)), "a" + JSON.stringify([askedModel(r), tagKind(r) ? kindName(tagKind(r)) : ""]),
       "m" + digits(JSON.stringify([meta, requestMetrics(r, how).map((m) => [m[0], m[2]]), liveParts(probeOf(r)).map((p) => p[0])]))];
     probeShapes.set(r, { key, s });
     return s;
@@ -6938,7 +6941,7 @@ function routingPage(part) {
     const asked = el("span", "asked");
     const sw = el("i", "ag");
     sw.style.setProperty("--agent", hueOf(srcOf(r)));
-    asked.append(sw, icon(ag?.icon || "generic"), el("span", "m", r.model));
+    asked.append(sw, icon(ag?.icon || "generic"), el("span", "m", askedModel(r)));
     const tags = rowTags(r);
     if (tags.length) { asked.classList.add("kinded"); asked.append(...tags); }
     // the reasoning the model was sent at — the turn's pick, or the
@@ -8436,7 +8439,7 @@ function routingPage(part) {
       sw.style.setProperty("--agent", hueOf(srcOf(r)));
       const [said] = outcome(r);
       row.append(el("span", "rp-n", t("request {i} of {n}", { i: g.n, n: p.plan.length })), sw,
-        el("b", "", whoText(r, computerOf(r))), el("code", "mdl", r.model), ...rowTags(r), el("span", "rp-to", "→ " + said),
+        el("b", "", whoText(r, computerOf(r))), el("code", "mdl", askedModel(r)), ...rowTags(r), el("span", "rp-to", "→ " + said),
         el("span", "rp-at", t("sent {time}", { time: new Date(r.time).toLocaleTimeString(intlLang(), { hour: "2-digit", minute: "2-digit", second: "2-digit", ...hourClock() }) })));
       row.onclick = () => { cur = r; renderLog(); };
       return row;
@@ -17598,7 +17601,7 @@ function routingPage(part) {
     b.type = "button";
     const ag = agentOf(r.agent);
     const asked = el("span", "pr-a");
-    asked.append(icon(ag?.icon || "generic"), el("span", "pr-who", whoText(r, computerOf(r))), el("code", "m", r.model));
+    asked.append(icon(ag?.icon || "generic"), el("span", "pr-who", whoText(r, computerOf(r))), el("code", "m", askedModel(r)));
     asked.append(...rowTags(r));
     const when = el("span", "at", new Date(r.time).toLocaleTimeString(intlLang(), { hour: "2-digit", minute: "2-digit", second: "2-digit", ...hourClock() }));
     // where it went: the provider, the account or key, and the model that

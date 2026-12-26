@@ -111,6 +111,25 @@ const engines = process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webk
 const langs = process.env.LANGS ? process.env.LANGS.split(",") : Object.keys(W);
 
 for (const engine of engines) {
+  for (const [lang, label, purpose] of [
+    ["en", "Requested", "Suggestions"],
+    ["zh", "请求模型", "提示词建议"],
+  ]) test(`${engine} ${lang}: prompt suggestions label the model Codex asked for when another answers (#11251)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 420, height: 760 }, reducedMotion: "reduce" });
+    const model = "gpt-6.3-astra", sent = "deepseek-v4.1-flash-1214", kind = "ambient_suggestions";
+    await page.route("**/*", serve(lang, [
+      req(2, "codex", "cx", model, "fake", model, { kind }),
+      req(1, "codex", "cx", model, "opendesign", sent, { kind, moved: { to: "auto/deepseek-v4.1-flash", why: "codex-suggestions" } }),
+    ]));
+    await page.goto("http://magpie.test/?view=routing");
+    const rows = page.locator(".rt-req");
+    await rows.nth(1).waitFor();
+    assert.deepEqual(await rows.locator(".asked .m").allTextContents(), [model, label + ": " + model]);
+    assert.deepEqual(await rows.locator(".kind").allTextContents(), [purpose, purpose]);
+    assert.equal(await rows.nth(1).locator(".to .mdl").textContent(), " · " + sent);
+  });
   for (const lang of langs) {
     for (const [name, one, said] of [
       ["Desktop's WebSearch move names the haiku pick", req(7, "claude-desktop", "search", "fake/m1", "fake", "m2", { moved: { to: "fake/m2", why: "desktop-search" } }), searchWhy[lang]],

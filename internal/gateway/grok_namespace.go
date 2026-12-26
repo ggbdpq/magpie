@@ -95,6 +95,8 @@ type nsTidy struct {
 	// (customStream): their argument events go as the custom tool's input
 	// events
 	open map[string]*customStream
+	// cut: end the guarded stream after this delta has gone through.
+	watch, cut *holdWriter
 	// held is an event: line naming a call's arguments, held for the data
 	// line after it, which may say another type
 	held []byte
@@ -171,6 +173,11 @@ func (t *nsTidy) lines(b []byte) []byte {
 			continue
 		}
 		out = append(append(append(out, "data: "...), nb...), line[len(body):]...)
+		if t.cut != nil {
+			// No later event, even a completed in the same read, goes
+			// ahead of the loop error.
+			return append(out, '\n')
+		}
 	}
 	return out
 }
@@ -195,7 +202,7 @@ func (t *nsTidy) restore(data []byte) ([]byte, bool) {
 			if t.open == nil {
 				t.open = map[string]*customStream{}
 			}
-			t.open[openKey(ev, it, "id")] = &customStream{}
+			t.open[openKey(ev, it, "id")] = &customStream{watch: t.watch}
 			t.places.saw(len(t.open))
 		}
 	}
@@ -236,6 +243,7 @@ func (t *nsTidy) argsEvent(ev map[string]any, typ string) ([]byte, bool) {
 	if typ == "response.function_call_arguments.delta" {
 		d, _ := ev["delta"].(string)
 		typ, ev["delta"] = "response.custom_tool_call_input.delta", c.feed(d)
+		t.cut = c.cut
 	} else {
 		a, _ := ev["arguments"].(string)
 		delete(ev, "arguments")

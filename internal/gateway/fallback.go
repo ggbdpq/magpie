@@ -4538,20 +4538,54 @@ func (h *holdWriter) pass() {
 	h.passing, h.wrote, h.atLine = true, time.Now(), true
 }
 
+// writeErr is why the try no longer accepts writes, with mu held.
+func (h *holdWriter) writeErr() error {
+	if h.slow {
+		return errSlowStart
+	}
+	if h.tooLong {
+		return errWholeTooLong
+	}
+	if h.looped != "" || h.relooped || h.voided || h.stuck != "" {
+		return errLooped
+	}
+	if h.handedOver {
+		return errHandedOver
+	}
+	return nil
+}
+
+func (h *holdWriter) guardsLoops() bool {
+	return h.loop != nil && !h.whole && h.status < 400
+}
+
+// loopWatch is the writer watching this stream for loops, if enabled.
+func loopWatch(w http.ResponseWriter) *holdWriter {
+	if h := holdOf(w); h != nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.guardsLoops() {
+			return h
+		}
+	}
+	return nil
+}
+
+// endBlank ends a custom call's blank loop after its visible input went
+// through Write. That input may already have tripped the guard itself.
+func (h *holdWriter) endBlank() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.ended && h.writeErr() == nil {
+		h.cutLoop(nil, loopTrip{blank: true, window: argsBlankMost})
+	}
+}
+
 func (h *holdWriter) Write(b []byte) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.slow {
-		return 0, errSlowStart
-	}
-	if h.tooLong {
-		return 0, errWholeTooLong
-	}
-	if h.looped != "" || h.relooped || h.voided || h.stuck != "" {
-		return 0, errLooped
-	}
-	if h.handedOver {
-		return 0, errHandedOver
+	if err := h.writeErr(); err != nil {
+		return 0, err
 	}
 	if (h.kept != nil || h.last != nil) && h.passing && (h.over == nil || h.over.spoke) {
 		for _, f := range h.kept {
@@ -4573,7 +4607,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 	if h.passing && len(h.retold) == 0 {
 		word = streamWordOf(b)
 	}
-	if h.loop != nil && !h.whole && h.status < 400 {
+	if h.guardsLoops() {
 		var t loopTrip
 		var ok bool
 		if word.b != nil {

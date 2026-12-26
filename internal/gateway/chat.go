@@ -2521,6 +2521,9 @@ func (e *chatEncoder) event(ev Event) {
 		e.endCustom()
 		e.tool++
 		e.custom.on = customTool(e.named, ev.Name)
+		if e.custom.on {
+			e.custom.in.watch = loopWatch(e.w.w)
+		}
 		id := ev.ID
 		if id == "" {
 			id = "call_" + newID()
@@ -2533,11 +2536,14 @@ func (e *chatEncoder) event(ev Event) {
 			if e.custom.on {
 				// a custom tool's input, as it is read out of the
 				// arguments
-				if text = e.custom.feed(text); text == "" {
-					break
-				}
+				text = e.custom.feed(text)
 			}
-			e.deltaChunk(`{"tool_calls":[{"function":{"arguments":`, text, e.tool)
+			if text != "" {
+				e.deltaChunk(`{"tool_calls":[{"function":{"arguments":`, text, e.tool)
+			}
+			if h := e.custom.in.cut; h != nil {
+				h.endBlank()
+			}
 		}
 	case KError:
 		e.custom = chatCustomArgs{}

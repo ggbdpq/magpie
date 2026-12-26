@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -483,5 +485,51 @@ func TestLoopGuardArgLoopIsolatesChatToolCallIndices(t *testing.T) {
 	}
 	if !tripped {
 		t.Fatal("interleaved looping Chat tool call index 1 did not trip")
+	}
+}
+
+// #11591: when a custom tool is called as a function, the space after
+// the input string is in the arguments but not in the input sent on.
+// Check a run split over deltas with a valid closing brace after it.
+func TestBlankCustomArguments(t *testing.T) {
+	for _, route := range []string{"translated", "relayed", "chat"} {
+		for _, tt := range []struct {
+			name   string
+			blanks int
+			off    bool
+		}{{"below", argsBlankMost - 1, false}, {"at", argsBlankMost, false}, {"off", argsBlankMost, true}} {
+			t.Run(route+"/"+tt.name, func(t *testing.T) {
+				fresh(t)
+				args := `{"input":"ok"` + strings.Repeat(" ", tt.blanks) + "}"
+				setup(t, provider.Responses, &fake{t: t, reply: relayedCallStream("exec", args)})
+				if tt.off {
+					if err := settings.Save(settings.Settings{NoLoopGuard: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				path, ask := "/v1/responses", `{"model":"fake/m1","stream":true,"input":"test","tools":[{"type":"custom","name":"exec"}`
+				switch route {
+				case "translated":
+					ask += `,{"type":"web_search"}` // a provider without search: translate on the same API
+				case "chat":
+					path, ask = "/v1/chat/completions", `{"model":"fake/m1","stream":true,"messages":[{"role":"user","content":"test"}],"tools":[{"type":"custom","name":"exec"}`
+				}
+				code, got := post(t, path, ask+`]}`)
+				cut := tt.blanks == argsBlankMost && !tt.off
+				if code != 200 || strings.Contains(got, "stuck writing blank space") != cut {
+					t.Fatalf("blank guard: want cut %v, got %d ...%s", cut, code, got[max(len(got)-330, 0):])
+				}
+				if route == "chat" {
+					if !strings.Contains(got, `"arguments":"ok"`) || strings.Contains(got, `"finish_reason":"tool_calls"`) == cut {
+						t.Fatalf("chat: %.500s", got)
+					}
+					return
+				}
+				if !strings.Contains(got, `"delta":"ok"`) || strings.Contains(got, `"type":"response.failed"`) != cut ||
+					strings.Contains(got, `"type":"response.completed"`) == cut || strings.Contains(got, `"type":"response.custom_tool_call_input.done"`) == cut {
+					t.Fatalf("custom call: %.500s", got)
+				}
+			})
+		}
 	}
 }

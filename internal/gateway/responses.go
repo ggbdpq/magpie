@@ -3413,6 +3413,9 @@ func (e *responsesEncoder) event(ev Event) {
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
 		e.input = customStream{}
+		if e.named[ev.Name].Custom {
+			e.input.watch = loopWatch(e.w.w)
+		}
 		e.col.add(ev)
 		return
 	case KToolArgs:
@@ -3425,6 +3428,9 @@ func (e *responsesEncoder) event(ev Event) {
 				// it writes it, as from OpenAI
 				if in := e.input.feed(ev.Text); in != "" {
 					e.deltaOf("response.custom_tool_call_input.delta", "", in, false)
+				}
+				if h := e.input.cut; h != nil {
+					h.endBlank()
 				}
 			default:
 				e.deltaOf("response.function_call_arguments.delta", "", ev.Text, false)

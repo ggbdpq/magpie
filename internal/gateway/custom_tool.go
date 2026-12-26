@@ -125,6 +125,12 @@ func customsIn(named map[string]nsTool, body []byte) map[string]nsTool {
 // item's input is still customInput's of the whole arguments; arguments
 // of another shape stream nothing.
 type customStream struct {
+	// The guard on the client's stream sees only input, not the space
+	// after its closing quote (#11591). Count the JSON separately,
+	// per call, so visible input never adds to this run twice.
+	watch, cut *holdWriter
+	blanks     blankRun
+
 	pend  []byte // of the input string, read and not given yet
 	depth int
 	str   bool   // in a string that isn't the input
@@ -141,6 +147,9 @@ type customStream struct {
 // feed reads the next piece of the arguments and gives what it adds to
 // the input.
 func (c *customStream) feed(s string) string {
+	if c.watch != nil && c.blanks.add(s, true) {
+		c.cut = c.watch
+	}
 	if c.over {
 		return ""
 	}

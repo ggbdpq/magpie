@@ -12127,7 +12127,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	var spaces *nsTidy
 	if named != nil || renamed != nil {
-		spaces = &nsTidy{named: named, back: renamed, sse: sse, places: places}
+		spaces = &nsTidy{named: named, back: renamed, sse: sse, places: places, watch: loopWatch(w)}
 	}
 	// a reasoning item another vendor wrote with its text in it, in a reply
 	// relayed as it came, made into one magpie could have (#2855): the
@@ -12452,6 +12452,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			out = through(out)
 			if _, werr := write(out); werr != nil {
 				return res.StatusCode, notTaken(p.Name, werr), true
+			}
+			if spaces != nil && spaces.cut != nil {
+				spaces.cut.endBlank()
+				return res.StatusCode, "", true
 			}
 			if f != nil {
 				f.Flush()

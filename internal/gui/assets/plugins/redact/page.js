@@ -430,15 +430,17 @@ const MASK_FACETS = [
   ["secret", "Secrets", (s) => (s.kinds || []).filter((k) => MASK_SECRET_KINDS.includes(k.name)).reduce((a, k) => a + k.n, 0)],
   ["rule", "Rules", (s) => s.by?.rule || 0],
   ["model", "Local model", (s) => s.by?.model || 0],
+  ["plugin", "Plugins", (s) => s.by?.plugin || 0],
   ["blocked", "Held back", (s) => s.blocked || 0],
 ];
+const maskSourceFacet = (f) => f === "rule" || f === "model" || f === "plugin";
 function maskQuery(before) {
   const q = new URLSearchParams({ limit: "40" });
   if (before) q.set("before", before);
   const f = maskL.facet;
   if (maskL.kind) q.set("kind", maskL.kind);
   else if (f === "secret") q.set("kind", MASK_SECRET_KINDS.join(","));
-  if (f === "rule" || f === "model") q.set("by", f);
+  if (maskSourceFacet(f)) q.set("by", f);
   if (f === "blocked") q.set("blocked", "1");
   if (maskL.agent) q.set("agent", maskL.agent);
   if (maskL.provider) q.set("provider", maskL.provider);
@@ -487,7 +489,7 @@ function maskValQuery() {
   const f = maskL.facet;
   if (maskL.kind) q.set("kind", maskL.kind);
   else if (f === "secret") q.set("kind", MASK_SECRET_KINDS.join(","));
-  if (f === "rule" || f === "model") q.set("by", f);
+  if (maskSourceFacet(f)) q.set("by", f);
   if (maskL.q) q.set("q", maskL.q);
   if (maskL.hideAllowed) q.set("hide", "allowed");
   return "masking/seen?" + q;
@@ -800,7 +802,7 @@ function maskValueList(box, sum) {
   const fromServer = needs && Array.isArray(maskL.valValues);
   if (!fromServer && !sum) return void box.append(el("div", "msk-none", t("Loading…")));
   if (maskL.q && !fromServer && maskL.valBusy) return void box.append(el("div", "msk-none", t("Loading…")));
-  const matchesFacet = (v) => (!maskL.kind || v.kind === maskL.kind) && (f !== "secret" || MASK_SECRET_KINDS.includes(v.kind)) && (f !== "rule" && f !== "model" || v.by === f) && f !== "blocked";
+  const matchesFacet = (v) => (!maskL.kind || v.kind === maskL.kind) && (f !== "secret" || MASK_SECRET_KINDS.includes(v.kind)) && (!maskSourceFacet(f) || v.by === f) && f !== "blocked";
   const src = fromServer ? maskL.valValues : (sum?.values || []);
   const byFacet = src.filter(matchesFacet);
   const vs = maskL.hideAllowed ? byFacet.filter((v) => !v.allowed) : byFacet;

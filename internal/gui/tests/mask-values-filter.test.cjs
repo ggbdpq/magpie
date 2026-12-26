@@ -16,9 +16,9 @@ const KEY_ALLOW = "{{SECRET_aaaa1111}}", KEY_KEEP = "{{API_KEY_bbbb2222}}", GONE
 const VAL_ALLOW = "0x1111222233334444", VAL_KEEP = "sk-proj-KeepThisKey99999";
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
 
-function serve(lang, sent) {
+function serve(lang, sent, summary) {
   const settings = { theme: "light", lang, tray: "panel", currency: "usd", redact: true, redactPersonal: true, redactAllow: [VAL_ALLOW] };
-  const baseValues = [
+  const baseValues = summary?.values || [
     { p: KEY_ALLOW, kind: "SECRET", by: "rule", head: "0", len: 18, n: 351, requests: 90, last: ago(60e3), allowed: true },
     { p: KEY_KEEP, kind: "API_KEY", by: "rule", head: "sk-p", len: 24, n: 120, requests: 30, last: ago(120e3), allowed: false },
     { p: GONE, kind: "PERSON", by: "model", head: "", len: 3, n: 12, requests: 5, last: ago(300e3), restarted: true, allowed: false },
@@ -36,6 +36,7 @@ function serve(lang, sent) {
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/masking/records") return json({ records: [], more: false });
     if (url.pathname === "/api/masking/summary") {
+      if (summary) return json(summary);
       return json({
         days: Array.from({ length: 7 }, () => ({ day: "2026-12-19", requests: 10, n: 50, distinct: 3 })),
         requests: 125, n: 483, distinct: 3, blocked: 0, hours: [],
@@ -88,6 +89,41 @@ const wide = (page) => page.evaluate(() => {
 const english = ["Hide Never mask", "No longer masked", "Find a masked word", "No masked value has", "Only the values these filters show", "All of these values are on Never mask", "values from before it last started"];
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #10700 (liuarui): All 9, Rules 1, but the other 8 had no button.
+  test(engine + ": Plugins filters requests, summary values and search", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 420, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(60000);
+    const values = Array.from({ length: 9 }, (_, i) => ({
+      p: "{{COLOR_0000000" + i + "}}", kind: "COLOR", by: i ? "plugin" : "rule", n: 1, requests: 1, last: ago(60e3),
+    }));
+    const sent = [];
+    await page.route("**/*", serve("zh", sent, { requests: 3, n: 9, distinct: 9, by: { plugin: 8, rule: 1 }, kinds: [{ name: "COLOR", n: 9, distinct: 9 }], values }));
+    await page.goto("http://magpie.test/?view=masking");
+    const list = page.locator("#maskList");
+    await list.locator(".msk-facet.rule b").waitFor();
+    const plugins = list.locator(".msk-facet", { hasText: "插件" });
+    assert.deepEqual(await plugins.allTextContents(), ["插件8"], "missing Plugins count");
+    const records = page.waitForRequest("**/api/masking/records?*");
+    await plugins.click();
+    assert.equal(new URL((await records).url()).searchParams.get("by"), "plugin");
+    await list.locator(".msk-bar .segs .opt").nth(1).click();
+    const rows = list.locator(".msk-vrow");
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.locator(".by").allTextContents(), Array(8).fill("插件"));
+    assert(!sent.some((s) => s.startsWith("/api/masking/seen?")), "the summary has every value");
+    const seen = page.waitForRequest("**/api/masking/seen?*");
+    await page.locator("#maskQ").fill(values[1].p);
+    const q = new URL((await seen).url()).searchParams;
+    assert.equal(q.get("by"), "plugin");
+    assert.equal(q.get("q"), values[1].p);
+    await page.waitForFunction(() => document.querySelectorAll("#maskList .msk-vrow").length === 1);
+    assert.equal(await plugins.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await wide(page), { page: false, over: [] });
+  });
+
   for (const lang of ["en", "zh", "zh-TW", "ja", "de", "ko"]) {
     for (const width of [1100, 420]) {
       test(`${engine} ${lang} ${width}px: By value searches, marks Never mask rows, and hides them`, async (t) => {

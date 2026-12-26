@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -300,5 +301,50 @@ func TestSkillMissingFilesCarriedOnAsLeft(t *testing.T) {
 	write(t, filepath.Join(skillDir("mine"), "big.bin"), "big")
 	if c := carriedSkill(t, must(Collect()), "mine"); len(c.Left) != 0 || string(c.Files["big.bin"]) != "big" {
 		t.Errorf("here now, still left out: %s", mustJSON(t, c))
+	}
+}
+
+// #8845: a change of agents made on a computer whose skill folder
+// is now out of reach mustn't empty this computer's copy.
+func TestSkillBindingKeepsFiles(t *testing.T) {
+	h := sandbox(t)
+	dir := filepath.Join(h, "src", "caveman")
+	skill(t, dir, "caveman", "Plain speech")
+	ok(t)(InstallSkills(dir, []string{""}, []string{"codex"}))
+	beforeReadme := must(Collect())
+	write(t, filepath.Join(dir, "README.md"), "notes")
+	full := must(Collect())
+	ok(t)(SkillAgents("caveman", nil))
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	empty := must(Collect())
+	if c := carriedSkill(t, empty, "caveman"); len(c.Files) != 0 || len(c.Left) != 0 || c.Fetch {
+		t.Fatalf("the folder is away: %+v", c)
+	}
+	ok(t)(RemoveSkill("caveman"))
+	removed := must(Collect())
+
+	sandbox(t)
+	putJSON(t, mustJSON(t, full))
+	if read(t, filepath.Join(skillDir("caveman"), "README.md")) != "notes" {
+		t.Fatal("the first copy is incomplete")
+	}
+	putJSON(t, mustJSON(t, empty))
+	got := carriedSkill(t, must(Collect()), "caveman")
+	if len(got.Agents) != 0 {
+		t.Errorf("still given to %v", got.Agents)
+	}
+	if len(got.Files["SKILL.md"]) == 0 || string(got.Files["README.md"]) != "notes" {
+		t.Fatalf("changing the binding lost the skill files: %v", got.Files)
+	}
+	// A real replacement still takes files out, as does removing the skill.
+	putJSON(t, mustJSON(t, beforeReadme))
+	if _, err := os.Lstat(filepath.Join(skillDir("caveman"), "README.md")); !os.IsNotExist(err) {
+		t.Fatalf("the old README stayed: %v", err)
+	}
+	putJSON(t, mustJSON(t, removed))
+	if _, err := os.Lstat(skillDir("caveman")); !os.IsNotExist(err) {
+		t.Fatalf("the skill wasn't removed: %v", err)
 	}
 }

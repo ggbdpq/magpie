@@ -756,7 +756,8 @@ func Put(b *Bundle) (*Result, error) {
 				}
 				// the same files from the same source, or into this
 				// computer's own copy of a folder
-				if cur := l.skill(s.Name); cur != nil && (sameSource(cur.Source, s.Source) || ownSrc[s.Name] != nil) {
+				cur := l.skill(s.Name)
+				if cur != nil && (sameSource(cur.Source, s.Source) || ownSrc[s.Name] != nil) {
 					if have := readSkills([]string{realDir(skillDir(s.Name))})[0]; sameFiles(have, s) {
 						keep[s.Name] = true
 						continue
@@ -768,6 +769,15 @@ func Put(b *Bundle) (*Result, error) {
 					} else {
 						link[s.Name] = src.Dir
 					}
+					continue
+				}
+				// A folder out of reach can leave just the skill and its
+				// agents in the bundle (#8845). Take the agents, not an
+				// empty folder. Removing the skill leaves no entry at all.
+				if cur != nil && !s.Fetch && len(s.Files) == 0 && len(s.Left) == 0 && len(s.Exec) == 0 &&
+					!cur.Pending && len(cur.Missing) == 0 && sameSource(carriedSource(cur), s.Source) &&
+					(s.From == "" || s.From == cur.From) {
+					keep[s.Name] = true
 					continue
 				}
 				if err := writeSkill(filepath.Join(stage, s.Name), s); err != nil {

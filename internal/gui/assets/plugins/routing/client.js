@@ -10928,6 +10928,35 @@ function routingPage(part) {
     if (h) h.classList.toggle("stuck", headLift(h) > 0.5);
   }
   document.addEventListener("scroll", gStuck, { capture: true, passive: true });
+  // The group editor is in the page, not #modal. Keep a failure above
+  // its sticky bar without making the error impossible to copy (#11401).
+  const pill = $("#status");
+  if (gv && pill) {
+    const clearBar = () => {
+      const bar = gEdit && !gv.hidden && pill.matches(".err, .warn") && $("#modal")?.hidden && gList.querySelector(".rt-gedit > .bar");
+      if (!bar && !pill.style.marginBottom) return;
+      pill.style.maxHeight = "";
+      let lift = 0;
+      if (bar) {
+        const r = bar.getBoundingClientRect(), p = pill.getBoundingClientRect();
+        // Compare with the pill where it would be without our lift.
+        const bottom = p.bottom + (parseFloat(pill.style.marginBottom) || 0);
+        if (bottom > r.top && bottom - p.height < r.bottom) {
+          const room = r.top - 6;
+          lift = bottom - room;
+          // As the bar scrolls up, keep even a tall pill on screen.
+          if (p.height > room) pill.style.maxHeight = room + "px";
+        }
+      }
+      pill.style.marginBottom = lift ? lift + "px" : "";
+    };
+    // Watch the message, not the size we just set on it.
+    new MutationObserver(clearBar).observe(pill, { childList: true });
+    const size = new ResizeObserver(clearBar);
+    size.observe(gv);
+    size.observe(gList);
+    gv.addEventListener("scroll", clearBar, { passive: true });
+  }
   // active slotMorph animations and their clipped slots, cancelled if the
   // Routing groups view hides mid-morph so returning never sees a paused
   // height animation holding the list at the editor's height (#10485)

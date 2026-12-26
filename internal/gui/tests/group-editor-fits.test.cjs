@@ -53,6 +53,36 @@ function serve(lang, web) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": a group save error leaves Save and Remove reachable (#11401)", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const [width, web] of [[570, false], [390, true]]) {
+      const page = await browser.newPage({ viewport: { width, height: 560 }, reducedMotion: "reduce" });
+      page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
+      await page.route("**/*", serve("zh", web));
+      const error = "403: " + "model unavailable ".repeat(12);
+      await page.route("**/api/groups/save", (route) => route.fulfill({ status: 403, json: { error } }));
+      await page.goto("http://magpie.test/?view=groups");
+      await page.locator(".rt-group", { hasText: "Free" }).locator("button.text").first().click();
+      const bar = page.locator(".rt-gedit > .bar");
+      await bar.locator(".primary").click();
+      const pill = page.locator("#status.err");
+      await pill.waitFor();
+      await bar.locator(".primary:not(.busy)").waitFor();
+      const hit = (at) => at.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      assert.ok(await hit(bar.locator(".primary")), "Save can be pressed again");
+      assert.ok(await hit(bar.locator(".danger")), "Remove can be pressed");
+      assert.ok(await hit(pill), "the error still takes the pointer for copying");
+      await bar.locator(".danger").click();
+      await page.locator("dialog.action-confirm[open]").waitFor();
+      await page.close();
+    }
+  });
+
   test(`${engine}: a group's editor keeps its models and patterns inside it`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

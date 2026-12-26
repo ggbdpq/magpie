@@ -55,11 +55,15 @@ function serve(lang, theme, state) {
     }
     if (url.pathname === "/api/sessions/search") {
       state.search.push(Object.fromEntries(q));
+      if (q.get("agent") !== "*") return json({ hits: [], searched: 2, total: 2 });
       const done = state.search.length > 1;
       const hit = (agent, id) => ({ agent, id, role: "user", kind: "text", before: "the ", match: "moonstone", after: " is slow" });
       return json({ hits: done ? [hit("claude", "same-1"), hit("codex", "x-2")] : [hit("codex", "x-2")], searched: done ? 6 : 2, total: 6, indexed: done ? 6 : 2, listed: 6 });
     }
-    if (url.pathname === "/api/sessions/said") { state.said.push(Object.fromEntries(q)); return json({ hits: [], indexed: 6, total: 6 }); }
+    if (url.pathname === "/api/sessions/said") {
+      state.said.push(Object.fromEntries(q));
+      return json(state.said.length === 1 ? { hits: [], listing: true } : { hits: [], indexed: 6, total: 6 });
+    }
     if (url.pathname === "/api/sessions/delete") {
       const body = JSON.parse(route.request().postData());
       state.deleted.push(body);
@@ -77,13 +81,14 @@ function serve(lang, theme, state) {
 const fresh = (rows) => ({ rows, manage: [], search: [], said: [], deleted: [] });
 const SAVED = "magpie.sessionsAgent";
 
-async function open(browser, lang, width, state, { theme = "light", saved } = {}) {
+async function open(browser, lang, width, state, { theme = "light", saved, clock } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(60000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(e.message + " " + e.stack));
+  if (clock) await page.clock.install();
   await page.route("**/*", serve(lang, theme, state));
   if (saved) await page.addInitScript(([k, v]) => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem(k, v); } }, [SAVED, saved]);
   await page.goto("http://magpie.test/");
@@ -177,6 +182,42 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert(await view.locator(".sm-select").isVisible());
     assert.deepEqual(page.errors, []);
   });
+
+  for (const saved of ["*", "claude"]) {
+    const all = saved === "*";
+    test(`${engine}: a hidden Sessions search waits to check the index (${all ? "All" : "Other agents"})`, async (t) => {
+      const browser = await launch();
+      t.after(() => browser.close());
+      const state = fresh(few());
+      const page = await open(browser, "en", 1200, state, { saved, clock: true });
+      const input = page.locator("#view-sessions .sm-filter");
+      await input.fill("moonstone");
+      await input.press("Enter");
+      const note = page.locator(all ? ".sm-search-note" : ".sm-else-head .note");
+      await note.filter({ hasText: "Indexing" }).waitFor();
+      const calls = all ? state.search : state.said;
+      assert.equal(calls.length, 1);
+
+      // Count at fetch: the test server may not have received a request
+      // yet when the clock finishes running the timer that sent it.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.__hiddenSearches = [];
+        window.fetch = (...args) => {
+          if (/sessions\/(search|said)\?/.test(args[0])) window.__hiddenSearches.push(args[0]);
+          return send(...args);
+        };
+        window.magpieWindowVisibility(false);
+      });
+      await page.clock.runFor(6500);
+      assert.equal(await page.evaluate(() => document.hidden), true);
+      assert.deepEqual(await page.evaluate(() => window.__hiddenSearches), [], "the hidden window asked for the index again");
+      await page.evaluate(() => window.magpieWindowVisibility(true));
+      await note.waitFor({ state: "detached" });
+      assert.deepEqual(calls, [calls[0], calls[0]], "the same search resumes once");
+      assert.deepEqual(page.errors, []);
+    });
+  }
 
   test(`${engine}: searching every agent's sessions`, async (t) => {
     const browser = await launch();

@@ -415,6 +415,7 @@ magpie.plugin("sessions", (ctx) => {
     searchCtl = null;
     let mine = found = { agent: data.agent, needle, own: ownWords, hits: new Map(), busy: true };
     const ask = async (again) => {
+      if (again && document.hidden) { mine.retry = () => ask(again); return; }
       const ctl = searchCtl = new AbortController();
       try {
         const r = await api(`sessions/search?agent=${encodeURIComponent(mine.agent)}&q=${encodeURIComponent(needle)}${mine.own ? "&only=typed" : ""}`, undefined, undefined, ctl.signal);
@@ -450,7 +451,8 @@ magpie.plugin("sessions", (ctx) => {
     elseCtl?.abort();
     elseCtl = null;
     const mine = elsewhere = again ? elsewhere : { needle, agent: shown, own: ownWords, hits: [], busy: true };
-    elseT = setTimeout(async () => {
+    elseT = setTimeout(async function ask() {
+      if (again && document.hidden) { mine.retry = ask; return; }
       const ctl = elseCtl = new AbortController();
       try {
         const r = await api(`sessions/said?q=${encodeURIComponent(needle)}&not=${encodeURIComponent(mine.agent)}&limit=${ELSE_MORE}${mine.own ? "&only=typed" : ""}`, undefined, undefined, ctl.signal);
@@ -470,6 +472,18 @@ magpie.plugin("sessions", (ctx) => {
   }
   // the search elsewhere of the words and agent shown
   const elseOf = () => elsewhere && data && elsewhere.needle === needleOf(query) && elsewhere.agent === data.agent && elsewhere.own === ownWords ? elsewhere : null;
+
+  // Asking for index progress every three seconds kept the hidden
+  // window's page reads from resting (#11389). Only a retry due while
+  // hidden waits. Keep it on the result so changing or clearing the
+  // search drops it, and take it just once when the window returns.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    for (const result of [search(), elseOf()]) {
+      const retry = result?.retry;
+      if (retry) { delete result.retry; retry(); }
+    }
+  });
 
   // elseBox is the sessions of other agents that said what was searched
   // for; a click shows the conversation at the words

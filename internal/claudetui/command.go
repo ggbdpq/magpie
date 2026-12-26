@@ -34,7 +34,7 @@ const DeadlineEnv = "MAGPIE_CLAUDE_TUI_BY"
 const Untrusted = "Claude Code asks whether to trust the folder"
 
 // Unanswered ends, in what the helper says as it ends, a question of
-// Claude Code's it saw and answered without the answer going through
+// Claude Code's it saw but could not or must not answer
 // (the trust question, the Bypass Permissions disclaimer, the Claude in
 // Chrome offer): Claude Code asks it the same under every account, so
 // the bridge doesn't ask the next account (@ahz2ygnhjmIJ0E0 on X: 502

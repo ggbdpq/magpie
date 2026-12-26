@@ -570,6 +570,10 @@ func (s *shim) ready() error {
 		var ends error
 		switch {
 		case atPrompt:
+		case strings.Contains(words, "Trust this repository?") && optionDialog(words, "trust this repository", trustRow):
+			// Only the user answers this question (#11529). End as
+			// Unanswered so the bridge doesn't ask the next account.
+			ends = fmt.Errorf("Claude Code %s in %s", asking, endSettle)
 		case optionDialog(words, trustAsk, trustRow) && os.Getenv(TrustEnv) != "1":
 			ends = errUntrusted
 		case optionDialog(words, bypassAsk, bypassRow) && os.Getenv(BypassEnv) != "1":

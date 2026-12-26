@@ -548,7 +548,13 @@ talks to it as it talks to `-p`: stream-json in and out. The helper:
   without `MAGPIE_CLAUDE_TUI_TRUST`, the disclaimer without
   `MAGPIE_CLAUDE_TUI_BYPASS`, the sign-in) ends the run once it has
   stayed one second with no input drawn (`endSettle`), not as it is first
-  read. Before, a resumed conversation with a reply that quoted the
+  read. “Trust this repository?” with both choices still there after
+  that second ends the start without a key, even when told to trust the
+  folder (#11529, Claude Code 2.1.354). The helper says the question
+  went unanswered (`Unanswered`), so the bridge returns 400 without
+  asking another account. It used to hold up other starts for 45s and
+  return a retryable 502. `TestReadyLeavesRepositoryQuestionUnanswered`
+  holds it. Before, a resumed conversation with a reply that quoted the
   trust question never came up: told to trust, the helper waited out
   `ReadyWait` on every turn for a choice nobody drew, and not told, it
   ended as untrusted. `TestReadyTreatsResumedTrustTextAsHistory`,

@@ -64,6 +64,10 @@ func resumedScreen(t *testing.T) (first, rest []byte) {
 // conversation: a rule, the arrow and a no-break space, a rule, the mode.
 var inputDrawn = strings.Repeat("─", 200) + "\r\n❯\u00a0\r\n" + strings.Repeat("─", 200) + "\r\n  ⏸ manual mode on · ? for shortcuts · ← for agents\r\n"
 
+// The repository question from Claude Code 2.1.354 (#11529).
+const repositoryQuestion = "Trust this repository? c:/work Files here can run code without asking.\r\n" +
+	" ❯ No, exit\r\n   Yes, I trust this repository\r\n Enter to confirm · Esc to cancel\r\n"
+
 // quoted holds, for each screen ready knows by its words, a reply of a
 // resumed conversation that quotes it.
 var quoted = []struct{ screen, reply string }{
@@ -75,6 +79,7 @@ var quoted = []struct{ screen, reply string }{
 	{"the terminal setup", "Use Claude Code's terminal setup? Enter to confirm · Esc to skip"},
 	{"the Claude in Chrome offer", "Take `No, keep browser tools off` there."},
 	{"the text style", "Choose the text style that looks best with your terminal"},
+	{"the repository question", repositoryQuestion},
 }
 
 // hold sets *v to to until the test ends.
@@ -152,6 +157,7 @@ func TestReadyWaitsForTheInputUnderAQuotedQuestion(t *testing.T) {
 		first, rest []byte
 	}{
 		{"the trust question, as 2.1.311's resumed screen came", first, rest},
+		{"the repository question", []byte(repositoryQuestion), []byte(inputDrawn)},
 		{"the Bypass Permissions disclaimer", []byte(quoted[2].reply + "\r\n"), []byte(inputDrawn)},
 		{"the sign-in", []byte(quoted[3].reply + "\r\n"), []byte(inputDrawn)},
 	} {
@@ -227,6 +233,27 @@ func TestReadyLeavesAQuestionThatStaysToItsUser(t *testing.T) {
 			}
 			if got := k.keys(); got != "" {
 				t.Fatalf("%q was typed at %s, which only its user answers", got, c.screen)
+			}
+		})
+	}
+}
+
+// The helper never answers the repository question. Once it stays, let
+// the next start through and tell the bridge not to try another account.
+func TestReadyLeavesRepositoryQuestionUnanswered(t *testing.T) {
+	hold(t, &endSettle, 20*time.Millisecond)
+	hold(t, &readyWait, 2*time.Second)
+	for _, told := range []string{"", "1"} {
+		t.Run("trust="+told, func(t *testing.T) {
+			t.Setenv(TrustEnv, told)
+			s, k := drawnShim()
+			drawOn(s, []byte(repositoryQuestion))
+			err := s.ready()
+			if err == nil || !strings.Contains(err.Error(), Unanswered+endSettle.String()) {
+				t.Errorf("want an unanswered question after it settles, got %v", err)
+			}
+			if got := k.keys(); got != "" {
+				t.Errorf("%q was typed at the repository question", got)
 			}
 		})
 	}

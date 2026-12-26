@@ -120,6 +120,9 @@ func TestDshSearchThroughGateway(t *testing.T) {
 // asks the named searcher, follows it being picked and cleared on the
 // round that writes the route again, and a row of the user's stays.
 func TestDshSearchAsksNamedSearcher(t *testing.T) {
+	was := gateway.Version
+	t.Cleanup(func() { gateway.Version = was })
+	gateway.Version = "0.1.9999-test"
 	home, _, web := dshRouteHome(t)
 	if err := provider.Save(provider.Provider{ID: "oai", Name: "OpenAI", Responses: "https://api.openai.com/v1", Key: "k", Models: []string{"gpt-6-luna", "gpt-6-sol"}}); err != nil {
 		t.Fatal(err)
@@ -149,21 +152,44 @@ func TestDshSearchAsksNamedSearcher(t *testing.T) {
 		t.Fatalf("dsh's own start lost:\n%s", s)
 	}
 
-	// cleared in Settings: the next round asks dsh's start again
-	name("")
-	if _, err := dshRouteAgain(web, magpieModels("dsh"), gateway.URL()); err != nil {
-		t.Fatal(err)
+	// Once the route settles, a different searcher need not change
+	// its list of models (#4876). Run the rounds, not just the write.
+	r := dshRounds{}
+	settle := func() {
+		t.Helper()
+		for range 2 {
+			if trouble := r.once(); trouble != "" {
+				t.Fatal(trouble)
+			}
+		}
+		if !r.done {
+			t.Fatal("round not kept")
+		}
 	}
+	settle()
+	// An unreadable choice is not a cleared searcher.
+	saved := readFile(settings.Path())
+	writeAt(t, settings.Path(), `{"searcher":`)
+	if trouble := r.once(); trouble == "" || read() != s {
+		t.Error("unreadable settings must stop the round without a write")
+	}
+	writeAt(t, settings.Path(), saved)
+	name("")
+	settle()
 	if s = read(); !strings.Contains(s, `model: "deepseek/pro"`) || strings.Contains(s, `model: "oai/gpt-6-luna"`) {
 		t.Fatalf("searcher cleared:\n%s", s)
 	}
-	// named again, while dsh already runs through magpie
 	name("oai/gpt-6-luna")
-	if _, err := dshRouteAgain(web, magpieModels("dsh"), gateway.URL()); err != nil {
-		t.Fatal(err)
-	}
+	settle()
 	if s = read(); !strings.Contains(s, `model: "oai/gpt-6-luna"`) {
 		t.Fatalf("searcher named later:\n%s", s)
+	}
+	// The next magpie starts from the round this one kept.
+	name("oai/gpt-6-sol")
+	r = dshRounds{}
+	settle()
+	if s = read(); !strings.Contains(s, `model: "oai/gpt-6-sol"`) {
+		t.Fatalf("searcher changed before restart:\n%s", s)
 	}
 	// provider search off: the start model, as before
 	name("off")

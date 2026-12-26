@@ -59,6 +59,7 @@ import (
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 const dshMark = "# magpie"
@@ -4094,8 +4095,8 @@ func dshRoundsOnce(rounds []*dshRounds) string {
 // magpie's whole catalog and every route again to write nothing: 12 GB of
 // the 35.7 GB a user's magpie allocated in 48 minutes, with ~157 MB live.
 // A round is done again when dsh's files it reads, the gateway's address
-// or magpie's models are other than when the last one found nothing to
-// write. The zero dshRounds does every round.
+// or magpie's models (including the searcher) are other than when the
+// last one found nothing to write. The zero dshRounds does every round.
 type dshRounds struct {
 	// home is the dsh home the rounds keep wired, "" when there is none
 	// or it can't be told; nil: dsh's own (dshHome). list is the agent
@@ -4186,9 +4187,13 @@ func dshSumFile(h io.Writer, f string, buf []byte) error {
 // dshSumBufs are dshFilesSum's read buffers.
 var dshSumBufs = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
 
-// dshModelsSum sums the models a round writes the route from.
-func dshModelsSum(models []catalog.Model) uint64 {
-	b, err := json.Marshal(models)
+// dshModelsSum sums the route's models and the searcher Settings names:
+// naming another searcher need not change the list (#4876).
+func dshModelsSum(models []catalog.Model, searcher string) uint64 {
+	b, err := json.Marshal(struct {
+		Models   []catalog.Model
+		Searcher string
+	}{models, searcher})
 	if err != nil {
 		return uint64(time.Now().UnixNano()) // unknown: done again
 	}
@@ -4251,9 +4256,14 @@ func (r *dshRounds) once() string {
 	// are moves it past the one kept, and the next round builds them again
 	var models []catalog.Model
 	if stamp := provider.StampNow(); !r.built || stamp != r.stamp || dshModelsStale(r.at, time.Now()) {
+		// Unreadable settings are not a searcher the user cleared.
+		s, err := settings.SharedChecked()
+		if err != nil {
+			return err.Error()
+		}
 		models = dshAsked(dir, magpieModels(list))
 		r.stamp, r.at, r.built = stamp, time.Now(), true
-		key.models = dshModelsSum(models)
+		key.models = dshModelsSum(models, s.Searcher)
 	}
 	if !r.done && !r.seeded {
 		// a start's first round: the last magpie's, when it found nothing

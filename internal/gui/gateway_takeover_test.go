@@ -1,10 +1,12 @@
 package gui
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +33,14 @@ func fakeOlderGateway(addr string) {
 	}
 	version, serves := os.Getenv("MAGPIE_TEST_FAKE_VERSION"), os.Getenv("MAGPIE_TEST_FAKE_SERVES")
 	var streams atomic.Int32
+	var hold atomic.Bool
 	http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hold/" {
+			hold.Store(true)
+		} else if hold.Load() {
+			<-r.Context().Done()
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case version == "":
@@ -173,5 +182,46 @@ func TestGatewayFixQuitsOnlyAMagpie(t *testing.T) {
 	}
 	if now := served.Load(); now == nil || now == gw || !answers(port) {
 		t.Fatal("the gateway wasn't restarted")
+	}
+}
+
+// The other magpie still has the port but doesn't answer the gateway
+// probe in time (#5249). Neither button asked it to quit, so neither
+// can say a service started it again.
+func TestGatewayFixDoesNotCallTheHolderRespawned(t *testing.T) {
+	addr := skewHome(t, "0.1.630")
+	ended := startFakeMagpie(t, addr, "0.1.550", "serve")
+	mux := http.NewServeMux()
+	gatewayFixRoutes(mux)
+	post := func(path string) gatewayFixJSON {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/gateway/"+path, nil))
+		var out gatewayFixJSON
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := post("restart"); out.Reason != "other" || out.Version != "0.1.550" {
+		t.Fatalf("while answering: %+v", out)
+	}
+	// The fake acknowledges this request, then holds every probe until
+	// the client gives up, without a race against the probe's timeout.
+	o := gateway.ServedAt("http://" + addr + "/hold")
+	if o.Pid == 0 {
+		t.Fatal("the fake didn't acknowledge the hold")
+	}
+	was := takenSaid.Swap(false)
+	t.Cleanup(func() { takenSaid.Store(was); gateway.ClearHeld() })
+	for _, path := range []string{"take-over", "restart"} {
+		if out := post(path); out.OK || out.Reason != "taken" || out.PID != o.Pid || out.Port != gateway.Port() || out.Path == "" {
+			t.Errorf("%s without a quit: %+v", path, out)
+		}
+		select {
+		case <-ended:
+			t.Fatal("the holder was ended")
+		default:
+		}
 	}
 }

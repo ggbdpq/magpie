@@ -91,6 +91,7 @@ func takeOverGateway() gatewayFixJSON {
 		if out := quitMagpieOnPort(o.Version); !out.OK {
 			return out
 		}
+		return tryStartHere(true)
 	}
 	return startHere()
 }
@@ -115,7 +116,13 @@ func restartGateway() gatewayFixJSON {
 
 // startHere serves the gateway here and waits until it answers, or says
 // what has the port.
-func startHere() gatewayFixJSON {
+func startHere() gatewayFixJSON { return tryStartHere(false) }
+
+// quitOther says the take-over just quit a magpie. Under gatewayMu,
+// serveGatewayLocked can also quit an idle older app (otherServes);
+// only a replacement during this call counts, not one seen earlier.
+func tryStartHere(quitOther bool) gatewayFixJSON {
+	before := replacedOlder.Load()
 	gw := serveGatewayLocked()
 	for deadline := time.Now().Add(startWait); gw != nil && served.Load() == gw; time.Sleep(50 * time.Millisecond) {
 		if gateway.Running() {
@@ -141,8 +148,10 @@ func startHere() gatewayFixJSON {
 			out.PID = pid
 			out.Path, _ = proc.Executable(pid)
 			if proc.RunsMagpie(pid, out.Path) {
-				// a magpie took it back as soon as the other quit
-				out.Reason = "respawned"
+				// A slow magpie may have held the port all along (#5249).
+				if quitOther || replacedOlder.Load() != before {
+					out.Reason = "respawned"
+				}
 			} else if proc.IsForwarder(out.Path) {
 				out.Reason = "container"
 			}

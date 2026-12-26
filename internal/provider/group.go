@@ -3395,10 +3395,49 @@ func memberGroupsIn(entries []Entry) map[string][]string {
 	return out
 }
 
+// checkGroupJobs guards the job picks in settings.json that aren't
+// agent fields (Reseat looks after those). Check the whole set before
+// removing even one group: a later refusal would leave half a batch gone.
+func checkGroupJobs(all []Group, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	s, err := settings.LoadChecked()
+	if err != nil {
+		return err
+	}
+	var uses []string
+	for _, job := range []struct{ key, ref string }{
+		{"vision", s.Vision}, {"translate", s.Translate}, {"groupDraft", s.GroupDraft},
+		{"imageGen", s.ImageGen}, {"videoGen", s.VideoGen},
+		{"speechToText", s.SpeechToText}, {"textToSpeech", s.TextToSpeech},
+		{"redactRouteTo", s.RedactRouteTo},
+		{"codexTitles", s.CodexTitles}, {"codexDescriptions", s.CodexDescriptions},
+		{"codexPredictions", s.CodexPredictions}, {"codexSuggestions", s.CodexSuggestions},
+		{"codexAutoReview", s.CodexAutoReview}, {"codexImages", s.CodexImages},
+	} {
+		id, _, _, ok := splitGroupRef(CanonicalRef(job.ref))
+		if !ok {
+			continue
+		}
+		if g, ok := routedGroupOf(all, id); ok && slices.Contains(ids, g.ID) {
+			uses = append(uses, job.key+"="+GroupPrefix+g.ID)
+		}
+	}
+	if len(uses) != 0 {
+		return fmt.Errorf("settings.json uses %s: choose another model first", strings.Join(uses, ", "))
+	}
+	return nil
+}
+
 // DeleteGroup removes a group of the user's; one magpie found is hidden,
 // to come back with ShowGroup. A group another has in it, or classifies
-// with, stays until it is taken out of that one.
+// with, or picked for a job in settings.json, stays until replaced.
 func DeleteGroup(id string) error {
+	return deleteGroup(id, false)
+}
+
+func deleteGroup(id string, jobsChecked bool) error {
 	f, err := read()
 	if err != nil {
 		return err
@@ -3410,7 +3449,8 @@ func DeleteGroup(id string) error {
 		}
 		return fmt.Errorf("%s is in %s: take it out first", id, strings.Join(names, ", "))
 	}
-	for _, g := range groupsIn(providerEntries()) {
+	all := groupsIn(providerEntries())
+	for _, g := range all {
 		if !g.Hidden && g.ClassifiesWith(GroupPrefix+id) {
 			return fmt.Errorf("%s is %s's classifier: choose another first", id, g.Name)
 		}
@@ -3429,6 +3469,11 @@ func DeleteGroup(id string) error {
 	}
 	if !found {
 		return fmt.Errorf("no group %q", id)
+	}
+	if !jobsChecked {
+		if err := checkGroupJobs(all, []string{id}); err != nil {
+			return err
+		}
 	}
 	if err := store(f); err != nil {
 		return err
@@ -3465,8 +3510,8 @@ func groupsGone(ids []string) {
 // DeleteGroups removes several groups at once, as DeleteGroup does each
 // (lc on Discord: they could only be removed one at a time). It is all or
 // none: refused, before any is removed, when one isn't there or a group
-// left holds one as a member or classifier; one held only by another of
-// them goes after it.
+// left holds one as a member or classifier or a job has one picked;
+// one held only by another of them goes after it.
 func DeleteGroups(ids []string) error {
 	in := map[string]bool{}
 	var left []string
@@ -3496,11 +3541,14 @@ func DeleteGroups(ids []string) error {
 			}
 		}
 	}
+	if err := checkGroupJobs(all, left); err != nil {
+		return err
+	}
 	for len(left) > 0 {
 		var next []string
 		var last error
 		for _, id := range left {
-			if err := DeleteGroup(id); err != nil {
+			if err := deleteGroup(id, true); err != nil {
 				next, last = append(next, id), err
 			}
 		}

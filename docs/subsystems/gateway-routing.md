@@ -29,6 +29,12 @@ select-all Remove) also turns found groups off (`SetAutoGroups(false)`,
 xwang_sh on X), so a model a provider lists later brings no new one; the
 removed records stay and turning them on again restores the groups as they were.
 
+A group picked in `settings.json` for a job such as Codex titles or image
+recognition stays until the user changes the pick (#11568, QingLong-C).
+`provider.DeleteGroup` and `DeleteGroups` name the settings in the
+refusal; an unreadable file also stops the batch before the first removal.
+Agent fields such as Codex's compaction model remain separate (`agent.Reseat`).
+
 A found group the user changed is stored under its `auto-` id and is theirs
 from then on. `provider.RefindGroup` (the group's right-click "Restore
 magpie's auto-discovered group", `routing-groups/refind`, `magpie group

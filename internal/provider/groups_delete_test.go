@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // Several groups are removed at once (lc on Discord: they could only be
@@ -115,4 +118,82 @@ func TestDeletingEveryFoundGroupKeepsThemOff(t *testing.T) {
 	if got := shown(); !slices.Equal(got, []string{"auto-z"}) {
 		t.Fatalf("on again: %v (the removed stay removed)", got)
 	}
+}
+
+// A job picked in settings.json isn't an agent field Reseat can move.
+// Refuse the whole batch, including groups ahead of the one picked.
+func TestDeleteGroupJobModels(t *testing.T) {
+	t.Run("picks", func(t *testing.T) {
+		listedHome(t)
+		if err := relist(t, "other", "Luna"); err != nil {
+			t.Fatal(err)
+		}
+		s := settings.Load()
+		const ref = "group/other"
+		s.Vision, s.Translate, s.GroupDraft = ref, ref, ref
+		s.CodexTitles, s.CodexDescriptions, s.CodexPredictions, s.CodexSuggestions = ref, ref, ref, ref
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		err := DeleteGroup("other")
+		for _, key := range []string{ref, "vision", "translate", "groupDraft", "codexTitles", "codexDescriptions", "codexPredictions", "codexSuggestions"} {
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("delete a group picked for jobs: %v, want %s", err, key)
+			}
+		}
+		// Only the listed name holds it now. A model of the same name
+		// and the agent's compaction field don't hold the first group.
+		s.Vision, s.Translate, s.GroupDraft = "relay/glm-5.3-flash", "off", ""
+		s.CodexTitles, s.CodexDescriptions, s.CodexPredictions, s.CodexSuggestions = "group/Luna", "", "", ""
+		s.CodexCompactModel = "group/glm-5.3-flash"
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := DeleteGroups([]string{"glm-5.3-flash", "other"}); err == nil || !strings.Contains(err.Error(), "codexTitles") {
+			t.Fatalf("batch with a listed pick: %v", err)
+		}
+		listedGroup(t, "glm-5.3-flash")
+		listedGroup(t, "other")
+		if got := settings.Load().CodexTitles; got != "group/Luna" {
+			t.Fatalf("pick changed to %q", got)
+		}
+		if err := DeleteGroup("glm-5.3-flash"); err != nil {
+			t.Fatal(err)
+		}
+		s.CodexTitles = "off"
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := DeleteGroup("other"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("found", func(t *testing.T) {
+		autoRefHome(t)
+		s := settings.Load()
+		const ref = "auto/x"
+		s.ImageGen, s.VideoGen, s.SpeechToText, s.TextToSpeech = ref, ref, ref, ref
+		s.CodexImages, s.CodexAutoReview, s.RedactRouteTo = ref, ref, ref
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		err := DeleteGroups([]string{"auto-claude-opus-5-5", "auto-x"})
+		for _, key := range []string{"auto-x", "imageGen", "videoGen", "speechToText", "textToSpeech", "codexImages", "codexAutoReview", "redactRouteTo"} {
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("hide a found group picked for jobs: %v, want %s", err, key)
+			}
+		}
+		if !AutoGroupsOn() || len(RemovedGroups()) != 0 {
+			t.Fatal("refused batch hid found groups")
+		}
+	})
+	t.Run("unreadable settings", func(t *testing.T) {
+		autoRefHome(t)
+		if err := os.WriteFile(settings.Path(), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := DeleteGroup("auto-x"); err == nil || len(RemovedGroups()) != 0 {
+			t.Fatalf("removed with unreadable settings: %v", err)
+		}
+	})
 }

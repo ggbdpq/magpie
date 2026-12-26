@@ -6979,7 +6979,7 @@ function accountPlan(a) {
 
 // ---------- gateway view ----------
 //
-// The gateway is one local endpoint speaking five APIs; this tab is the
+// The gateway is one local endpoint speaking several APIs; this tab is the
 // page that gets anything else connected to it: base URL, key, model ids,
 // and a snippet in whichever language the reader is holding.
 

@@ -74,6 +74,50 @@ const words = {
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #6780: Connect takes only the image rows for Images, independently
+  // of the chat model. Copy the example to the fake API; never run it.
+  test(engine + ": Connect offers Images for the gateway's image models", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    await page.route("**/*", serve("en"));
+    await page.goto("http://magpie.test/?view=gateway&connect=1&lang=curl");
+    const rows = page.locator("#gwKind-image .row.model");
+    await rows.first().waitFor();
+    const connect = page.locator("#connect"), model = connect.locator("#connectModel code");
+    const images = connect.locator('.opt[data-seg="images"]');
+    assert.equal(await images.count(), 1, "no Images example for the listed image models");
+    await images.click();
+    assert.equal(await model.textContent(), "acme/gpt-image-2");
+    await connect.locator("#connectModel").click();
+    const options = page.locator("#pop.model-picker #list li[data-i]");
+    await options.first().waitFor();
+    assert.equal(await options.count(), 2, "only the two image models");
+    await options.filter({ hasText: "seedream-4" }).click();
+    assert.equal(await model.textContent(), "ark/seedream-4");
+    const copy = page.waitForRequest("**/api/copy");
+    await connect.locator(".snip-wrap .copy").click();
+    const { text } = (await copy).postDataJSON();
+    assert.equal(text, await connect.locator("pre.snip").textContent());
+    assert.ok(text.includes(R.image) && text.includes("ark/seedream-4") && text.includes('"prompt"'), text);
+    await page.locator("#gwModels .row.model").last().click();
+    assert.equal(await model.textContent(), "acme/glm-5");
+    await images.click();
+    assert.equal(await model.textContent(), "ark/seedream-4", "kept apart from chat");
+    await rows.first().click();
+    assert.equal(await model.textContent(), "acme/gpt-image-2");
+
+    // No longer served: a saved Images choice cannot borrow a chat model.
+    await page.route("**/api/providers", (route) => route.fulfill({ json: { ...providers, gateway: { ...providers.gateway, media: [] } } }));
+    await page.reload();
+    await model.waitFor();
+    assert.equal(await images.count(), 0);
+    assert.equal(await model.textContent(), "acme/glm-5");
+    assert.match(await connect.locator("pre.snip").textContent(), /chat\/completions/);
+  });
+
   for (const width of [900, 420]) {
     for (const lang of Object.keys(words)) {
       test(`${engine} ${width} ${lang}: the Gateway page lists each kind of model with its route`, async (t) => {

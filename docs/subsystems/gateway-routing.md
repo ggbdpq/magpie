@@ -3049,6 +3049,11 @@ vendor draws or films, and gets OpenAI's answers back
 same handlers in process (`s.images`, `s.videosCreate`, `s.videosGet`), so
 the MCP and an HTTP caller go through one translation and one set of holds.
 
+With image models in `gateway.media`, Gateway › Connect offers Images
+(#6780). Its examples take the image rows alone, not chat models that can
+see images. The pick is kept apart from the chat and System One picks.
+When no image model is listed, an Images example falls back to OpenAI.
+
 Codex's image tool (`image_gen`) asks `/v1/images` for a bare `gpt-image-*`
 with no `response_format` and reads `b64_json` alone, so a request of its own
 that names no format is answered with the image itself, a vendor's URL

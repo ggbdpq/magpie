@@ -15,6 +15,7 @@ let lang = gwParams.get("lang") || localStorage.getItem("magpie.lang") || "shell
 let snipOS = localStorage.getItem("magpie.snipOS") || "";                               // the shell the Shell and curl snippets are for (#1514)
 let exampleModel = localStorage.getItem("magpie.model") || "";  // the model picked for the snippets, "" none
 let decideModel = localStorage.getItem("magpie.decideModel") || ""; // the System One snippets' decision model
+let imageExample = localStorage.getItem("magpie.imageExample") || "";
 // Connect folded away under its heading: folded until it is opened, as it
 // is set up once and seldom read again (the owner)
 let connectFolded = true;
@@ -326,7 +327,7 @@ function renderGateway() {
     // the gateway couldn't listen: what has the port, as far as it is read
     who.append(name, el("div", "sub old err", gatewayFixSays({ reason: "taken", ...state.gatewayHeld })));
   } else who.append(name, el("div", "sub", g.running
-    ? [t(g.models === 1 ? "{n} model" : "{n} models", { n: g.models }), n ? t(n === 1 ? "{n} agent routed through it" : "{n} agents routed through it", { n }) : t("no agent routed through it yet"), t("five APIs, one URL")].join(" · ")
+    ? [t(g.models === 1 ? "{n} model" : "{n} models", { n: g.models }), n ? t(n === 1 ? "{n} agent routed through it" : "{n} agents routed through it", { n }) : t("no agent routed through it yet"), hasImages(g) ? t("{n} APIs, one URL", { n: Object.keys(FLAVORS).length }) : t("five APIs, one URL")].join(" · ")
     : t("start it with magpie serve, or open magpie at login")));
   if (gatewayFix.err && gatewayFix.when === gatewayFixWhen(g)) who.append(el("div", "sub old err", gatewayFix.err));
   box.append(mark, who);
@@ -417,6 +418,10 @@ function renderGatewayLan() {
   }
   box.append(list);
 }
+
+// Only the gateway's listed image models, not chat models that can see images.
+const hasImages = (g) => g.media?.some((m) => m.kind === "image");
+const imageBody = (model) => `{"model": ${JSON.stringify(model)}, "prompt": "a magpie"}`;
 
 // One entry per API the gateway serves: where each SDK's base URL points,
 // the env vars the usual tools read, and a request in four dialects.
@@ -543,6 +548,22 @@ print(a["choice"], a["confidence"])`,
 const a = (await r.json()).answers.team;
 console.log(a.choice, a.confidence);`,
   },
+  images: {
+    name: "Images", base: (u) => u + "/v1", note: "Image generation",
+    curl: (b, m, k) => ({ url: `${b}/images/generations`, headers: [`Authorization: Bearer ${k}`], body: imageBody(m) }),
+    python: (b, m, k) => `import requests
+
+r = requests.post("${b}/images/generations",
+    headers={"Authorization": ${JSON.stringify("Bearer " + k)}},
+    json=${imageBody(m)})
+print(r.json()["data"])`,
+    node: (b, m, k) => `const r = await fetch("${b}/images/generations", {
+  method: "POST",
+  headers: { Authorization: ${JSON.stringify("Bearer " + k)}, "Content-Type": "application/json" },
+  body: JSON.stringify(${imageBody(m)}),
+});
+console.log((await r.json()).data);`,
+  },
 };
 // The Shell and curl snippets are written for one shell: PowerShell on
 // Windows ($env: in place of export, and the curl.exe that ships with it,
@@ -644,14 +665,16 @@ function renderConnect() {
   const g = providers.gateway;
   const box = $("#connect");
   box.replaceChildren();
+  const images = hasImages(g);
+  if (flavor === "images" && !images) flavor = "openai";
   const f = FLAVORS[flavor] || FLAVORS.openai;
-  // System One's snippets take a decision model, the others any other
-  const models = f.decide ? connectDeciders() : gatewayModels().filter((m) => !decideEntry(m));
+  const models = flavor === "images" ? gatewayMedia().filter((m) => m.kind === "image")
+    : f.decide ? connectDeciders() : gatewayModels().filter((m) => !decideEntry(m));
   // none picked, or the pick isn't served now: the first stands in here,
   // and isn't taken for a pick, which lit its row below (chen on Discord)
-  const picked = f.decide ? decideModel : exampleModel;
+  const picked = pickedExample();
   const model = models.some((m) => m.id === picked) ? picked : models[0]?.id || (f.decide ? "provider/jev-latest" : "provider/model");
-  // no SDK speaks System One, so it has no shell variables to set
+  // The direct HTTP examples have no SDK variables to set.
   const langs = f.baseEnv ? langs4() : langs4().filter(([id]) => id !== "shell");
   const snipLang = langs.some(([id]) => id === lang) ? lang : "curl";
   const urls = [g.url, ...gwLAN(g).urls];
@@ -695,8 +718,8 @@ function renderConnect() {
   }
   else note.textContent = t(remote ? "Local network · an enabled gateway key is required" : g.lan && gatewayKeys?.length ? "Use a gateway key to track usage" : "Loopback only · the key can be anything");
 
-  // System One has a pick of its own, so the list below lights another row
-  box.append(...field("API", segs(Object.entries(FLAVORS).map(([k, v]) => [k, v.name]), flavor, (id) => { flavor = id; localStorage.setItem("magpie.flavor", id); renderConnect(); renderGatewayModels(); }), t(f.note)));
+  const apis = Object.entries(FLAVORS).filter(([id]) => id !== "images" || images);
+  box.append(...field("API", segs(apis.map(([k, v]) => [k, t(v.name)]), flavor, (id) => { flavor = id; localStorage.setItem("magpie.flavor", id); renderConnect(); renderGatewayModels(); }), t(f.note)));
 
   const b = el("div", "val");
   if (urls.length > 1) b.append(connectPick("connectAddress", "Address", base,
@@ -704,7 +727,7 @@ function renderConnect() {
     (u) => { connectWant = u; keepPick("magpie.connectAddress", u); renderConnect(); }));
   else b.append(el("code", "", base));
   b.append(copyBtn(base, "Base URL"));
-  box.append(...field("Base URL", b, f.baseEnv ? t("What {env} takes.", { env: f.baseEnv }) : t("Requests go to POST {url}.", { url: base + "/systemone" })));
+  box.append(...field("Base URL", b, f.baseEnv ? t("What {env} takes.", { env: f.baseEnv }) : t("Requests go to POST {url}.", { url: base + (f.decide ? "/systemone" : "/images/generations") })));
 
   const k = el("div", "val");
   const options = keys.map((k) => ({ v: k.id, name: k.name, literalName: true, note: k.masked }));
@@ -727,7 +750,7 @@ function renderConnect() {
   // routing group made on the Routing page is among its rows
   const m = el("div", "val");
   if (models.length) {
-    const b = modelButton("val connect-model", { value: model, name: model, models: models.map(exampleRef), any: false, onPick: (id) => useExampleModel(id, !!f.decide) });
+    const b = modelButton("val connect-model", { value: model, name: model, models: models.map(exampleRef), any: false, onPick: (id) => useExampleModel(id, flavor) });
     b.id = "connectModel";
     b.title = model;
     b.setAttribute("aria-label", t("Model"));
@@ -778,12 +801,25 @@ function renderConnect() {
 const exampleRef = (m) => ({ id: m.id, name: m.name, providerName: m.provider.name, provider: m.group ? "" : m.provider.id,
   icon: m.group ? "" : m.provider.icon || "generic", icons: m.icons, context: m.context });
 
-// useExampleModel puts a model in the snippets: a decision model in System
-// One's, any other in the other APIs'; kept, and lit in the list below
-function useExampleModel(id, so) {
-  if (so) { decideModel = id; localStorage.setItem("magpie.decideModel", id); }
+// Images and System One each keep a pick apart from the chat examples.
+const pickedExample = () => flavor === "images" ? imageExample : FLAVORS[flavor]?.decide ? decideModel : exampleModel;
+
+function useExampleModel(id, api) {
+  if (api !== flavor) { flavor = api; localStorage.setItem("magpie.flavor", api); }
+  if (api === "images") { imageExample = id; localStorage.setItem("magpie.imageExample", id); }
+  else if (FLAVORS[api]?.decide) { decideModel = id; localStorage.setItem("magpie.decideModel", id); }
   else { exampleModel = id; localStorage.setItem("magpie.model", id); }
   renderConnect(); renderGatewayModels();
+}
+
+function exampleRow(row, id, api) {
+  if (flavor === api && id === pickedExample()) row.classList.add("selected");
+  row.title = t("Use this model in the snippets");
+  row.onclick = () => {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) return;
+    useExampleModel(id, api);
+  };
 }
 
 let modelQuery = "";
@@ -869,6 +905,7 @@ function renderGatewayMedia(media, words, hidden, onlyKind = "") {
       const who = el("div", "who");
       who.append(el("div", "name", m.id), el("div", "sub", m.name && m.name !== m.id.slice(m.provider.id.length + 1) ? `${m.name} · ${m.provider.name}` : m.provider.name));
       row.append(icon(m.provider.icon || "generic"), who, copyBtn(m.id, t("Model id")));
+      if (kind === "image") exampleRow(row, m.id, "images");
       list.append(row);
     }
     box.append(head, list);
@@ -967,9 +1004,10 @@ function renderGatewayModels() {
     else list.hidden = true;
     return;
   }
+  const chat = flavor === "images" || FLAVORS[flavor]?.decide ? "openai" : flavor;
   for (const m of models) {
     const off = !m.group && offs.has(m.id);
-    const row = el("div", "row model" + (m.id === (FLAVORS[flavor]?.decide ? decideModel : exampleModel) ? " selected" : "") + (off ? " agents-off" : ""));
+    const row = el("div", "row model" + (off ? " agents-off" : ""));
     const who = el("div", "who");
     const name = el("div", "name", m.id);
     if (namedFree(m.id, m.name)) name.append(freeBadge(false));
@@ -985,16 +1023,7 @@ function renderGatewayModels() {
       row.append(sw);
     }
     row.append(copyBtn(m.id, t("Model id")));
-    row.title = t("Use this model in the snippets");
-    // a decision model is put in System One's snippets, any other in the
-    // other APIs'; the API follows the model clicked
-    row.onclick = () => {
-      const selection = window.getSelection();
-      if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) return;
-      const so = decideEntry(m);
-      if (so !== !!FLAVORS[flavor]?.decide) { flavor = so ? "systemone" : "openai"; localStorage.setItem("magpie.flavor", flavor); }
-      useExampleModel(m.id, so);
-    };
+    exampleRow(row, m.id, decideEntry(m) ? "systemone" : chat);
     list.append(row);
   }
 }

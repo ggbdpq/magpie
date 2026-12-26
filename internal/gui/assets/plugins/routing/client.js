@@ -869,6 +869,14 @@ function routingPage(part) {
   // a try that answered: one whose reply broke off after it began (its 200
   // sent, then the vendor's error, #733) didn't, and has a fail
   const tryOk = (tr) => tr.status < 400 && !tr.fail;
+  // A search that found nothing or timed out has no HTTP status to
+  // show (#8736). Older history has its error but no fail.
+  function searchFailure(r, tr) {
+    if (tr.status || (r.kind !== "web_search" && r.kind !== "web_fetch") || !tr.error) return "";
+    if (r.kind === "web_search" && (tr.error === "found nothing" || tr.error.endsWith("search_web found no sources"))) return t("No search results");
+    if (tr.error.endsWith("no answer in time") || tr.error.endsWith("context deadline exceeded")) return t("timed out");
+    return t("failed");
+  }
   // what the vendor said, word for word, without the hint magpie put after
   // it (HINTS): the steps' "It said", and the row of a try gone on from
   const saidOf = (tr) => {
@@ -2264,6 +2272,8 @@ function routingPage(part) {
     if (w && tr.auto?.length) name = `${who(w)} (${w.model} → ${tr.auto[tr.auto.length - 1].model})`;
     if (tr.effort && tr.fail !== "prompt") name += " " + t("at {level} reasoning", { level: tr.effort });
     if (!tr.done) return t("{who} is answering…", { who: name });
+    const reason = searchFailure(r, tr);
+    if (reason) return `${name} · ${reason}`;
     // what came of a try is what the gateway did next, never guessed from
     // where it stood in the order: a later try is the request going on,
     // as the gateway appends one only as it asks it, and with none the
@@ -4809,7 +4819,7 @@ function routingPage(part) {
       else if (!p && w.sessionsFull && !(at(w.sessionsFree) <= n)) s = w.sessionsFree ? t("sessions full · free at {time}", { time: freeClock(w.sessionsFree) }) : t("sessions full");
       // picked, it says its figure: what it tried before it answered is
       // the log's, the intent is on its line (p)
-      else if (!p && gave.has(id)) s = t("{status} · {fail} · passed to {agent}", { status: gave.get(id).status, fail: failWord(gave.get(id).fail, gave.get(id).rest), agent: agentName(r.agent) });
+      else if (!p && gave.has(id)) s = searchFailure(r, gave.get(id)) || t("{status} · {fail} · passed to {agent}", { status: gave.get(id).status, fail: failWord(gave.get(id).fail, gave.get(id).rest), agent: agentName(r.agent) });
       else if (!p && went.has(id)) s = wentSay(went.get(id));
       else if (!p && spreadPast(r, w)) s = w.known ? (figure = v, rowQuota(v, "{n} used · other sessions on it · a new one went to one with fewer", "{n} left · other sessions on it · a new one went to one with fewer")) : t("other sessions on it · a new one went to one with fewer");
       else if (w.noURL) s = noURLWord(w);
@@ -6066,7 +6076,7 @@ function routingPage(part) {
   // last one's place, the route says that one's kind (fail): an
   // earlier 529 overload read "529 · quota used up" beside the last
   // account's usage limit (danzi002 on Discord)
-  const endWord = (r, last) => `${r.status} · ${failWord(last.gone ? "canceled" : r.fail || last.fail, (!r.fail || r.fail === last.fail) && last.rest)}`;
+  const endWord = (r, last) => searchFailure(r, last) || `${r.status} · ${failWord(last.gone ? "canceled" : r.fail || last.fail, (!r.fail || r.fail === last.fail) && last.rest)}`;
 
   // what a request not yet out at a vendor is doing: being masked
   // (Settings → Privacy & Security, the gateway's "redact" phase), or being routed
@@ -8240,7 +8250,7 @@ function routingPage(part) {
         // of its 1.8s (yuancjun on Discord). A failure again on the row
         // starts the 1.8s over
         rerun(row.li, "hit", "rthit"); row.li.classList.add("tagged", "lift");
-        row.tg.textContent = `${tr.status} · ${failWord(tr.fail, tr.rest)}`;
+        row.tg.textContent = searchFailure(r, tr) || `${tr.status} · ${failWord(tr.fail, tr.rest)}`;
         clearTimeout(tagFor.get(row.li));
         tagFor.set(row.li, setTimeout(() => {
           row.li.classList.remove("tagged");

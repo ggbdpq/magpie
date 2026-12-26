@@ -36,7 +36,7 @@ const noted = {
 };
 const routes = [noted, broke, answered(98, 2), answered(97, 3), answered(96, 4)];
 
-function serve(lang) {
+function serve(lang, rows = routes) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/config.toml", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -50,7 +50,7 @@ function serve(lang) {
     }
     if (url.pathname === "/api/gateway/history") {
       const d = url.searchParams.get("day");
-      return json({ cut: false, days: [{ day, requests: routes.length }], routes: d ? routes : [] });
+      return json({ cut: false, days: [{ day, requests: rows.length }], routes: d ? rows : [] });
     }
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], gateway: { running: true, window: true } });
@@ -128,4 +128,36 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
   }
+}
+
+// A search with no sources or no answer in time never sent an HTTP
+// status (#8736). Its row and story name the reason, even in history
+// kept before the try had a fail.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a search without a status says why on the Routing page`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "no-preference" });
+    const searches = ["agy's search_web found no sources", "no answer in time"].map((error, i) => ({
+      id: 100 - i, seq: 100 - i, time: at(i), kind: "web_search", agent: "magpie", model: "Search", done: true, error,
+      order: [{ id: "search", name: "Search", kind: "key", model: "Search" }],
+      tries: [{ id: "search", start: at(i), done: true, error, fail: i ? "other" : undefined }],
+    }));
+    await page.route("**/*", serve("zh", searches));
+    await page.goto("http://magpie.test/?view=routing");
+    await page.locator(".rt-day:visible").nth(1).click();
+    for (const [i, reason] of ["未找到结果", "超时"].entries()) {
+      const row = page.locator(".rt-req").nth(i);
+      await row.click();
+      await page.locator(".rt-steps .said").filter({ hasText: searches[i].error }).waitFor({ state: "attached" });
+      assert.match(await row.getAttribute("class"), /bad/);
+      for (const el of [row, page.locator(".rt-accts em:not(:empty)").first(), page.locator(".rt-steps")]) {
+        const text = await el.textContent();
+        assert.ok(text.includes(reason), text);
+        assert.doesNotMatch(text, /undefined|返回 ,|开始回答后中断/);
+      }
+    }
+    await page.locator(".rt-log-head button").filter({ hasText: /^重放$/ }).click();
+    assert.equal(await page.locator(".rt-accts li.tagged .tag").textContent(), "超时");
+  });
 }

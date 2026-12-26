@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -267,5 +268,43 @@ func TestGLMPlanSearchArchivesItsToolsCall(t *testing.T) {
 	noSecret(t, b, "sk-glm")
 	if r := searchRoute(t, s); r.Provider != "glm" || r.Archive != got[0].ID {
 		t.Errorf("route %+v", r)
+	}
+}
+
+// A search that found nothing or timed out gave no HTTP status (#8736).
+// It didn't answer, either: it mustn't count towards today's answers,
+// when the key last answered or which models it answered on.
+func TestSearchWithoutStatusIsNotAnAnswer(t *testing.T) {
+	fresh(t)
+	now := historyNoon(t)
+	for _, tc := range []struct {
+		name   string
+		found  int
+		err    error
+		status int
+	}{
+		{"empty", 0, nil, 0},
+		{"plugin", 0, errors.New("agy's search_web found no sources"), 0},
+		{"timeout", 0, errors.New("no answer in time"), 0},
+		{"refused", 0, searchRefused{status: 429, msg: "slow down"}, 429},
+		{"answered", 1, nil, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New()
+			s.logSearch(context.Background(), usage.Record{Requested: "search", ProviderKeyID: tc.name}, "query", now, tc.found, tc.err)
+			r := searchRoute(t, s)
+			if !r.Done || len(r.Tries) != 1 || r.Status != tc.status || r.Tries[0].Status != tc.status {
+				t.Fatalf("route: %+v", r)
+			}
+			saveRoute(r)
+			a := DayTallies()[tc.name]
+			if tc.found > 0 {
+				if a.Tried != 1 || a.OK != 1 || a.Last == 0 || len(a.Models) != 1 || len(a.Fails) != 0 {
+					t.Errorf("answer: %+v", a)
+				}
+			} else if a.Tried != 1 || a.OK != 0 || a.Last != 0 || len(a.Models) != 0 || a.Fails[failOther] != 1 {
+				t.Errorf("failed search: %+v", a)
+			}
+		})
 	}
 }

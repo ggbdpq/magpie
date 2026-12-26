@@ -5112,7 +5112,10 @@ archive). `logSearch` calls `keepSearch` in
 the row is written: a done route, agent `magpie` with `For` the agent
 the search was for, `Kind` `web_search`, the API's or service's name as
 the model and its host (a plan's provider id) as the provider, its seat
-the masked key or the account. The row gets the route's id (`RouteID`)
+the masked key or the account. An error without an HTTP status (no
+results, a timeout) marks the try failed (`other`), not an answer in
+the day's tally; Routing shows the reason in place of a status (#8736).
+The row gets the route's id (`RouteID`)
 and the archive's name (`Archive`), which the Requests tab opens. Each
 ask runs with a `searchWire` in its context (`withSearchWire`, one per
 key or account); the place that sends it fills it (`tapSearch`: the

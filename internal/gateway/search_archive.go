@@ -200,6 +200,11 @@ func (s *Server) keepSearch(ctx context.Context, rec *usage.Record, start time.T
 	rt := Route{Time: start, Agent: "magpie", Kind: rec.Kind, Session: rec.Session, For: searchFor(ctx),
 		Model: rec.Requested, Provider: where, Order: []Weighed{seat},
 		Tries: []Try{{ID: seat.ID, Model: seat.Model, Start: start, Done: true, Status: rec.Status, Millis: rec.Millis, Error: err}}}
+	// With no HTTP status (nothing found, a timeout), the day's tally
+	// would read a zero status without a fail as an answer (#8736).
+	if rec.Status == 0 && err != "" {
+		rt.Tries[0].Fail = failOther
+	}
 	rt.CallerKey, rt.CallerKeyName = callerKeyOf(ctx)
 	tr := s.trace.begin(rt)
 	rec.RouteID = tr.ID

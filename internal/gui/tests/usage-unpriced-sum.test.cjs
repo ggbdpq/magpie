@@ -52,7 +52,7 @@ const session = {
   models: usage.map(({ agent, cwd, ...m }) => m), input: 5000, output: 500, cache_read: 0, cache_write: 0, cost: 0.02, unpriced: 1,
 };
 
-function serve(lang, some) {
+function serve(lang, some, counts) {
   const settings = { theme: "light", lang, quotaLeft: false, currency: "usd" };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -62,7 +62,7 @@ function serve(lang, some) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
     if (url.pathname === "/api/settings") return json(settings);
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true } });
-    if (url.pathname === "/api/usage") return json(overview(url.searchParams.get("period"), some));
+    if (url.pathname === "/api/usage") return json({ ...overview(url.searchParams.get("period"), some), ...counts });
     if (url.pathname === "/api/usage/requests") return json(requests(url.searchParams.get("period"), some));
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
@@ -101,6 +101,33 @@ async function sweep(page, sum, text) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #3159 (985329733): 889 calls, "37 failed · 12 answered on a retry
+  // · 76…" cut off. A single translated count can itself be wider than
+  // the tile. Check the words, not just the width of the tile.
+  test(engine + ": the calls tile shows all the counts", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const lang of ["zh", "de"]) {
+      const page = await browser.newPage({ reducedMotion: "reduce" });
+      page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
+      await page.route("**/*", serve(lang, true, { calls: 889, errors: 37, retried: 12, canceled: 76 }));
+      await page.addInitScript(() => localStorage.setItem("magpie.usageTab", "usage"));
+      await page.goto("http://magpie.test/?view=usage");
+      const tile = page.locator("#stats .kpi").filter({ has: page.locator("b", { hasText: "889" }) });
+      const note = tile.locator("small");
+      await note.waitFor();
+      assert.deepEqual((await note.textContent()).match(/\d+/g), ["37", "12", "76", "2"]);
+      assert.match(await tile.getAttribute("title"), /2/);
+      for (const width of [1100, 520, 360]) {
+        await page.setViewportSize({ width, height: 700 });
+        const cut = await note.evaluate((s) => [s, ...s.children].filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent));
+        assert.deepEqual(cut, [], lang + " " + width + "px: a call count is cut off");
+      }
+      await page.close();
+    }
+  });
+
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     test(`${engine} ${lang}: Usage's sum says how many it couldn't price`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));

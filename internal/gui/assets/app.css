@@ -1970,6 +1970,8 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-strip .sub.parts > span, .kpi small.parts > span { display: inline-block; max-width: 100%; vertical-align: bottom; white-space: nowrap; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; }
 /* the traffic line's parts read whole: one wider than the card wraps in itself, never cut (matrix0487) */
 .led-strip .sub.led-io > span { white-space: normal; }
+/* On Overview a single translated call count can be wider than its tile (#3159). */
+.kpi-calls small.parts > span { white-space: normal; overflow-wrap: anywhere; }
 /* how fast the traffic flows now, while requests are in flight */
 .led-strip .sub.led-rate { color: var(--fg-2); }
 .led-strip .sub.led-rate[hidden] { display: none; }

@@ -23,6 +23,7 @@ const assets = path.resolve(__dirname, "../assets");
 const models = [
   { id: "a/one", name: "one", providerName: "A", icon: "generic" },
   { id: "a/two", name: "two", providerName: "A", icon: "generic" },
+  { id: "a/other", name: "Other", providerName: "A", icon: "generic" },
   { id: "b/three", name: "three", providerName: "B", icon: "generic" },
 ];
 
@@ -36,7 +37,7 @@ function serve(lang, posts) {
     models, pools: [],
     groups: [
       { id: "g", name: "G", members: ["a/one", "a/two:max"], off: [], routing: "order", ready: true, memberInfo: [{ id: "a/one", ready: true }, { id: "a/two:max", ready: true }] },
-      { id: "other", name: "Other", members: ["a/two"], off: [], routing: "order", ready: true, memberInfo: [{ id: "a/two", ready: true }] },
+      { id: "other", name: "Other", members: ["a/two"], off: [], routing: "order", ready: true, memberInfo: [{ id: "a/two", ready: true, icon: "generic" }] },
       { id: "fast", name: "Fast lane", members: ["a/two:low", "b/three"], off: [], routing: "order", ready: true, memberInfo: [{ id: "a/two:low", ready: true }, { id: "b/three", ready: true }] },
       { id: "auto-one", name: "Found one", members: ["a/one"], auto: true, ready: true, memberInfo: [{ id: "a/one", ready: true }] },
     ],
@@ -129,6 +130,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const note = opt("two").locator(".n");
       assert((await note.textContent()).includes(w.in), "the picker doesn't say the other groups two is in");
       assert.equal(await note.getAttribute("title"), await note.textContent(), "the note has no tooltip");
+      // #4463: a group can have the same name and icon as a model.
+      // A search hides the section headings, not which one is a group.
+      await pop.locator("#q").fill("other");
+      const twins = pop.locator("li", { has: page.locator(".v", { hasText: /^Other$/ }) });
+      assert.deepEqual(await twins.locator(".n").allTextContents(), ["group/other", "A"]);
+      assert.deepEqual(await twins.evaluateAll((rs) => rs.map((r) => r.querySelector(".mtell")?.textContent || "")),
+        [lang === "zh" ? "路由组" : "Routing group", ""], "only the group is marked after a search");
+      await pop.locator("#q").fill("");
       const rows = () => ed.locator(".fbl").first().locator(".fbrow").count();
       assert.equal(await rows(), 2);
       await opt("two").click();

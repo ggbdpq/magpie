@@ -97,6 +97,26 @@ func TestGoogleDecideWire(t *testing.T) {
 	}
 }
 
+// A plain object is a System One rubric, not a Google content block
+// (#11611). A noul needn't have criteria, and a score's are a list.
+func TestGoogleQuestionInstructions(t *testing.T) {
+	ask := `{"state":"hello","questions":{
+		"outcome":{"type":"choice","instructions":{"question":"Which?","focus":"cost"},"criteria":{"a":"low","b":null}},
+		"ok":{"type":"noul","instructions":{"question":"Ready?"}},
+		"rank":{"type":"score","instructions":{"scale":[1,2]},"criteria":["low","high"]},
+		"block":{"type":"noul","instructions":{"type":"text","text":"Ready?"}},
+		"list":{"type":"noul","instructions":[{"type":"text","text":"Ready?"}]}
+	}}`
+	sameJSON(t, "Google instructions", DecideAsk(ViaGoogle, GoogleDecision, []byte(ask)),
+		`{"input":"hello","questions":{
+			"outcome":{"type":"choice","instructions":"{\"focus\":\"cost\",\"question\":\"Which?\"}","criteria":{"a":"low","b":""}},
+			"ok":{"type":"noul","instructions":"{\"question\":\"Ready?\"}"},
+			"rank":{"type":"score","instructions":"{\"scale\":[1,2]}","criteria":["low","high"]},
+			"block":{"type":"noul","instructions":{"type":"text","text":"Ready?"}},
+			"list":{"type":"noul","instructions":[{"type":"text","text":"Ready?"}]}
+		}}`)
+}
+
 // googleUp stands in for generativelanguage.googleapis.com, in process:
 // POST /v1beta/decisions with the key as x-goog-api-key, the input not
 // an object (an object is a content block, refused without its type), is

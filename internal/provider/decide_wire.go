@@ -260,6 +260,13 @@ func googleAsk(q map[string]any, body []byte) []byte {
 	if qs, ok := q["questions"].(map[string]any); ok {
 		for _, v := range qs {
 			x, _ := v.(map[string]any)
+			// Google reads an object as a content block and refuses one
+			// without a type. Send a plain rubric as its JSON text (#11611).
+			if inst, ok := x["instructions"].(map[string]any); ok {
+				if _, block := inst["type"]; !block {
+					x["instructions"] = stateText(inst)
+				}
+			}
 			c, ok := x["criteria"].(map[string]any)
 			if !ok {
 				continue

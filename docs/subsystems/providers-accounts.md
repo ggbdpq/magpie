@@ -461,7 +461,10 @@ Google's Decisions API (`POST /v1beta/decisions`, `ViaGoogle`) serves
 as `x-goog-api-key` (`DecideProtocol`), never as a Bearer token. Google takes System One's
 questions as they are, with a choice's undescribed option as `""` and a
 noul's `true`/`false` criteria as Google's `true_description` and
-`false_description` (google-genai's `NoulCriteria`; #7789); the state goes
+`false_description` (google-genai's `NoulCriteria`; #7789). A question's
+`instructions` given as an object without a `type` go as its JSON text:
+Google reads an object as a content block and requires its type. A
+string, a typed block or a list stays as it is (#11611). The state goes
 as `input`, a string as it is and an object as its JSON text (an object
 would be read as a content block), and the request's `images` and `audio`
 as image and audio blocks after it, a data: URL's bytes as `data` with its

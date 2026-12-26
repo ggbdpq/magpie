@@ -159,18 +159,47 @@ func (s *Server) apiSearch(ctx context.Context, query string) (string, []Hit, er
 	}
 	for _, a := range apis {
 		pages, err := s.askSearchAPIKeys(ctx, a, query)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
-			continue
-		}
-		if len(pages) == 0 {
-			errs = append(errs, fmt.Errorf("%s found nothing", a.Name()))
+		if err := searchAPIError(a, pages, err); err != nil {
+			errs = append(errs, err)
 			continue
 		}
 		said, hits := pagesSaid(pages)
 		return said, hits, nil
 	}
-	return "", nil, errors.Join(errs...)
+	return "", nil, joinSearchAPIErrors(errs)
+}
+
+// emptyAPISearch keeps the same failure for retries and for the model,
+// but tells Messages a search actually ran and found zero pages (#11150).
+type emptyAPISearch struct{ error }
+
+func searchAPIError(a provider.SearchAPI, pages []foundPage, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", a.Name(), err)
+	}
+	if len(pages) > 0 {
+		return nil
+	}
+	err = fmt.Errorf("%s found nothing", a.Name())
+	if pages != nil { // an explicit empty list, not an unreadable or missing one
+		return emptyAPISearch{err}
+	}
+	return err
+}
+
+// A mix or fallback is empty only if every API said so. One empty
+// response beside a failure doesn't turn that failure into a search.
+func joinSearchAPIErrors(errs []error) error {
+	joined := errors.Join(errs...)
+	for _, err := range errs {
+		if _, ok := err.(emptyAPISearch); !ok {
+			return joined
+		}
+	}
+	if joined == nil {
+		return nil
+	}
+	return emptyAPISearch{joined}
 }
 
 // searchMixMost is the most pages a mixed search gives the model: two
@@ -194,17 +223,12 @@ func (s *Server) askSearchAPIsTogether(ctx context.Context, apis []provider.Sear
 		go func() {
 			defer wg.Done()
 			pages, err := s.askSearchAPIKeys(ctx, a, query)
-			switch {
-			case err != nil:
-				errs[i] = fmt.Errorf("%s: %w", a.Name(), err)
-			case len(pages) == 0:
-				errs[i] = fmt.Errorf("%s found nothing", a.Name())
-			}
+			errs[i] = searchAPIError(a, pages, err)
 			found[i] = pages
 		}()
 	}
 	wg.Wait()
-	return mixedPages(found, searchMixMost(ctx)), errors.Join(errs...)
+	return mixedPages(found, searchMixMost(ctx)), joinSearchAPIErrors(errs)
 }
 
 // mixedPages takes the search APIs' pages in turn, in the APIs' order:
@@ -619,7 +643,7 @@ func (s *Server) askSearchAPI(ctx context.Context, a provider.SearchAPI, query s
 		return nil, err
 	}
 	defer res.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	b, readErr := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if res.StatusCode >= 300 && res.StatusCode < 400 && res.Header.Get("Location") != "" {
 		return nil, fmt.Errorf("%s: it sends the search on to %s, which isn't given its key; set that address instead", res.Status, res.Header.Get("Location"))
 	}
@@ -678,6 +702,11 @@ func (s *Server) askSearchAPI(ctx context.Context, a provider.SearchAPI, query s
 	pages, err := readSearchAPI(a.Vendor, b)
 	if err != nil {
 		return nil, fmt.Errorf("unexpected reply: %w", err)
+	}
+	// Even a whole JSON value may be the start of a cut reply. Don't
+	// count an empty list from one as a completed search.
+	if len(pages) == 0 && (status != http.StatusOK || readErr != nil || len(b) == 4<<20) {
+		pages = nil
 	}
 	if len(pages) > n {
 		pages = pages[:n]
@@ -798,6 +827,12 @@ func readSearchAPI(vendor string, b []byte) ([]foundPage, error) {
 				return nil, err
 			}
 		}
+	}
+	// Only these APIs' explicit [] means a search with zero hits.
+	// Keep nil for a missing or null list, an error or unusable hits.
+	if (vendor == "tavily" || vendor == "deepseek") && rs != nil && len(rs) == 0 &&
+		!topGet(b, "error").Exists() && !topGet(b, "detail").Exists() && topGet(b, "success").Raw != "false" {
+		return []foundPage{}, nil
 	}
 	var pages []foundPage
 	for _, r := range rs {

@@ -1520,7 +1520,7 @@ func (s *Server) searchReplyWith(w http.ResponseWriter, r *http.Request, from pr
 	events := make(chan Event, 16)
 	go func() {
 		defer close(events)
-		s.searchRounds(ctx, &q, tool.Name, fetchT.Name, fetchFn, oneCallARound(p), first, ask, events)
+		s.searchRounds(ctx, from, &q, tool.Name, fetchT.Name, fetchFn, oneCallARound(p), first, ask, events)
 	}()
 	req.toldTo(r, p)
 	return relay(w, r, from, p.Name, req, events, usage, cancel, nil, func(string, string, bool) {})
@@ -1542,7 +1542,7 @@ func (s *Server) searchReplyWith(w http.ResponseWriter, r *http.Request, from pr
 // starts a session with the history, every search beside its result, and
 // the model answers from them. A model that asks once more is answered the
 // note; asked again, the reply ends with an error, not with nothing.
-func (s *Server) searchRounds(ctx context.Context, q *Request, tool, fetchName string, fetchFn fetchRoundFunc, held bool, in <-chan Event, ask round, out chan<- Event) {
+func (s *Server) searchRounds(ctx context.Context, from provider.Protocol, q *Request, tool, fetchName string, fetchFn fetchRoundFunc, held bool, in <-chan Event, ask round, out chan<- Event) {
 	rounds := searchRounds
 	if held {
 		rounds = heldSearchRounds
@@ -1717,6 +1717,9 @@ func (s *Server) searchRounds(ctx context.Context, q *Request, tool, fetchName s
 				found, hits, err := s.webSearch(context.WithValue(ctx, searchCallKey{}, c.ID), a.Query)
 				if err != nil {
 					results[i].Text, results[i].IsError = "search failed: "+err.Error(), true
+					if _, empty := err.(emptyAPISearch); empty && from == provider.Anthropic {
+						searches[i] = Event{Kind: KSearch, Text: a.Query}
+					}
 					return
 				}
 				results[i].Text = found

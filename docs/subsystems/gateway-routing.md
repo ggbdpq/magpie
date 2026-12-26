@@ -4582,6 +4582,14 @@ Covered by `TestCommandCodeSearchesForOtherModels`,
 
 ## A searcher that fails or finds nothing
 
+With provider search off, a Messages client sees the search the model
+asked for even when Tavily or DeepSeek returns an empty results list
+(#11150, `TestMessagesEmptySearchAPI`). Every API asked must have returned
+an explicit empty list. The usual `web_search_tool_result` then has
+`content: []`; the model still gets the same tool reply. A failed API,
+a reply with no list or a model that never called the tool adds no such
+block.
+
 `modelSearch` asks the searcher picked in Settings (or the one magpie picks)
 first. `searchWith` tells three outcomes apart: an error, a reply that
 searched and named no page (`errFoundNothing`), and a reply with no search

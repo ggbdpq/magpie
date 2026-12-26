@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // searchAPIs is a fake of every search API magpie asks, each on its own
@@ -926,5 +928,124 @@ func TestTavilySearchDepth(t *testing.T) {
 		if _, has := got["search_depth"]; has {
 			t.Errorf("attempt %d: must omit search_depth, got %+v", i, got)
 		}
+	}
+}
+
+// #11150: a Messages client counts web_search_tool_result blocks. An
+// explicit empty search is one, unlike a failed or unasked search.
+func TestMessagesEmptySearchAPI(t *testing.T) {
+	const empty = `{"results":[]}`
+	const hit = `{"results":[{"title":"Go","url":"https://go.test/"}]}`
+	for _, tc := range []struct {
+		name, tavily, deepseek string
+		stream, mix            bool
+		want                   int // hits, or -1 for no search block
+	}{
+		{"whole", empty, "", false, false, 0},
+		{"stream", "", empty, true, false, 0},
+		{"both empty", empty, empty, false, false, 0},
+		{"mixed empty", empty, empty, true, true, 0},
+		{"later hit", empty, hit, false, false, 1},
+		{"mixed hit", hit, "400", true, true, 1},
+		{"one failed", empty, "400", false, false, -1},
+		{"mixed failure", "400", empty, true, true, -1},
+		{"not asked", "unused", "", false, false, -1},
+		{"refused", "400", "", false, false, -1},
+		{"broken JSON", `{"results":[`, "", true, false, -1},
+		{"error", `{"error":"found nothing","results":[]}`, "", false, false, -1},
+		{"refusal body", `{"detail":{"error":"bad query"},"results":[]}`, "", false, false, -1},
+		{"failed", `{"success":false,"results":[]}`, "", false, false, -1},
+		{"no list", `{}`, "", false, false, -1},
+		{"null", `{"results":null}`, "", false, false, -1},
+		{"unusable hit", `{"results":[{}]}`, "", false, false, -1},
+		{"short read", "short", "", false, false, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			st := settings.Load()
+			st.Searcher = "off"
+			if err := settings.Save(st); err != nil {
+				t.Fatal(err)
+			}
+			var rounds, searches atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				if r.URL.Path == "/chat/completions" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if rounds.Add(1) == 1 && tc.tavily != "unused" {
+						io.WriteString(w, sse(`data: {"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"latest go\"}"}}]}}]}`,
+							`data: {"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `data: [DONE]`))
+						return
+					}
+					if tc.tavily != "unused" && !strings.Contains(string(b), `"tool_call_id":"call_1"`) {
+						t.Errorf("missing tool reply: %s", b)
+					}
+					io.WriteString(w, sse(`data: {"id":"d","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}`, `data: [DONE]`))
+					return
+				}
+				searches.Add(1)
+				raw := map[string]string{"/search": tc.tavily, "/v1/tools/search": tc.deepseek}[r.URL.Path]
+				if raw == "" || topGet(b, "query").String() != "latest go" {
+					t.Errorf("unexpected search %s: %s", r.URL.Path, b)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch raw {
+				case "400":
+					w.WriteHeader(http.StatusBadRequest)
+					raw = `{"error":"found nothing"}`
+				case "short":
+					w.Header().Set("Content-Length", "100")
+					raw = empty
+				}
+				io.WriteString(w, raw)
+			}))
+			t.Cleanup(up.Close)
+			if err := provider.Save(provider.Provider{ID: "chat", Name: "Chat", Chat: up.URL, Key: "k", Models: []string{"m"}}); err != nil {
+				t.Fatal(err)
+			}
+			var apis int32
+			for _, vendor := range []string{"tavily", "deepseek"} {
+				if vendor == "tavily" && tc.tavily == "" || vendor == "deepseek" && tc.deepseek == "" {
+					continue
+				}
+				if err := provider.SetSearchAPI(provider.SearchAPI{Vendor: vendor, URL: up.URL, Key: "k", Mix: tc.mix}); err != nil {
+					t.Fatal(err)
+				}
+				apis++
+			}
+			code, body := post(t, "/v1/messages", `{"model":"chat/m","max_tokens":4096,"stream":`+strconv.FormatBool(tc.stream)+`,"messages":[{"role":"user","content":"latest go"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":1}]}`)
+			if code != 200 {
+				t.Fatalf("%d %s", code, body)
+			}
+			if tc.stream {
+				whole, _, err := gatherMessages(strings.NewReader(body))
+				if err != nil {
+					t.Fatalf("%v: %s", err, body)
+				}
+				body = string(whole)
+			}
+			if tc.tavily == "unused" {
+				if rounds.Load() != 1 || searches.Load() != 0 {
+					t.Fatalf("model %d, searches %d", rounds.Load(), searches.Load())
+				}
+			} else if rounds.Load() != 2 || searches.Load() != apis {
+				t.Fatalf("model %d, searches %d, want 2 and %d", rounds.Load(), searches.Load(), apis)
+			}
+			blocks := topGet([]byte(body), "content").Array()
+			if len(blocks) == 0 || blocks[len(blocks)-1].Get("text").String() != "done" {
+				t.Fatalf("lost answer: %s", body)
+			}
+			if tc.want < 0 {
+				if len(blocks) != 1 {
+					t.Fatalf("unexpected search block: %s", body)
+				}
+				return
+			}
+			if len(blocks) != 3 || blocks[0].Get("type").String() != "server_tool_use" || blocks[0].Get("input.query").String() != "latest go" ||
+				blocks[1].Get("type").String() != "web_search_tool_result" || blocks[0].Get("id").String() == "" || blocks[1].Get("tool_use_id").String() != blocks[0].Get("id").String() ||
+				!blocks[1].Get("content").IsArray() || len(blocks[1].Get("content").Array()) != tc.want {
+				t.Fatalf("want web_search_tool_result with %d hits: %s", tc.want, body)
+			}
+		})
 	}
 }

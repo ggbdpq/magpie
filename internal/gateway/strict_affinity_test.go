@@ -235,3 +235,64 @@ func TestStrictGroupKeepsItsMemberPastABrokenReply(t *testing.T) {
 		t.Fatalf("strict, the member back: %s tried %s", out, got)
 	}
 }
+
+// #11610: even a conversation's first reply may break off after the
+// agent has seen some of it. Strict keeps the retry on that account.
+func TestStrictFirstPartialReply(t *testing.T) {
+	codexSignedIn(t, "spare@example.com")
+	var mu sync.Mutex
+	var tried []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/backend-api/codex/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		acct := r.Header.Get("chatgpt-account-id")
+		mu.Lock()
+		tried = append(tried, acct)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		if acct == "acct-1" {
+			w.Header().Set("Content-Length", "10000") // unexpected EOF
+			io.WriteString(w, sse(
+				`data: {"type":"response.created","response":{"id":"r1","model":"gpt-5.5"}}`,
+				`data: {"type":"response.output_text.delta","delta":"partial"}`))
+			return
+		}
+		io.WriteString(w, sse(
+			`data: {"type":"response.created","response":{"id":"r2","model":"gpt-5.5"}}`,
+			`data: {"type":"response.output_text.delta","delta":"pong"}`,
+			`data: {"type":"response.completed","response":{"id":"r2","usage":{"input_tokens":7,"output_tokens":1}}}`))
+	}))
+	defer up.Close()
+	codexBaseIs(t, up.URL+"/backend-api/codex")
+	if err := provider.SetRouting("codex", provider.Ordered); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"codex/gpt-5.5"}, Routing: provider.Ordered, Affinity: provider.AffinityStrict, NoReroute: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	post := func(session string) (string, string) {
+		mu.Lock()
+		tried = nil
+		mu.Unlock()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"group/g","stream":true,"input":"ping"}`))
+		req.Header.Set("session_id", session)
+		s.Handler().ServeHTTP(rec, req)
+		mu.Lock()
+		defer mu.Unlock()
+		return rec.Body.String(), strings.Join(tried, ",")
+	}
+	if out, got := post("s1"); got != "acct-1" || !strings.Contains(out, "partial") || lastWhy(t, s) != "first" {
+		t.Fatalf("first reply: tried %s, why %q: %s", got, lastWhy(t, s), out)
+	}
+	if out, got := post("s1"); got != "acct-1" || lastWhy(t, s) != "strict" {
+		t.Fatalf("retry: tried %s, why %q; want acct-1 only, strict: %s", got, lastWhy(t, s), out)
+	}
+	if out, got := post("s2"); got != "acct-2" || !strings.Contains(out, "pong") {
+		t.Fatalf("new conversation: tried %s: %s", got, out)
+	}
+}

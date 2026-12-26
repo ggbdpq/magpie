@@ -8758,10 +8758,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// session from Qoder CN to WorkBuddy AI after a reply broke
 			// off, the stick gone and the retry routed as a new one)
 			if !sentAway {
-				if aff.Why != "strict" || stays != nil && stays.strict != nil {
+				if mode == provider.AffinityStrict && hw.first.text != 0 {
+					keepStrictPartial(stuck, c, aff)
+				} else if aff.Why != "strict" || stays != nil && stays.strict != nil {
 					unanswered(stuck, c)
 				}
 				stays.unanswered(c, ms)
+				if hw.first.text != 0 {
+					for _, key := range stays.keys(c, ms, provider.AffinityStrict) {
+						keepStrictPartial(key, c, aff)
+					}
+				}
 			}
 			if hw.looped != "" {
 				// the model looped (#1359): its account and key are not at
@@ -8979,6 +8986,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			logNativeSearches(r.Context(), call.Usage.searches, start, call.Agent, call.Provider, where, model)
 		}
 	}
+}
+
+// keepStrictPartial remembers who began a strict conversation's very
+// first reply when it broke off after some text (#11610). It earned no
+// cache and must not replace or renew a stick, even one another request
+// just made while this one was in flight.
+func keepStrictPartial(key string, c candidate, a *Affinity) {
+	now := time.Now()
+	sticks.Lock()
+	if st, ok := sticks.m[key]; ok && now.Sub(st.at) <= stickKeep {
+		sticks.Unlock()
+		return
+	}
+	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: a.Turn, at: now, pin: pinOf(c.p), summed: max(a.summed, notSummed)}, now)
+	sticks.Unlock()
+	noteSticks()
 }
 
 // refusedError is what the agent is told of a refusal by the vendor's

@@ -26,7 +26,7 @@ const npm = Object.fromEntries(listings.map((l) => [l.package, l.npm]));
 const state = { bun: true, bunVersion: "1.3.0", plugins: [] };
 const added = [];
 
-function server(lang) {
+function server(lang, catalog = listings) {
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
@@ -37,7 +37,7 @@ function server(lang) {
     if (url.pathname === "/api/groups") return json({ groups: [], pools: [] });
     if (url.pathname === "/api/gateway/trace") return json({ routes: [] });
     if (url.pathname === "/api/plugins") return json(state);
-    if (url.pathname === "/api/plugins/listings") return json({ listings });
+    if (url.pathname === "/api/plugins/listings") return json({ listings: catalog });
     if (url.pathname === "/api/plugins/github") return json({ listings: [] });
     if (url.pathname === "/api/plugins/npm") return json({ npm });
     if (url.pathname === "/api/plugins/search") return json({ hits: [] });
@@ -54,6 +54,39 @@ const L = { en: "Plugins", zh: "插件", "zh-TW": "外掛", ja: "プラグイン
 const MOST = 72;
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #5931 (fxzer): a match in the name or description should stand out,
+  // but a match on the package alone shouldn't add a word to the card.
+  test(engine + ": Discover marks literal matches in the name and description", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(60000);
+    const item = { ...listings[0], name: "Color [a+b]", summary: { en: "[A+B] 中文 [a+b]" } };
+    await page.route("**/*", server("en", [item, ...listings.slice(1)]));
+    await page.goto("http://magpie.test/?view=plugins");
+    const card = page.locator('.pm-card[data-pkg="@x/pv-0"]');
+    await card.waitFor();
+    const q = page.locator(".pm-find input");
+    const marks = () => card.evaluate((c) => [...(CSS.highlights.get("pm-found") || [])].map((r) => {
+      const e = r.startContainer.parentElement;
+      return [c.contains(e) && e.closest(".pm-name") ? "name" : "summary", r.toString()];
+    }));
+    await q.fill("pv");
+    await page.locator(".pm-grid.pm-virtual").first().waitFor();
+    await q.fill(" [A+b] ");
+    assert.deepEqual(await marks(), [["name", "[a+b]"], ["summary", "[A+B]"], ["summary", "[a+b]"]], "missing search marks");
+    const bg = await card.locator(".pm-name b").evaluate((e) => getComputedStyle(e, "::highlight(pm-found)").backgroundColor);
+    assert.notEqual(bg, "rgba(0, 0, 0, 0)", "the match has no background");
+    await q.fill(item.package);
+    assert.deepEqual(await marks(), []);
+    await q.fill("中文");
+    assert.deepEqual(await marks(), [["summary", "中文"]]);
+    await q.press("Escape");
+    assert.deepEqual(await marks(), []);
+    assert.equal(await card.locator(".pm-sum").textContent(), item.summary.en);
+  });
+
   test(engine + ": Discover draws the cards near the view, not all 500", async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

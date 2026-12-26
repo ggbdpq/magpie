@@ -176,6 +176,7 @@ body #view-plugins.pm-hold { scroll-padding-top: calc(var(--pm-pt, 0px) + var(--
 .pm-logo.big { width: 44px; height: 44px; border-radius: 12px; }
 .pm-logo.big .ic { width: 25px; height: 25px; }
 
+::highlight(pm-found) { background-color: var(--accent); color: var(--accent-fg); }
 .pm-card {
   display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 12px 11px 13px;
   border-radius: 12px; border: 1px solid var(--line); background: var(--card); cursor: default; outline: none;

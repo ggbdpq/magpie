@@ -7,6 +7,35 @@
 // whole there. body() is Discover's body, and draw() draws it again.
 import "./pluginfocus.js";
 window.pmVirtualGrids = function (page, card, body, draw) {
+  // #5931: mark the words actually on Discover's cards. Ranges leave
+  // the text whole for Hide accounts. Watch the rows drawn, not the
+  // catalog: scrolling changes them, and a translation replaces a summary.
+  if (typeof Highlight !== "undefined" && CSS.highlights) {
+    const changes = new MutationObserver(mark);
+    changes.observe(page, { attributeFilter: ["hidden"] });
+    function mark() {
+      CSS.highlights.delete("pm-found");
+      const q = !page.hidden && page.querySelector(".pm-find input")?.value.trim();
+      const fields = q ? body().querySelectorAll(".pm-card .pm-name b, .pm-card .pm-sum") : [];
+      changes.observe(body(), { childList: true, subtree: !!fields.length });
+      if (!fields.length) return;
+      const words = new Highlight();
+      const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+      for (const e of fields) {
+        const n = e.firstChild;
+        if (n?.nodeType !== Node.TEXT_NODE) continue;
+        for (const m of n.data.matchAll(re)) {
+          const r = new Range();
+          r.setStart(n, m.index);
+          r.setEnd(n, m.index + m[0].length);
+          words.add(r);
+        }
+      }
+      if (words.size) CSS.highlights.set("pm-found", words);
+    }
+    mark();
+  }
+
   const VMIN = 48; // the shortest list drawn in part
   const VMORE = 700; // px drawn past each edge of the view
   // a long list drawn whole before this came is drawn again, once the

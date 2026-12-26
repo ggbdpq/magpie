@@ -2476,6 +2476,12 @@ leaving suggested plugin cards in place so a click begun before the answer still
 opens the intended plugin. `plugin-market.test.cjs` holds the search response
 between pointerdown and pointerup to check this in Chromium and WebKit.
 
+On Discover, the search marks the matching words of each card's name
+and summary where the browser can highlight a range, including rows drawn
+on scroll and summaries translated in place. A match on the package or
+author alone adds nothing to the card (fxzer, #5931, `plugingrid.js`,
+`plugin-discover-virtual.test.cjs`).
+
 A kind or an origin picked on Discover (`pluginglide.js`) with the strip
 held at the top leaves the strip where it is: the new list starts right
 under it in the same frame, and only a view scrolled past that comes back

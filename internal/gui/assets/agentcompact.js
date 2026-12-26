@@ -16,8 +16,8 @@ const compactFill = function (list, a) {
   // size typed for it or for every agent, that is where it compacts
   // (settings.ForAgent: @taktoshilite on X, a 1M model compacted at 27%)
   const sub = kind === "grok"
-    ? t("Grok Build compacts at 85% of the window, or at the size picked; a smaller size is faster and cheaper. magpie's models only: a subscription's own models keep their own.")
-    : t("{agent} compacts at 272K or the size picked; the full window is slower and costlier. magpie's models only: a subscription's own models keep their own.", { agent: a.name });
+    ? t("Grok Build compacts at 85% of the window by default. For magpie models: select Compact at to enter a token limit (272K = 272,000). Default window uses the model's listed size; Full window uses its maximum. They can match. Both still compact. Larger windows can be slower and costlier.")
+    : t("For magpie models in {agent}: select Compact at to enter a token limit (272K = 272,000). Default window uses the model's listed size; Full window uses its maximum. They can match. Both still compact. Larger windows can be slower and costlier.", { agent: a.name });
   who.append(el("div", "name", t("Long conversations")), el("div", "sub", sub));
   row.append(who, box);
   // what Codex's own config holds back, said under the row (renderAgentPrefs)

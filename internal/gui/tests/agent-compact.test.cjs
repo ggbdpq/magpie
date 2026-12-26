@@ -90,6 +90,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await row.evaluate((r) => r.previousElementSibling?.id), "fullContextRow");
         assert(await page.locator(".agent-compact ~ #fullContextRow, #fullContextRow").first().isHidden(), "every agent's row shows beside it");
         assert.equal(await page.getByText(w.name, { exact: true }).filter({ visible: true }).count(), 1, "Long conversations shown twice");
+        // #10455: both the shared row and the agent's distinguish the
+        // entered token count from the model's listed and maximum windows.
+        const hint = lang === "zh" ? /272,000.*模型列表.*上限/ : /272,000.*listed.*maximum/;
+        for (const sub of [row.locator(".sub"), page.locator("#fullContextRow .sub").first()]) {
+          assert.match(await sub.textContent(), hint, "Long conversations explains the three window choices");
+        }
         const seg = (label) => row.getByText(label, { exact: true });
         const on = (label) => seg(label).evaluate((b) => b.classList.contains("on") || b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true");
         // every agent's value until it has its own

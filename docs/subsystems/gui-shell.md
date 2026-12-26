@@ -403,6 +403,10 @@ text when it reasoned, else from its first token.
 These are receive-side timing checks, not access to the vendor's generation
 clock: a relay that releases a buffered reply evenly can still look paced.
 
+When the first sign of reasoning precedes the first content, the Speed
+tooltip in Usage › Requests says the measured time includes time before
+the first token. The two times it shows overlap (#11041).
+
 `Record.FirstReasoning` (`first_reasoning_ms`) and the corresponding
 `Call`, `Route` and `Try` field (`firstReasoning`) record this evidence with
 the same origin as their duration. Historical records have no evidence and

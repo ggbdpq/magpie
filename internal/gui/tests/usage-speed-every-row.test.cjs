@@ -47,6 +47,8 @@ const ROWS = [
   // 8.2 s first token, spread over most of that (flow 230 ms), read 1,539
   // tok/s: under a second after a wait over four times longer tells none
   { ...GW, route_id: 10, t: at(9), req: "codex/gpt-6.1-sol", model: "gpt-6.1-sol", served: "gpt-6.1-sol", in: 21617, cache_read: 0, out: 392, ms: 8455, ttft_ms: 8200, first_text_ms: 8200, flow_ms: 230 },
+  // 10: #11041's speed includes time before the first token: 5,328 ms, not 825
+  { ...GW, route_id: 11, t: at(10), out: 253, ms: 6206, ttft_ms: 5381, first_reasoning_ms: 878 },
 ];
 // row 9's tooltip in every language its words are in
 const HELD = {
@@ -96,6 +98,8 @@ function server(lang) {
 const L = {
   en: {
     whole: "≥124 tok/s", answer: "≥100 tok/s", measured: "100 tok/s",
+    measuredTip: "500 output tokens in 5.0 s after the first",
+    early: "47 tok/s", earlyTip: "253 output tokens in 5.3 s, including time before the first token · TTFT 5.4 s · 41 tok/s counting the wait for the first token",
     wholeTip: "At least: 3,832 output tokens in 31 s, from the request to its last token, the wait for the first one counted too",
     notStreamed: "Not streamed: no first token to time a speed from",
     answerTip: "At least: 1,000 answer tokens in 10 s after the first token, the 300 reasoning tokens left out. No first text was recorded",
@@ -107,6 +111,8 @@ const L = {
   },
   zh: {
     whole: "≥124 token/秒", answer: "≥100 token/秒", measured: "100 token/秒",
+    measuredTip: "首字后 5.0 秒 输出 500 个 token",
+    early: "47 token/秒", earlyTip: "测速时长 5.3 秒（含首字前的时间），输出 253 个 token · 首字 5.4 秒 · 算上等首字的时间 41 token/秒",
     wholeTip: "实际速度不低于此值：从收到请求到最后一个 token，31 秒 输出 3,832 个 token，计入了等待首字的时间",
     notStreamed: "非流式：没有首字时间，算不出速度",
     answerTip: "实际速度不低于此值：首字后 10 秒 输出 1,000 个正文 token，不计 300 个推理 token。未记录首个正文的时间",
@@ -178,6 +184,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await tip(7), w.allReasoning);
         // what was measured is as it was
         assert.equal(await text(8), w.measured);
+        assert((await tip(8)).startsWith(w.measuredTip), await tip(8));
+        assert.equal(await text(10), w.early);
+        assert.equal(await tip(10), w.earlyTip);
 
         assert.deepEqual(errors, []);
         await ctx.close();

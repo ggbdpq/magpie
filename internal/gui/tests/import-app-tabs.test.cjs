@@ -81,6 +81,29 @@ for (const engine of engines) {
         assert(bounds.left >= 0 && bounds.right <= width, "the source strip stays inside the window");
         const last = tabs.getByRole("tab", { name: "OpenCode 1", exact: true });
 
+        // #6497: a plain wheel over a tab moves the strip, but doesn't
+        // take a diagonal gesture or keep the wheel at either end.
+        const wheel = (deltaY, extra) => tabs.evaluate((el, init) => {
+          // Observe the picker first, then stop WebKit from applying a
+          // synthetic deltaX itself a frame later, during the next check.
+          let held;
+          el.addEventListener("wheel", (e) => {
+            held = e.defaultPrevented;
+            e.preventDefault();
+          }, { once: true, passive: false });
+          el.querySelector("button").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init }));
+          return { left: el.scrollLeft, held };
+        }, { deltaY, ...extra });
+        const start = { left: 0, held: false };
+        assert.deepEqual(await wheel(-120), start);
+        for (const extra of [{ deltaX: 1 }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+          assert.deepEqual(await wheel(120, extra), start);
+        }
+        const moved = await wheel(bounds.scrollWidth);
+        assert(moved.held && moved.left > 0, "a plain wheel scrolls the import sources horizontally");
+        assert.deepEqual(await wheel(120), { left: moved.left, held: false });
+        assert.deepEqual(await wheel(-bounds.scrollWidth), { left: 0, held: true });
+
         // Drag Windows' visible scrollbar. WebKit's test host uses an overlay
         // bar, so bring the source into view with its normal browser control.
         if (engine === "chromium") {

@@ -111,6 +111,16 @@ window.renderImportApps = function renderImportApps(ia) {
   // at a glance; each shows how many providers it has to bring over
   const tabs = el("div", "apptabs");
   tabs.setAttribute("role", "tablist");
+  // #6497: a plain mouse wheel moves along the sources. Leave a
+  // trackpad's horizontal motion and the wheel at either end to the browser.
+  tabs.addEventListener("wheel", (e) => {
+    if (!e.cancelable || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!e.deltaY || e.deltaX) return;
+    const left = tabs.scrollLeft;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? tabs.clientWidth : 1;
+    tabs.scrollLeft = left + e.deltaY * unit;
+    if (tabs.scrollLeft !== left) e.preventDefault();
+  }, { passive: false });
   const list = el("div", "applist");
   const secs = {};
   const pickable = (s) => s.items.some((it) => ia.picks[s.id + "\n" + it.ref]);

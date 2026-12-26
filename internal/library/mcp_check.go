@@ -882,7 +882,15 @@ func startServer(ctx context.Context, s *Server, distro, dir string) (tree *proc
 	if err != nil {
 		out.Close()
 		h := failed("start", err.Error())
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		missing := errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)
+		if missing && distro == "" && filepath.IsAbs(command) {
+			// The working directory or the program's interpreter may be
+			// missing instead (#3889). On Windows proc.Command may also
+			// have supplied an extension or started a shell in its place.
+			_, statErr := os.Stat(command)
+			missing = cmd.Path == command && errors.Is(statErr, os.ErrNotExist)
+		}
+		if missing {
 			h = failed("notfound", command)
 		}
 		stop()

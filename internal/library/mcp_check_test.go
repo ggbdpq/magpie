@@ -245,6 +245,36 @@ func short(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { stdioStep, remoteStep = ws, wr })
 }
 
+// #3889: the program exists, but its working directory doesn't. Neither
+// the check nor the router should tell the user the command is missing.
+func TestCheckStdioMissingHome(t *testing.T) {
+	s := fakeStdio(t, "ok", nil)
+	dir := filepath.Join(t.TempDir(), "home")
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	h := CheckServer(t.Context(), s)
+	if h.State != "error" || h.Why != "start" || h.Detail == "" || h.Detail == s.Command {
+		t.Errorf("existing command with missing home: got %s/%s %q, want the start error", h.State, h.Why, h.Detail)
+	}
+	if c, err := dialStdio(s, func() {}); err == nil {
+		c.close()
+		t.Fatal("the router started the server without its working directory")
+	} else if !strings.HasPrefix(err.Error(), "it couldn't be started: ") {
+		t.Errorf("router with missing home: %v", err)
+	}
+
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if h := CheckServer(t.Context(), s); h.State != "ok" || h.Tools != 3 {
+		t.Fatalf("same command with home restored: %+v", h)
+	}
+	s.Command = filepath.Join(dir, "missing.exe")
+	if h := CheckServer(t.Context(), s); h.Why != "notfound" || h.Detail != s.Command {
+		t.Fatalf("missing absolute command: %+v", h)
+	}
+}
+
 func TestCheckStdio(t *testing.T) {
 	t.Run("ok", func(t *testing.T) {
 		initFile := filepath.Join(t.TempDir(), "init")

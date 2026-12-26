@@ -68,7 +68,7 @@ const shown = (page) => page.evaluate(() => {
   // its wrap, so it is measured at its own width
   const room = () => {
     const cls = table.className;
-    table.classList.remove("tight", "tighter", "tight2");
+    table.classList.remove("trim", "tight", "tighter", "tight2");
     table.style.width = "max-content";
     const w = table.offsetWidth;
     table.style.width = "";
@@ -82,7 +82,7 @@ const shown = (page) => page.evaluate(() => {
   const says = (c.innerText + (getComputedStyle(c, "::after").content.match(/^"(.*)"$/)?.[1] || "")).trim();
   const read = heads.findIndex((h) => h.textContent === t("Cache read"));
   return {
-    head: heads[i].textContent, says, cacheShown: heads[read].getClientRects().length > 0, tight: table.classList.contains("tight"),
+    head: heads[i].textContent, says, cacheShown: heads[read].getClientRects().length > 0, tight: table.classList.contains("trim"),
     rows: table.tBodies[0].rows.length, slack: room(),
     words: { own: t("In"), whole: t("In + cache") }, n: { own: fmtN(2), whole: fmtN(60402) },
   };
@@ -101,7 +101,7 @@ function agrees(s, where) {
 }
 
 async function fitted(page, tight) {
-  await page.waitForFunction((on) => document.querySelector(".led")?.classList.contains("tight") === on, tight, { timeout: 10000 });
+  await page.waitForFunction((on) => document.querySelector(".led")?.classList.contains("trim") === on, tight, { timeout: 10000 });
   // the fit runs on the next frame after a resize: let it settle
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -153,6 +153,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             if (!uncached) agrees(again, "wide again");
             if (uncached || wide.tight) return void assert.deepEqual(errors, []);
 
+            // Start near the page's width cap: from 1700px even six
+            // steps can leave the table at its maximum width.
+            await page.setViewportSize({ width: 1440, height: 760 });
             // a width where every column just fits: a little room to spare
             for (let i = 0; i < 6; i++) {
               const s = await shown(page);

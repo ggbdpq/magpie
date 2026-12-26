@@ -114,9 +114,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal(await dt.count(), 1);
           assert.equal(await dt.evaluate((d) => d.nextElementSibling.textContent), "90.00%");
           await reader.closeRequest(p);
-          // the cache columns go before it does
-          // (these model names are too long for every column in 1200px)
-          assert(await p.locator(".led").evaluate((tb) => tb.classList.contains("tight")), "the fixture is too wide for every column");
+          // narrower than the step that leaves out Sent and Effort
+          // alone (#3391): the cache columns go before the rate does
+          await p.setViewportSize({ width: 1220, height: 900 });
+          await p.waitForFunction(() => { const w = document.querySelector("#ledWrap"); return w.dataset.fitW === String(w.clientWidth); });
+          assert(await p.locator(".led").evaluate((tb) => tb.classList.contains("tight")), "the cache columns no longer fit");
           assert.equal(await p.locator(".led thead th").filter({ hasText: await say("Cache read") }).isVisible(), false);
           assert(await p.locator(".led thead th").filter({ hasText: label }).isVisible());
 

@@ -99,7 +99,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             const shown = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
             const rows = [...table.tBodies[0].rows];
             return {
-              tight: table.classList.contains("tight"),
+              tight: table.classList.contains("trim"),
               rows: rows.map((tr) => {
                 const sent = tr.cells[4], served = tr.cells[5];
                 const tags = [...tr.querySelectorAll(".fast-tag")].filter(shown);
@@ -144,7 +144,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // fit held where it is, or the wider table it makes is narrowed again
           await p.locator(".led").evaluate((table) => {
             window.ledFit = () => {};
-            table.classList.remove("tight", "tighter", "tight2");
+            table.classList.remove("trim", "tight", "tighter", "tight2");
           });
           const wide = await look();
           assert(!wide.tight);

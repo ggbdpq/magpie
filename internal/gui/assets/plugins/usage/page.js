@@ -4524,9 +4524,6 @@ new ResizeObserver(() => {
   ledRankEdges($("#ledRank"));
 }).observe($("#ledChart"));
 
-// the third: a column a narrow window leaves out, its value in the row's
-// details (#860), 2 for one left out only when that isn't enough; the
-// fourth, the header's tooltip
 // a request's cache hit rate, as the Routing page's request list says it
 // (teenux on Discord): what was read from the cache over its whole
 // prompt, writes included; null for a vendor that counts no cache
@@ -4535,9 +4532,12 @@ const ledCacheHit = (r) => r.cache_unknown ? null : cacheHitOf({ input: r.in, ca
 const ledHitText = (h) => h === null ? "" : hitPct(h);
 // its exact rate, on hover
 const ledHitTip = (r) => cacheHitTip({ input: r.in, cache_read: r.cache_read, cache_write: r.cache_write });
+// The third is the class by which a column is left out, its value in
+// the row's details (#860): Sent and Effort first, the cache next
+// (#3391), the hit rate and first token last. The fourth is the tooltip.
 const LED_COLS = [
-  ["Time"], ["Agent"], ["Requested"], ["Provider · account"], ["Sent", "", true], ["Served"], ["Effort", "", true],
-  ["In", "n", 0, "Input not read from or written to the cache. Where the cache columns are left out, the whole prompt"], ["Out", "n"], ["Cache write", "n", true], ["Cache read", "n", true], ["Cache hit rate", "n", 2, "The share of the prompt read from the cache"], ["Cost", "n"], ["TTFT", "n", 2, "Time to first token"], ["Duration", "n"], ["Speed", "n", 0, "Output tokens a second after the first, over the streamed replies"], ["Status"],
+  ["Time"], ["Agent"], ["Requested"], ["Provider · account"], ["Sent", "", "lc-opt"], ["Served"], ["Effort", "", "lc-opt"],
+  ["In", "n", "", "Input not read from or written to the cache. Where the cache columns are left out, the whole prompt"], ["Out", "n"], ["Cache write", "n", "lc-cache"], ["Cache read", "n", "lc-cache"], ["Cache hit rate", "n", "lc-opt2", "The share of the prompt read from the cache"], ["Cost", "n"], ["TTFT", "n", "lc-opt2", "Time to first token"], ["Duration", "n"], ["Speed", "n", "", "Output tokens a second after the first, over the streamed replies"], ["Status"],
 ];
 
 // a window under a second after a wait over four times longer: the reply came
@@ -4665,7 +4665,7 @@ const ledFloorSpeed = (r) => { const f = ledFloor_(r); return f ? f.n / (f.w / 1
 // the reader (supermc5657 on Discord: In and the cache apart, a refresh
 // later together)
 let ledFitLevel = 0, ledFitAt = 0, ledFitWant = "";
-const LED_FIT_STEPS = ["tight", "tighter", "tight2"];
+const LED_FIT_STEPS = ["trim", "tight", "tighter", "tight2"];
 function ledFit(fresh) {
   const wrap = $("#ledWrap"), table = wrap.querySelector("table.led");
   let hint = $("#ledTight");
@@ -4676,7 +4676,7 @@ function ledFit(fresh) {
   const inHead = table.tHead.querySelector("th.in-all");
   const step = (n) => {
     LED_FIT_STEPS.forEach((c, i) => table.classList.toggle(c, i < n));
-    const head = t(n ? "In + cache" : "In");
+    const head = t(n > 1 ? "In + cache" : "In");
     if (inHead && inHead.textContent !== head) inHead.textContent = head;
   };
   const w = wrap.clientWidth;
@@ -4711,7 +4711,7 @@ function ledFit(fresh) {
     $("#ledSum").after(hint);
   }
   // the first token's column, left out, reads under each duration
-  hint.textContent = hint.title = t("Sent, Effort and the cache are in each row's details");
+  hint.textContent = hint.title = t(n === 1 ? "Sent and Effort are in each row's details" : "Sent, Effort and the cache are in each row's details");
   hint.hidden = !tight;
 }
 
@@ -5058,7 +5058,7 @@ function renderLedger() {
   wrap.classList.remove("none");
   const table = el("table", "led");
   const head = el("tr");
-  const optCls = (opt) => opt === 2 ? " lc-opt2" : opt ? " lc-opt" : "";
+  const optCls = (opt) => opt ? " " + opt : "";
   const uncachedIn = !!state.settings?.inUncached;
   for (const [name, cls, opt, tip] of LED_COLS) {
     // In as the whole prompt is In + cache (ledFit); as the vendor's in, In

@@ -79,6 +79,44 @@ function server(lang) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #3391: at a desktop width all but Sent and Effort fit. In must
+  // not count the cache while its two columns are still there.
+  test(`${engine}: leave out Sent and Effort before the cache`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const p = await browser.newPage({ viewport: { width: 1500, height: 760 }, reducedMotion: "reduce" });
+    p.setDefaultNavigationTimeout(60000);
+    await p.route("**/*", server("zh"));
+    await p.goto("http://magpie.test/?view=usage");
+    await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+    await p.locator("#ledWrap tr.led-row").first().waitFor();
+    for (const width of [1500, 820, 1600]) {
+      await p.setViewportSize({ width, height: 760 });
+      await p.waitForFunction(() => {
+        const wrap = document.querySelector("#ledWrap");
+        return wrap.dataset.fitW === String(wrap.clientWidth);
+      });
+      const got = await p.locator("#ledWrap").evaluate((wrap) => {
+        const table = wrap.querySelector(".led"), head = table.tHead.rows[0].cells, row = table.tBodies[0].rows[0].cells;
+        const shown = (cells) => [4, 6, 9, 10].map((i) => !!cells[i].offsetWidth);
+        const after = getComputedStyle(row[7], "::after").content;
+        return {
+          head: shown(head), row: shown(row), fits: wrap.scrollWidth <= wrap.clientWidth + 1,
+          label: head[7].textContent, input: row[7].innerText + (after.match(/^"(.*)"$/)?.[1] || ""),
+          hint: document.querySelector("#ledTight").textContent,
+          own: fmtN(3660), whole: fmtN(113660),
+        };
+      });
+      const cache = width !== 820;
+      assert.deepEqual(got.head, [false, false, cache, cache], `cache columns at ${width}px`);
+      assert.deepEqual(got.row, got.head);
+      assert(got.fits, `the table fits at ${width}px`);
+      assert.equal(got.label, cache ? "输入" : "输入（含缓存）");
+      assert.equal(got.input, cache ? got.own : got.whole);
+      assert.equal(got.hint.includes("缓存"), !cache);
+    }
+  });
+
   for (const lang of ["en", "zh"]) {
     test(`${engine} ${lang}: the reporter's rows fit a narrow window`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
@@ -185,7 +223,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         // measure tight/tighter natural width of current table to tune viewport
         const cls = tb.className;
         tb.classList.remove("tight2");
-        tb.classList.add("tight", "tighter");
+        tb.classList.add("trim", "tight", "tighter");
         tb.style.width = "max-content";
         const tighterW = tb.offsetWidth;
         tb.style.width = "";

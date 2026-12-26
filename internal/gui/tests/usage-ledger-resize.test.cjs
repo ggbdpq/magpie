@@ -65,7 +65,7 @@ function server(lang) {
   };
 }
 
-const STEPS = ["tight", "tighter", "tight2"];
+const STEPS = ["trim", "tight", "tighter", "tight2"];
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(engine + ": the Requests page keeps up with a window being resized", async (t) => {

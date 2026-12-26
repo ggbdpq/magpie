@@ -2299,6 +2299,9 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
    name ~2px over them (#2237) */
 .led .who { display: flex; align-items: center; gap: 6px; }
 .led .who .ic { width: 14px; height: 14px; flex: none; }
+/* A tile gets the 82% of 16px it has in Sessions, still inside the
+   same 14px slot as a full mark or the provider beside it. */
+.led .who > .ic > * { min-width: calc(16px * .82); min-height: calc(16px * .82); }
 .led .swap { display: inline-block; max-width: 100%; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; vertical-align: bottom; font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: 5px; color: var(--amber); background: var(--amber-soft); }
 .led .st { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
 .led .st .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }

@@ -64,6 +64,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await p.route("**/*", server(lang, width < 600 ? "dark" : "light"));
           await p.goto("http://magpie.test/?view=usage&tab=requests");
           await p.locator("table.led tbody tr.led-row").nth(2).waitFor();
+          // In the same 14px slot, Codex's tile reaches the size it has in
+          // Sessions (82% of 16px); the other marks keep their size (#11455).
+          const marks = await p.locator("table.led tbody tr.led-row .who > .ic").evaluateAll((icons) =>
+            icons.map((i) => {
+              const r = i.firstElementChild.getBoundingClientRect();
+              return [i.offsetWidth, Math.round(r.width), Math.round(r.height)];
+            }));
+          assert.deepEqual(marks, [[14, 13, 13], [14, 14, 14], [14, 14, 14]], "agent box and mark: Codex, Claude Code, generic");
           // each row: the middle of the name's text, of the time's and of the
           // requested model's, and of the cell itself
           const rows = await p.locator("table.led tbody tr.led-row").evaluateAll((trs) => trs.map((tr) => {

@@ -84,6 +84,35 @@ func TestTurnBeforeEachProtocol(t *testing.T) {
 	}
 }
 
+// DSH sends each note as a separate user message after the question
+// (#6968). Neither this turn's nor the last one's is what to route by.
+func TestDSHRoutingQuestion(t *testing.T) {
+	const header = "Current runtime context. This snapshot supersedes earlier runtime-context snapshots."
+	const snapshot = header + "\n\nCurrent DSH file policy: workspace-write.\n\nApproval policy: ask."
+	const clock = "Time sampled while preparing turn 1, step 1: 2026-11-17T19:45:00+08:00[Asia/Shanghai]\nBrowser time zone for this request: Asia/Shanghai."
+	req := &Request{Messages: []Message{
+		userMsg("read the code"), userMsg(snapshot), saidAnswer,
+		userMsg("给出大概方案"), userMsg(header), userMsg("<system-reminder>skills</system-reminder>"), userMsg(clock),
+	}}
+	if got := userText(req); got != "给出大概方案" {
+		t.Errorf("current question: %q", got)
+	}
+	if user, reply := turnBefore(req); user != "read the code" || reply != "done" {
+		t.Errorf("previous question %q, reply %q", user, reply)
+	}
+	// A second question, even one about the notes, is still a question.
+	for _, text := range []string{"why?", "Time sampled while preparing turn 1?", header + "\nExplain this.", clock + "\nWhy?", quote(clock)} {
+		req.Messages = append(req.Messages, userMsg(text))
+		if got := userText(req); got != text {
+			t.Errorf("lost %q: %q", text, got)
+		}
+	}
+	req.Messages = append(req.Messages, userMsg(clock, "Which zone?"))
+	if got := userText(req); got != clock+"\nWhich zone?" {
+		t.Errorf("message with two parts: %q", got)
+	}
+}
+
 // What came before is cut as the message is, smaller: the user's message
 // keeps its start and end, the reply its end; a reply that only called
 // tools is none, and a reply to an older message isn't taken for one.

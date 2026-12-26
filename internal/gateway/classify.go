@@ -405,11 +405,27 @@ func userText(req *Request) string {
 	return cutMiddle(text, head, tail)
 }
 
+// DSH puts these notes in separate user messages after the question
+// (#6968). Only the whole note counts, not a question about one. Check
+// the lead before running a pattern on an ordinary message.
+var (
+	dshSnapshot = lazyre.New(`^Current runtime context\. This snapshot supersedes earlier runtime-context snapshots\.(\n\nCurrent DSH file policy: .+\.\n\nApproval policy: .+\.)?$`)
+	dshClock    = lazyre.New(`^Time sampled while preparing turn \d+, step \d+: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)\[[\w+/-]+\]\nBrowser time zone for this request: [\w+/-]+\.$`)
+)
+
+func dshNote(text string) bool {
+	return strings.HasPrefix(text, "Current runtime context.") && dshSnapshot.MatchString(text) ||
+		strings.HasPrefix(text, "Time sampled while preparing turn ") && dshClock.MatchString(text)
+}
+
 // lastSaid is the last user message before index end that has words of
 // the user's (userSaid): its index and those words, or -1 and "".
 func lastSaid(req *Request, end int) (int, string) {
 	for i := min(end, len(req.Messages)) - 1; i >= 0; i-- {
 		if m := req.Messages[i]; m.Role == "user" {
+			if len(m.Parts) == 1 && dshNote(m.Parts[0].Text) {
+				continue
+			}
 			if text := userSaid(m); text != "" {
 				return i, text
 			}

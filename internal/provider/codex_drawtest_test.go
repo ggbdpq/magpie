@@ -70,3 +70,46 @@ func TestChatGPTAccountTestsGPTImageByDrawing(t *testing.T) {
 		}
 	}
 }
+
+// A successful request isn't necessarily a drawing (#8404). Test the
+// answer on the images endpoint itself, not a chat on Responses.
+func TestChatGPTImageTestNeedsAnImage(t *testing.T) {
+	azureHome(t)
+	for _, c := range []struct {
+		name   string
+		status int
+		body   string
+		ok     bool
+	}{
+		{"only text", 200, `{"output_text":"not a drawing"}`, false},
+		{"no data", 200, `{"data":[]}`, false},
+		{"no picture", 200, `{"data":[{"revised_prompt":"not a drawing"}]}`, false},
+		{"invalid image", 200, `{"data":[{"b64_json":"!"}]}`, false},
+		{"cut short", 200, `{"data":[{"b64_json":"iVBORw0KGgo="}`, false},
+		{"image", 200, `{"data":[{"b64_json":"iVBORw0KGgo="}]}`, true},
+		{"link", 200, `{"data":[{},{"url":"https://images.example/dot.png"}]}`, true},
+		{"refused", 403, `{"detail":"Forbidden"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/backend-api/codex/images/generations" {
+					t.Errorf("asked %s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, c.body)
+			}))
+			defer srv.Close()
+			p := Provider{ID: "codex", Responses: srv.URL + "/backend-api/codex", Account: &Account{
+				Agent: "codex", sign: codexSign(func(context.Context) (string, string, error) { return "test", "fixture", nil }),
+			}}
+			got := p.TestModels(t.Context(), []string{"gpt-image-2"})[0]
+			if got.Status != c.status || got.OK != c.ok || (got.Error == "") != c.ok || strings.Contains(got.Error, "not a drawing") {
+				t.Errorf("want HTTP %d, OK %v, got %+v", c.status, c.ok, got)
+			}
+			if c.status == 403 && !strings.Contains(got.Error, "Forbidden") {
+				t.Errorf("lost the refusal: %s", got.Error)
+			}
+		})
+	}
+}

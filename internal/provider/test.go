@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1623,7 +1624,8 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 		// send theirs (opencode_gzip.go)
 		OpenCodeCompressed(req, body)
 	}
-	if p.chatGPTDraws(model) && strings.HasSuffix(req.URL.Path, "/images/generations") {
+	drawing := p.chatGPTDraws(model) && strings.HasSuffix(req.URL.Path, "/images/generations")
+	if drawing {
 		// as the gateway asks it: the images API answers in JSON, not the
 		// stream Codex's signing asks of its Responses, with Codex CLI's
 		// own ids (codex-rs ext/image-generation)
@@ -1716,9 +1718,14 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 	defer res.Body.Close()
 	r.Status = res.StatusCode
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
-		// a stream is answered 200 before the model has said anything, and
-		// can still fail in it: read on to its first word or its error
-		if streams(body) {
+		if drawing {
+			if err := drawingAnswer(res.Body); err != nil {
+				r.Error = err.Error()
+				return r
+			}
+		} else if streams(body) {
+			// a stream is answered 200 before the model has said anything, and
+			// can still fail in it: read on to its first word or its error
 			if msg, failed := streamAnswer(res.Body); failed {
 				r.Error = msg
 				if ctx.Err() == context.DeadlineExceeded {
@@ -1780,6 +1787,41 @@ func modelNotAtURL(status int, body []byte) bool {
 // first and the next ones when each is refused as a model the key isn't
 // served, or one that isn't on the endpoint's API (Result.modelGone).
 const testModels = 3
+
+// A 200 from ChatGPT's images API need not carry a picture (#8404).
+// As in the gateway's readImagesAnswer, a drawing is base64 or a URL.
+// Check the bytes without keeping a decoded copy or fetching the URL.
+func drawingAnswer(r io.Reader) error {
+	b, err := io.ReadAll(io.LimitReader(r, 256<<20)) // as the gateway reads images
+	if err != nil {
+		return err
+	}
+	var reply struct {
+		Data []struct {
+			B64 string `json:"b64_json"`
+			URL string `json:"url"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &reply) != nil {
+		return errors.New("invalid images API reply")
+	}
+	drawn := false
+	for _, im := range reply.Data {
+		if im.B64 != "" {
+			n, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(im.B64)))
+			if err != nil {
+				return errors.New("the image isn't base64")
+			}
+			drawn = drawn || n > 0
+		} else if strings.TrimSpace(im.URL) != "" {
+			drawn = true
+		}
+	}
+	if !drawn {
+		return errors.New("the images API answered with no image")
+	}
+	return nil
+}
 
 // streams reports whether a request body asks for a stream.
 func streams(body []byte) bool {

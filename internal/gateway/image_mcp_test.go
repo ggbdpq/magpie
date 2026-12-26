@@ -163,6 +163,43 @@ func TestImageMCPDrawsAndServesTheImage(t *testing.T) {
 	}
 }
 
+// A client reading only the text needs to know it still has to save the
+// image, even if the model can already see it (#9736).
+func TestImageMCPDownloadReceipt(t *testing.T) {
+	fresh(t)
+	s := New()
+	type picture struct {
+		Data []byte `json:"b64_json"`
+	}
+	small, large := picture{pngBytes}, picture{make([]byte, imageMCPInline+1)}
+	for _, c := range []struct {
+		name         string
+		data         []picture
+		inline, over bool
+	}{
+		{"inline", []picture{small}, true, false},
+		{"URL only", []picture{large}, false, true},
+		{"mixed", []picture{small, large}, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &replyRecorder{}
+			if err := json.NewEncoder(&rec.body).Encode(map[string]any{"model": "art/m", "data": c.data}); err != nil {
+				t.Fatal(err)
+			}
+			text := toolResultText(s.imageMCPDrawn(rec, "", "http://127.0.0.1:3425", ""))
+			if !strings.Contains(text, "Nothing was saved to your project.") ||
+				!strings.Contains(text, "Download and save each image within one hour") {
+				t.Error("the receipt must tell the caller to download and save within one hour")
+			}
+			if len(urlsIn(text)) != len(c.data) || strings.Contains(text, "in this answer") ||
+				strings.Contains(text, "not a saved file") != c.inline ||
+				strings.Contains(text, "Images over 5 MB are only at their URL.") != c.over {
+				t.Error("the receipt must distinguish inline images from links")
+			}
+		})
+	}
+}
+
 // Off in Settings, the tools say so, and nothing is drawn.
 func TestImageMCPSaysWhenOff(t *testing.T) {
 	s, e := easeled(t)

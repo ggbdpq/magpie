@@ -376,8 +376,8 @@ func (s *Server) imageDraw(r *http.Request, raw json.RawMessage, base string) (*
 	return j, nil
 }
 
-// imageMCPDrawn is the tool result of the images API's answer: each image
-// in it and at its URL.
+// imageMCPDrawn gives each image a download URL and includes the smaller
+// ones in the answer as well.
 func (s *Server) imageMCPDrawn(rec *replyRecorder, key, base, tier string) map[string]any {
 	var out struct {
 		Model string `json:"model"`
@@ -447,13 +447,14 @@ func (s *Server) imageMCPDrawn(rec *replyRecorder, key, base, tier string) map[s
 		return toolResult(strings.Join(lost, "\n"), true)
 	}
 	var b strings.Builder
-	what := "The image is"
-	if len(urls) > 1 {
-		what = "The images are"
-	}
-	fmt.Fprintf(&b, "Generated with %s. %s in this answer and can be downloaded for an hour from (the link opens without a header, in a browser too, until it expires; whoever has it can open the image):\n", out.Model, what)
+	fmt.Fprintf(&b, "Generated with %s. Nothing was saved to your project. "+
+		"Download and save each image within one hour:\n", out.Model)
 	for _, u := range urls {
 		fmt.Fprintf(&b, "- %s\n", u)
+	}
+	b.WriteString("Each link opens without a header, even in a browser. Anyone with it can open the image until it expires.\n")
+	if len(content) > 0 {
+		b.WriteString("An inline image is not a saved file.\n")
 	}
 	b.WriteString(PixelsSaid(pixels, tier))
 	if len(content) < len(urls) {

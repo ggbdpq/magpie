@@ -219,7 +219,13 @@ func TestUnendedLeavesTheRest(t *testing.T) {
 		noOutput = `{"type":"response.completed","sequence_number":{n},"response":{"id":"resp_1","status":"completed"}}`
 		done     = `"id":"resp_1","status":"completed"`
 	)
+	first := strings.Replace(endedLines[1], "msg_1", "other", 1)
+	overlap := strings.Replace(endedLines[1], `"output_index":0`, `"output_index":1`, 1)
 	for name, lines := range map[string][]string{
+		"next place occupied":             {first, endedLines[8], endedLines[13], overlap},
+		"message without id":              {first, endedLines[8], strings.Replace(overlap, `"id":"msg_1",`, "", 1)},
+		"same id":                         {first, endedLines[8], strings.Replace(overlap, "msg_1", "fc_1", 1)},
+		"call already ended":              {first, endedLines[8], endedLines[12], overlap},
 		"well formed":                     endedLines,
 		"nothing after the calls":         open(`{"type":"response.in_progress","sequence_number":{n},"response":{"id":"resp_1"}}`),
 		"failed":                          open(as("response.failed", done, `"id":"resp_1","status":"failed"`)),
@@ -323,5 +329,58 @@ func BenchmarkUnendedLarge(b *testing.B) {
 				t.buf.free()
 			}
 		})
+	}
+}
+
+// #11544: the message takes the open call's place, then the vendor ends
+// the call one place on. Pi waits for its end where it was added.
+func TestRelayedCallKeepsItsPlace(t *testing.T) {
+	const thought = `{"type":"reasoning","id":"rs_1","summary":[]}`
+	message := func(i int) string { return strings.Replace(endedLines[i], `"output_index":0`, `"output_index":1`, 1) }
+	callEnd := func(i int) string { return strings.Replace(endedLines[i], `"output_index":1`, `"output_index":2`, 1) }
+	lines := []string{
+		endedLines[0],
+		`{"type":"response.output_item.added","sequence_number":{n},"output_index":0,"item":` + thought + `}`,
+		endedLines[8], endedLines[9], message(1), message(2), message(3),
+		endedLines[10], message(4), message(5), message(6),
+		`{"type":"response.output_item.done","sequence_number":{n},"output_index":0,"item":` + thought + `}`,
+		message(7), callEnd(11), callEnd(12),
+		`{"type":"response.completed","sequence_number":{n},"response":{"status":"completed","output":[` + thought + `,` + endedMessage + `,` + endedCall1 + `]}}`,
+	}
+	for i, l := range lines {
+		lines[i] = strings.Replace(l, "{n}", fmt.Sprint(i), 1)
+	}
+	fresh(t)
+	responsesCallsUpstream(t, lines)
+	code, body := post(t, "/v1/responses", `{"model":"up/gpt-5.5","stream":true,"input":"go","tools":[{"type":"function","name":"exec_command","parameters":{"type":"object"}}]}`)
+	if code != 200 {
+		t.Fatalf("%d: %s", code, body)
+	}
+	got := eventsIn(t, body)
+	if len(got) != len(lines) {
+		t.Fatalf("got %d events, want %d: %s", len(got), len(lines), body)
+	}
+	for i, ev := range got {
+		want := gjson.Parse(lines[i])
+		if ev["type"] != want.Get("type").Str {
+			t.Fatalf("event %d: %v", i, ev)
+		}
+		if !want.Get("output_index").Exists() {
+			continue
+		}
+		id := want.Get("item_id").Str
+		given := ev["item_id"]
+		if item, ok := ev["item"].(map[string]any); ok {
+			id = want.Get("item.id").Str
+			given = item["id"]
+		}
+		pos := map[string]string{"rs_1": "0", "fc_1": "1", "msg_1": "2"}[id]
+		if given != id || ev["output_index"] != json.Number(pos) {
+			t.Errorf("%s: got %v at %v, want %s at %s", ev["type"], given, ev["output_index"], id, pos)
+		}
+	}
+	last, _ := json.Marshal(got[len(got)-1])
+	if ids := gjson.GetBytes(last, "response.output.#.id").Raw; ids != `["rs_1","fc_1","msg_1"]` {
+		t.Errorf("completed output ids: %s", ids)
 	}
 }

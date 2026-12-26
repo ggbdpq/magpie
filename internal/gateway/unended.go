@@ -23,11 +23,10 @@ import (
 // object, a custom tool's input that the vendor said was done or listed in
 // response.completed. A reply that broke off, failed or ended incomplete
 // gets nothing: a call cut short must not look finished. A stream that
-// ends its items goes through as it came.
+// ends its items in their own places goes through as it came.
 //
-// Only what is open is kept, as the deltas wrote it: an item's end lets it
-// go, and response.completed's output, the whole reply again, is looked
-// into only when something is open.
+// An item's end lets its content go. Only the ids of a crossed call
+// and message (crossedItems) stay until the reply's end.
 //
 // A message or a call that is only in response.completed's output, none of
 // its kind in the stream, is given there as a real reply streams it
@@ -38,6 +37,7 @@ type unendedTidy struct {
 	gave int64       // the events put in: later sequence_numbers move on by it
 	// the stream had a message, a call: an item, or a delta of one
 	message, call bool
+	crossed       map[int64]crossedItems
 	used          []int64 // the output_index of each item it had
 	// listed and cut: the items given that only the last event had, and
 	// the calls there that weren't, as they aren't whole
@@ -220,6 +220,7 @@ func (t *unendedTidy) add(data []byte) {
 	it.keep(&it.said, inside(item.Get(it.key())))
 	for _, o := range t.open {
 		if o.at == it.at && (it.at >= 0 || o.id == it.id) {
+			t.cross(o, it)
 			o.clash, it.clash = true, true
 		}
 	}
@@ -499,9 +500,99 @@ func endedWhole(res gjson.Result) bool {
 	return !res.Get("error").IsObject() && !res.Get("incomplete_details").IsObject()
 }
 
-// numbered is ev with its sequence_number moved on past the events put in
-// before it; ev itself while there were none.
+// crossedItems is a message that took an open function call's index.
+// The call can finish one place on (#11544). Pi waits for it where it
+// was added, and idTidy would give its later deltas the message's id.
+// Only the two named items trade places. Neither gets a made-up end.
+type crossedItems struct {
+	call, callID, message string
+}
+
+// cross only the last place in a run of items and the free one after
+// it, and only when the ids say which is which.
+func (t *unendedTidy) cross(call, msg *openItem) {
+	at := call.at
+	if call.clash || call.typ != "function_call" || msg.typ != "message" ||
+		call.id == "" || call.callID == "" || msg.id == "" || call.id == msg.id ||
+		at < 0 || at != int64(len(t.used)-1) || slices.Contains(t.used, at+1) || t.crossed[at-1].call != "" {
+		return
+	}
+	for _, o := range t.open {
+		if o != call && (o.id == msg.id || o.id == call.id || o.callID == call.callID) {
+			return
+		}
+	}
+	if t.crossed == nil {
+		t.crossed = map[int64]crossedItems{}
+	}
+	t.crossed[at] = crossedItems{call: call.id, callID: call.callID, message: msg.id}
+	t.used = append(t.used, at+1)
+}
+
+func (t *unendedTidy) uncross(data []byte) []byte {
+	if !gjson.ValidBytes(data) {
+		return nil
+	}
+	e := gjson.Parse(bytesStr(data))
+	switch e.Get("type").Str {
+	case "response.completed", "response.incomplete", "response.failed":
+		items := e.Get("response.output").Array()
+		var out []byte
+		for at, p := range t.crossed {
+			if at+1 >= int64(len(items)) {
+				continue
+			}
+			m, c := items[at], items[at+1]
+			if m.Get("type").Str == "message" && m.Get("id").Str == p.message &&
+				c.Get("type").Str == "function_call" && c.Get("id").Str == p.call && c.Get("call_id").Str == p.callID &&
+				placedIn(data, m) && placedIn(data, c) && m.Index+len(m.Raw) < c.Index {
+				if out == nil {
+					out = slices.Clone(data)
+				}
+				n := m.Index + copy(out[m.Index:], c.Raw)
+				n += copy(out[n:], data[m.Index+len(m.Raw):c.Index])
+				copy(out[n:], m.Raw)
+			}
+		}
+		return out
+	}
+	at := e.Get("output_index")
+	if at.Type != gjson.Number || at.Int() < 0 || at.Raw != strconv.FormatInt(at.Int(), 10) {
+		return nil
+	}
+	n := at.Int()
+	id := e.Get("item_id").Str
+	item := e.Get("item")
+	if item.Exists() {
+		if id != "" && id != item.Get("id").Str {
+			return nil
+		}
+		id = item.Get("id").Str
+	}
+	if p, ok := t.crossed[n]; ok && id == p.message && (!item.Exists() || item.Get("type").Str == "message") {
+		n++
+	} else if p, ok := t.crossed[n-1]; ok && id == p.call {
+		if item.Exists() && (item.Get("type").Str != "function_call" || item.Get("call_id").Str != p.callID) {
+			return nil
+		}
+		if call := e.Get("call_id"); call.Exists() && call.Str != p.callID {
+			return nil
+		}
+		n--
+	} else {
+		return nil
+	}
+	return withTopValue(data, "output_index", strconv.AppendInt(nil, n, 10))
+}
+
+// numbered keeps each item in its own place and moves sequence_number
+// on past the events put in before it.
 func (t *unendedTidy) numbered(ev, data []byte) []byte {
+	if t.crossed != nil {
+		if moved := t.uncross(data); moved != nil {
+			ev, data = withData(ev, moved), moved
+		}
+	}
 	if t.gave == 0 {
 		return ev
 	}

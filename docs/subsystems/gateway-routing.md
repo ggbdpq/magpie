@@ -5625,6 +5625,15 @@ another's place: `seersRanked` puts those last, so the first being out
 means every one is. A request whose context ended (the agent canceled it)
 asks no other.
 
+When a later candidate in a group is known to see the image and hasn't
+turned one away, the first text-only member's positive first-token limit
+also bounds the group's wait for a description, even without streaming
+(#11599). The walk keeps its order: a current image not described in time
+passes over the text-only members, not the ones that see. The limit ends
+only this wait, not another request's for the same description
+(`TestGroupStopsWaitingForASlowDescription`,
+`TestGroupLeavesASlowDescriptionToTheOtherWaiter`).
+
 - The description's header names the model that described it (`seenBody`,
   `sight.by`).
 - The Routing row of a description asked in another's place carries

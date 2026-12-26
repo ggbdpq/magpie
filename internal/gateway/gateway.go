@@ -5036,10 +5036,25 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// groupUnknown is whether the member the images are first described
 	// for is counted text-only for knowing nothing of it (CallFor.Unknown)
 	groupUnknown := false
+	var groupAfter []candidate
+	var groupFirst int
 	if isGroup && provider.HeldSettings().Vision != "off" && hasImage(from, body) {
 		if see, ok := seeing(); ok {
 			seenGroup = sync.OnceValues(func() ([]byte, error) {
-				return s.seenBody(withDescribeFor(r.Context(), call.Agent, call.Model, sessionOf(r.Header), groupUnknown), from, body, see)
+				ctx := withDescribeFor(r.Context(), call.Agent, call.Model, sessionOf(r.Header), groupUnknown)
+				// A member still to come can take the image as it is. Give
+				// the description this member's first-token wait, even on
+				// a request that doesn't stream (#11599).
+				if groupFirst > 0 && someOf(groupAfter, func(c *candidate) bool {
+					e, ok := provider.ServedEntryOf(c.p.ID + "/" + c.model)
+					return ok && e.Images && !s.sightRefused(c.p.ID, c.model)
+				}) {
+					wait := time.Duration(groupFirst) * time.Second
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeoutCause(ctx, wait, sideTimedOut{"image description", wait})
+					defer cancel()
+				}
+				return s.seenBody(ctx, from, body, see)
 			})
 		}
 	}
@@ -6140,7 +6155,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		if isGroup {
 			in := c.imageInput()
 			if seenGroup != nil && s.blindTo(c.p.ID, c.model, in) {
-				groupUnknown = in == nil
+				groupUnknown, groupAfter, groupFirst = in == nil, cands[i+1:], firstToken
 				b, err := seenGroup()
 				if err != nil {
 					// only an image of the latest turn fails to be described
@@ -6151,7 +6166,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 						// back for: a member that sees may answer still
 						call.Error = err.Error()
 					}
-					if !last {
+					if !last && r.Context().Err() == nil {
 						skipped = append(skipped, c.label()+": "+call.Error)
 						continue
 					}

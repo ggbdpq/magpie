@@ -383,7 +383,7 @@ type sight struct {
 	// waiting is how many requests wait on it now, and stop ends the
 	// work of describing it: the last of them to go stops it (sightMu)
 	waiting int
-	stop    context.CancelFunc
+	stop    context.CancelCauseFunc
 }
 
 // sightKey is what a description is kept under: the image's own bytes,
@@ -489,7 +489,7 @@ func (s *Server) describeKeyed(ctx context.Context, model, src, key string) (tex
 			s.sightOrder = append(append(s.sightOrder[:i:i], s.sightOrder[i+1:]...), key)
 		}
 	} else {
-		work, stop := context.WithCancel(context.WithoutCancel(ctx))
+		work, stop := context.WithCancelCause(context.WithoutCancel(ctx))
 		_, persistent := dataURLBytes(src)
 		e = &sight{done: make(chan struct{}), stop: stop, persistent: persistent}
 		s.keepSightLocked(key, e)
@@ -528,7 +528,8 @@ func (s *Server) describeKeyed(ctx context.Context, model, src, key string) (tex
 				// next to send the image asks again
 				s.forgetSightLocked(key, e)
 				if e.stop != nil {
-					e.stop()
+					// A group's own wait expiring isn't its agent leaving.
+					e.stop(context.Cause(ctx))
 				}
 			}
 		}
@@ -569,7 +570,7 @@ func (s *Server) see(work context.Context, e *sight, model, src, key string) {
 	}
 	close(e.done)
 	s.sightMu.Unlock()
-	e.stop()
+	e.stop(nil)
 }
 
 // keepSightLocked keeps e under key, the most recently used, and lets

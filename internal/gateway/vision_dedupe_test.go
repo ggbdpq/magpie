@@ -315,3 +315,66 @@ func TestDescriptionSurvivesGatewayRestart(t *testing.T) {
 		t.Fatalf("the restored description/by wasn't sent to the text model: %v", got)
 	}
 }
+
+func slowGroupDescription(t *testing.T) (*Server, *gatedEye, *blindUp) {
+	t.Helper()
+	s, u := gateEyed(t)
+	next := &blindUp{name: "next", sees: true}
+	up := httptest.NewServer(next)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "next", Name: "Next", Chat: up.URL + "/v1", Key: "k", Models: []string{"look"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveLive("next", up.URL+"/v1", []catalog.Model{{ID: "look", Images: true, ImageInput: imageInputBool(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	st := settings.Load()
+	st.Vision = "probe/eye"
+	if err := settings.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{Name: "Mixed", Members: []string{"probe/text", "next/look"}, Routing: provider.Ordered, FirstToken: 1}); err != nil {
+		t.Fatal(err)
+	}
+	return s, u, next
+}
+
+// #11599: even on a non-streamed request, a slow description for a
+// text-only member must leave the next member time to see the image.
+func TestGroupStopsWaitingForASlowDescription(t *testing.T) {
+	s, u, next := slowGroupDescription(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	group := servedOn(s, ctx, "/v1/chat/completions", strings.Replace(pastedImage, "probe/text", "group/mixed", 1))
+	u.arrive(t, 1)
+	rec := recorded(t, group)
+	if got := next.sent(); rec.Code != 200 || !strings.Contains(rec.Body.String(), "from next") || len(got) != 1 || !strings.Contains(got[0], "aGVsbG8=") {
+		t.Fatalf("the next member did not answer with the original image: %d %s, sent %v", rec.Code, rec.Body.String(), got)
+	}
+	if !describedAll(5*time.Second) || len(u.sent("text")) != 0 {
+		t.Fatal("the description was not stopped")
+	}
+	if rs := routesOf(s, "probe/eye"); len(rs) != 1 || rs[0].Status != 499 || !strings.Contains(rs[0].Error, "magpie stopped waiting: its image description had no answer in 1s") {
+		t.Fatalf("the description's timeout was not magpie's: %+v", rs)
+	}
+}
+
+// The group's wait ends, not the work another request is waiting on.
+func TestGroupLeavesASlowDescriptionToTheOtherWaiter(t *testing.T) {
+	s, u, next := slowGroupDescription(t)
+	const path = "/v1/chat/completions"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	group := servedOn(s, ctx, path, strings.Replace(pastedImage, "probe/text", "group/mixed", 1))
+	u.arrive(t, 1)
+	other := servedOn(s, t.Context(), path, pastedImage)
+	rec := recorded(t, group)
+	u.open()
+	direct := recorded(t, other)
+	if rec.Code != 200 || len(next.sent()) != 1 {
+		t.Fatalf("the group did not move on: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := u.sent("text"); direct.Code != 200 || u.count() != 1 || len(got) != 1 || !strings.Contains(got[0], "HELLO") {
+		t.Fatalf("the other request: %d, descriptions %d, text member sent %v", direct.Code, u.count(), got)
+	}
+}

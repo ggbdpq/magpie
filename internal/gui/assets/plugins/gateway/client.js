@@ -1024,7 +1024,7 @@ function paceOffAt(h) {
   if (!(key && featuresOff.has("usage") || Array.isArray(quotas) && quotas.some(failed))) return "";
   const p = provById(h.provider), at = String(h.id || "").lastIndexOf("#");
   const cap = accountCapOf(p, !key ? h.user || h.who : at >= 0 ? h.id.slice(at + 1) : p?.keyList?.[0]?.id);
-  return cap ? t("Cap {n}%", { n: capNum(cap) }) : t("Caps by window");
+  return cap ? capLabel(cap) : t("Caps by window");
 }
 
 // capHeldSaid (the Routing page's too): why magpie's own 429 held one
@@ -1051,7 +1051,7 @@ function capHeldSaid(h, who) {
   lines.push(pill ? t("It goes on once time has caught up. To use it now, turn off Keep pace: Providers → the account's “{pill}”", { pill })
     : h.capPace ? t("It goes on once time has caught up. To use it now, turn off Keep pace: Providers → the account → click its “{window}” meter", v) : h.capOwn && h.capWindow
     ? t("To use it now, raise or lift the cap: Providers → the account → click its “{window}” meter", v)
-    : t("To use it now, raise or lift the cap: Providers → the account's “{pill}”", { pill: t("Cap {n}%", { n: capNum(cap) }) }));
+    : t("To use it now, raise or lift the cap: Providers → the account's “{pill}”", { pill: capLabel(cap) }));
   return { short, long: lines.join(" "), title: lines.join("\n") };
 }
 

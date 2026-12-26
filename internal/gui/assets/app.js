@@ -14465,11 +14465,13 @@ function capHeldNote(held, cap, several, direct, fallsBack) {
     + back + alone;
   return n;
 }
+// The meter and its label follow Used/Left. The menu still sets the share used.
+const capLabel = (n, mark) => t(quotaLeft ? "Cap at {n}% left" : mark ? "Usage cap {n}%" : "Cap {n}%", { n: capNum(quotaLeft ? 100 - n : n) });
 function capMark(track, w, cap) {
   if (!cap || !w.capped) return;
   const mk = el("span", "aq-cap");
   mk.style.left = (quotaLeft ? capNum(100 - cap) : cap) + "%";
-  mk.title = t("Usage cap {n}%", { n: capNum(cap) });
+  mk.title = capLabel(cap, true);
   track.classList.add("capped");
   track.append(mk);
 }
@@ -14510,15 +14512,15 @@ function windowCapMeter(m, p, user, w) {
   const b = spanBtn(el("span", m.className + " aq-set" + (own || amount || paced ? " own" : "")));
   b.append(...m.childNodes);
   if (amount) b.append(el("span", "aq-own", t("Cap {n}", { n: amountText(amount) })));
-  else if (own) b.append(el("span", "aq-own", own >= 100 ? t("No cap") : t("Cap {n}%", { n: own })));
+  else if (own) b.append(el("span", "aq-own", own >= 100 ? t("No cap") : capLabel(own)));
   if (paced) b.append(el("span", "aq-own aq-paced", t("Keep pace")));
   const reset = m.title || (w.resetsAt ? resetTip(new Date(w.resetsAt)) : "");
-  b.title = [reset, w.extra && (amount || own && own < 100) ? t("Once this account has spent {n} of its extra usage, magpie sends it nothing past its plan: it is used until its plan runs out, then rests until the plan renews. Click to change", { n: amount ? amountText(amount) : own + "%" })
+  b.title = tipLines(reset, w.extra && (amount || own && own < 100) ? t("Once this account has spent {n} of its extra usage, magpie sends it nothing past its plan: it is used until its plan runs out, then rests until the plan renews. Click to change", { n: amount ? amountText(amount) : own + "%" })
     : amount ? t("{window} has a cap of its own: magpie counts this account as used up once it has used {n} of {window}, until it renews. Click to change", { window: name, n: amountText(amount) })
     : own >= 100 ? t("No cap on {window}: it is used to 100%, whatever this account's cap. Click to change", { window: name })
     : own ? t("{window} has a cap of its own: magpie counts this account as used up once {window} is at {n}%, until it renews. Click to change", { window: name, n: own })
     : !paced && t("Click to give {window} a cap of its own, apart from this account's", { window: name }),
-    paced && t("{window} is kept to its pace: magpie stops using this account while more of it is used than its time gone by, and goes on once time has caught up. Its first 5% is always free to use. Click to change", { window: name })].filter(Boolean).join("\n");
+    paced && t("{window} is kept to its pace: magpie stops using this account while more of it is used than its time gone by, and goes on once time has caught up. Its first 5% is always free to use. Click to change", { window: name }));
   menuOpener(b);
   b.onclick = (e) => {
     e.stopPropagation();
@@ -14530,7 +14532,7 @@ function windowCapMeter(m, p, user, w) {
 function accountCapPill(p, user, cap, direct, forKey, claudeCode) {
   // with no cap of its own but some windows', it says so
   const byWindow = !cap && windowCapsOf(p, user) > 0;
-  const pill = el("button", "acap" + (cap || byWindow ? " set" : ""), cap ? t("Cap {n}%", { n: cap }) : byWindow ? t("Caps by window") : t("No cap"));
+  const pill = el("button", "acap" + (cap || byWindow ? " set" : ""), cap ? capLabel(cap) : byWindow ? t("Caps by window") : t("No cap"));
   pill.type = "button";
   pill.title = (cap ? t("Stops at {n}% of each usage window: once magpie reads a window at {n}% or past it, it counts this account as used up and sends it nothing more until the window renews. A turn already under way can still take it past {n}%, so the cap doesn't promise the rest is left. Click to change", { n: cap })
     : t("Used to 100% of its usage windows. Click to cap it at a share of each, so magpie goes on to the other accounts past it"))

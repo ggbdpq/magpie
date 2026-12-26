@@ -33,7 +33,7 @@ function serve(lang, posts, windows) {
     id: "antigravity", name: "Antigravity", icon: "antigravity-color", chat: "", responses: "", anthropic: "", catalog: "",
     models: [{ id: "gemini-3.1-pro-high", name: "Gemini 3.1 Pro (High)", on: true }], agents: [], fallback: [], headers: {}, keyList: [],
     account: { agent: "antigravity", agentName: "Antigravity", user: USER, plan: "Google AI Pro", logins: [{ user: USER, plan: "Google AI Pro", active: true, on: true }] },
-    accountCaps: { [USER]: 90 },
+    accountCaps: { [USER]: 99.9 },
   };
   const providers = { providers: [antigravity], presets: [], excluded: [], gateway: { running: true, window: true } };
   return async (route) => {
@@ -66,9 +66,9 @@ function serve(lang, posts, windows) {
 
 // the menu's head names the window: the pool's, or the family's
 const words = {
-  en: { week: "Cap for Gemini · 7 days", fam: "Cap for Gemini", left: "97.8% left", cap: "Cap 50%" },
-  zh: { week: "Gemini · 7 天的上限", fam: "Gemini的上限", left: "剩余 97.8%", cap: "上限 50%" },
-  "zh-TW": { week: null, fam: null, left: null, cap: "上限 50%" },
+  en: { week: "Cap for Gemini · 7 days", fam: "Cap for Gemini", left: "97.8% left", cap: (n) => `Cap at ${n}% left` },
+  zh: { week: "Gemini · 7 天的上限", fam: "Gemini的上限", left: "剩余 97.8%", cap: (n) => `剩余阈值 ${n}%` },
+  "zh-TW": { week: null, fam: null, left: null, cap: (n) => `剩餘門檻 ${n}%` },
   ja: { week: null, fam: null, left: null, cap: null },
   de: { week: null, fam: null, left: null, cap: null },
 };
@@ -123,8 +123,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await meters(page).count(), 4);
         const week = meters(page).nth(1);
         if (w.left) assert.match(await week.textContent(), new RegExp(w.left.replace(".", "\\.")));
-        // the account's 90% marks the pool's meters too
+        // On Left the pill and mark say what will be left, not the share set (#11057).
         assert.equal(await row(page).locator(".aq-cap").count(), 4);
+        const mark = week.locator(".aq-cap");
+        assert.equal(await mark.evaluate((m) => m.style.left), "0.1%");
+        if (w.cap) {
+          assert.equal(await row(page).locator(".acap").textContent(), w.cap(0.1));
+          assert.equal(await mark.getAttribute("title"), w.cap(0.1));
+        }
         await still(page, week);
         if (w.week) assert.equal(await menu(page).locator(".pm-head").textContent(), w.week);
         assert.equal(await page.locator("select").count(), 0, "no native select");
@@ -133,7 +139,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await posted(posts, n), { id: "antigravity", account: USER, window: "gemini · 7 days", cap: 50 });
         await row(page).locator(".aq-own").first().waitFor();
         assert.equal(await row(page).locator(".aq-own").count(), 1);
-        if (w.cap) assert.equal(await meters(page).nth(1).locator(".aq-own").textContent(), w.cap);
+        if (w.cap) assert.equal(await meters(page).nth(1).locator(".aq-own").textContent(), w.cap(50));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no page scroll sideways");
         assert.deepEqual(errors, []);
       });
@@ -150,6 +156,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual({ ...body, windows: [...body.windows].sort() }, { id: "antigravity", account: USER, window: body.window, windows: ["gemini 3.1 pro (high)", "gemini 3.1 pro (low)"], cap: 60 });
         await row(page).locator(".aq-own").first().waitFor();
         assert.equal(await row(page).locator(".aq-own").count(), 1);
+        if (w.cap) assert.equal(await gemini.locator(".aq-own").textContent(), w.cap(40));
         assert.deepEqual(errors, []);
       });
     }

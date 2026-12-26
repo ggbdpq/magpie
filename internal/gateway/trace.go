@@ -254,6 +254,7 @@ type RouteUsage struct {
 	ProviderKeyID string `json:"providerKeyId,omitempty"`
 	Provider      string `json:"provider"`
 	Model         string `json:"model"`
+	Served        string `json:"served,omitempty"`
 	Input         int    `json:"in"`
 	Output        int    `json:"out"`
 	CacheRead     int    `json:"cache_read,omitempty"`
@@ -278,8 +279,8 @@ type RouteUsage struct {
 // at at, the request's time: a tier whose rate changes on a date is priced
 // at its day's (catalog.TierTimes).
 func (u RouteUsage) PricingRecord(at time.Time) usage.Record {
-	return usage.Record{Time: at, Provider: u.Provider, ProviderKeyID: u.ProviderKeyID, Model: u.Model, Input: u.Input,
-		Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Reasoning: u.Reasoning,
+	return usage.Record{Time: at, Provider: u.Provider, ProviderKeyID: u.ProviderKeyID, Model: u.Model, Served: u.Served,
+		Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Reasoning: u.Reasoning,
 		TierSent: u.Tier, TierServed: u.TierServed}
 }
 
@@ -1451,6 +1452,15 @@ var traceGather = 250 * time.Millisecond
 // name, however dated, pinned or prefixed (usage.Swapped).
 func swapped(sent, served string) bool { return usage.Swapped(sent, served) }
 
+// routeServed leaves out a repeated model name. The ledger can price even
+// another spelling of the same model, so keep every different name.
+func routeServed(model, served string) string {
+	if served == model {
+		return ""
+	}
+	return served
+}
+
 // routeUsage retains only what pricing needs, without another copy of the
 // request's metadata. Unknown token counts have no price, including failures.
 // What the reply counted of earlier requests (Deferred) is priced as a tier
@@ -1459,22 +1469,25 @@ func swapped(sent, served string) bool { return usage.Swapped(sent, served) }
 // calls its advisor made at the vendor, under the advisor's model
 // (advisorRouteUsage, #6977).
 // routeUsage is a try's billable usage, the try having gone out at tier
-// and its reply having said it ran at served (Try.Tier, TierServed). An
+// and its reply having said it ran at tierServed (Try.Tier, TierServed). An
 // advisor's calls are rows of their own, at no tier, as in the ledger.
-func routeUsage(id, model, keyID string, u Usage, tier, served string) []RouteUsage {
+func routeUsage(id, model, keyID string, u Usage, tier, tierServed string) []RouteUsage {
 	// a plugin's estimate is told, never priced (Usage.real)
 	u = u.real()
 	out := advisorRouteUsage(id, keyID, u)
+	served := routeServed(model, u.Served)
 	if d := u.Deferred; d != nil && d.Input+d.Output+d.CacheRead+d.CacheWrite > 0 {
-		out = append(out, RouteUsage{Provider: id, ProviderKeyID: keyID, Model: model, Input: d.Input, Output: d.Output,
-			CacheRead: d.CacheRead, CacheWrite: d.CacheWrite, Reasoning: d.Reasoning, Tier: tier, TierServed: served})
+		out = append(out, RouteUsage{Provider: id, ProviderKeyID: keyID, Model: model, Served: served,
+			Input: d.Input, Output: d.Output,
+			CacheRead: d.CacheRead, CacheWrite: d.CacheWrite, Reasoning: d.Reasoning, Tier: tier, TierServed: tierServed})
 	}
 	if u.Input+u.Output == 0 {
 		return out
 	}
-	return append(out, RouteUsage{Provider: id, ProviderKeyID: keyID, Model: model, Input: u.Input, Output: u.Output,
+	return append(out, RouteUsage{Provider: id, ProviderKeyID: keyID, Model: model, Served: served,
+		Input: u.Input, Output: u.Output,
 		CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Reasoning: u.Reasoning,
-		CacheUnknown: u.cacheNotCounted(), Credits: u.Credits, Tier: tier, TierServed: served})
+		CacheUnknown: u.cacheNotCounted(), Credits: u.Credits, Tier: tier, TierServed: tierServed})
 }
 
 // traceCap is a cap as Weighed keeps it: its whole percent (Capped), and

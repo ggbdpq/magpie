@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/usage"
 )
@@ -366,6 +368,45 @@ func TestHistoryDropsADayWhole(t *testing.T) {
 	}
 	if want := []string{filepath.Base(newer)}; !slices.Equal(left, want) || len(got) > 0 {
 		t.Errorf("kept %v, days %+v, routes %v; want %v alone: the day dropped whole", left, days, got, want)
+	}
+}
+
+// A reply can name a priced model behind an unpriced relay name (#10449).
+// The advisor ran a different model, and the deferred tokens are billed with
+// the reply, as on the ledger.
+func TestRouteUsagePricesServedModel(t *testing.T) {
+	fresh(t)
+	if err := os.MkdirAll(filepath.Dir(catalog.CachePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prices := `{"deepseek":{"id":"deepseek","models":{"deepseek-v4.1-flash":` +
+		`{"id":"deepseek-v4.1-flash","cost":{"input":1,"output":4}}}}}`
+	if err := os.WriteFile(catalog.CachePath(), []byte(prices), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Reset()
+	t.Cleanup(catalog.Reset)
+	const model = "buddy:deepseek-v4.1-flash"
+	u := Usage{Served: "deepseek-v4.1-flash", Input: 3900, Output: 1000, Credits: ptr(4.3), Deferred: &Usage{Input: 1000},
+		advised: &advisedUse{model: "helper", calls: []advisorCall{{served: "other", use: Usage{Output: 7}}}}}
+	b, err := json.Marshal(routeUsage("relay", model, "", u, "priority", "default"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []RouteUsage
+	if err := json.Unmarshal(b, &rows); err != nil || len(rows) != 3 {
+		t.Fatalf("route usage %s: %v", b, err)
+	}
+	at := time.Now()
+	if a := rows[0].PricingRecord(at); a.Model != "helper" || a.Served != "other" || a.TierServed != "" {
+		t.Errorf("advisor priced as %q/%q at %q", a.Model, a.Served, a.TierServed)
+	}
+	if rows[2].Credits == nil || *rows[2].Credits != 4.3 {
+		t.Fatalf("lost the reply's credits: %s", b)
+	}
+	recs := []usage.Record{rows[1].PricingRecord(at), rows[2].PricingRecord(at)}
+	if got := usage.NewPricer()(recs); got.Unpriced != 0 || math.Abs(got.Cost-0.0089) > 1e-12 {
+		t.Errorf("Routing: %d unpriced, cost %.4f, want 0.0089: %s", got.Unpriced, got.Cost, b)
 	}
 }
 

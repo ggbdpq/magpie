@@ -305,7 +305,7 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 			} `json:"usage"`
 		}
 		_ = json.Unmarshal(b, &use)
-		used := Usage{Input: use.Usage.Input, Output: use.Usage.Output}
+		used := Usage{Input: use.Usage.Input, Output: use.Usage.Output, Served: use.Model}
 		errMsg, fail := "", ""
 		var rest *Rest
 		if status >= 300 {
@@ -331,7 +331,7 @@ func (s *Server) serveDecideTries(w http.ResponseWriter, r *http.Request, body [
 			servedCandidate(c, used.Input+used.Output)
 		}
 		call.Status, call.Error, call.Fallback = status, errMsg, strings.Join(skipped, "; ")
-		call.Usage = Usage{Input: use.Usage.Input, Output: use.Usage.Output, Served: use.Model}
+		call.Usage = used
 		appendUsage(r, usage.Record{RouteID: tr.ID, Time: start, Agent: who.agent, Via: who.via, Provider: c.p.ID, Host: c.p.Where(), Model: c.model, Requested: asked, Served: use.Model,
 			ProviderKeyID: keyID, ProviderKeyName: keyName, ProviderAccount: accountOf(c.p),
 			Input: use.Usage.Input, Output: use.Usage.Output, Millis: took, Status: status, Archive: call.archiveName()})

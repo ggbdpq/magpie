@@ -58,8 +58,8 @@ func appendAdvised(r *http.Request, rec usage.Record, u Usage) {
 func advisorRouteUsage(id, keyID string, u Usage) []RouteUsage {
 	var out []RouteUsage
 	for _, a := range advisorRows(usage.Record{Provider: id, ProviderKeyID: keyID}, u) {
-		out = append(out, RouteUsage{Provider: id, ProviderKeyID: a.ProviderKeyID, Model: a.Model, Input: a.Input, Output: a.Output,
-			CacheRead: a.CacheRead, CacheWrite: a.CacheWrite, Reasoning: a.Reasoning})
+		out = append(out, RouteUsage{Provider: id, ProviderKeyID: a.ProviderKeyID, Model: a.Model, Served: routeServed(a.Model, a.Served),
+			Input: a.Input, Output: a.Output, CacheRead: a.CacheRead, CacheWrite: a.CacheWrite, Reasoning: a.Reasoning})
 	}
 	return out
 }

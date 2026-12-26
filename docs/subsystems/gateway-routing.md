@@ -233,6 +233,11 @@ full price there). It is the key that sent the attempt, never the one
 selected when the page is read. History written before keeps the provider's
 price; no key is guessed for it. `TestRouteKeyCostsMatchRequestCSV` in
 [`routing_key_cost_test.go`](../../internal/gui/routing_key_cost_test.go).
+When the reply names a model different from the usage row's `model`, the
+row keeps that name as `served` for the same pricer (#10449).
+Deferred tokens go with that reply; an advisor keeps its own model. No
+model is inferred from the route's last try for rows without `served`
+(`TestRouteUsagePricesServedModel`).
 It keeps the service tier the attempt went out at and the one its reply
 named too (`tier`, `tierServed`, from the try), and `PricingRecord` takes the
 route's time, so a Fast or Ultrafast attempt is priced at its tier and a dated

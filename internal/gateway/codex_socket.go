@@ -618,6 +618,7 @@ func (t codexSocket) socket(req *http.Request, msg []byte, key string, shape *co
 	stopped := timer.Stop()
 	going := stop()
 	if err != nil {
+		timedOut := !stopped && ctx.Err() != nil
 		cancel()
 		if req.Context().Err() != nil {
 			return nil, req.Context().Err()
@@ -629,6 +630,9 @@ func (t codexSocket) socket(req *http.Request, msg []byte, key string, shape *co
 			// a relay that never answers the handshake costs a turn
 			// codexSocketDial each time it is asked
 			shunCodexSocket(u.Host, err.Error(), codexRelayShun)
+		case hs == nil && timedOut && errors.Is(err, context.Canceled):
+			// Our timer canceled the handshake before the host
+			// answered. Try the socket again next turn (#9569).
 		case hs == nil:
 			shunCodexSocket(u.Host, err.Error(), codexSocketShun)
 		case relay && (hs.StatusCode == http.StatusTooManyRequests || hs.StatusCode >= 500):

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -288,6 +289,43 @@ func TestCodexSocketRefusedGoesOverHTTP(t *testing.T) {
 	if posts, _ := f.counts(); posts != 2 || handshakes.Load() != 1 {
 		t.Fatalf("%d posts, %d handshakes; want 2 posts and one handshake", posts, handshakes.Load())
 	}
+}
+
+// #9569: our own handshake timer ran out before the host replied. The
+// turn still goes over HTTP, but the next may try the socket again.
+func TestCodexSocketDialTimeoutDoesNotShun(t *testing.T) {
+	socketOn(t)
+	synctest.Test(t, func(t *testing.T) {
+		const body = `{"model":"m1","stream":true,"input":"ping"}`
+		req, err := http.NewRequestWithContext(t.Context(), "POST", "http://direct.invalid/responses", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := codexSocket{next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Upgrade") != "" {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			got, err := io.ReadAll(r.Body)
+			r.Body.Close()
+			if err != nil || string(got) != body {
+				t.Fatalf("HTTP fallback body %q: %v", got, err)
+			}
+			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		})}
+		start := time.Now()
+		res, err := tr.overSocket(req, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if elapsed := time.Since(start); elapsed != codexSocketDial || res.StatusCode != 200 {
+			t.Fatalf("HTTP fallback after %s: %d", elapsed, res.StatusCode)
+		}
+		if _, why, ok := SocketFallback(req.URL.Host); ok {
+			t.Fatalf("our handshake timeout shunned the host: %s", why)
+		}
+	})
 }
 
 // An error the backend says on the socket before the reply is the status

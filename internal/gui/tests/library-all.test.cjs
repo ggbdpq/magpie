@@ -229,9 +229,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await t.test(lang + ": a skill's All gives it to every agent with a skills folder", async () => {
         const posts = [];
         const page = await open(lang, "skills", posts);
-        const r = row(page, "pdf");
-        await click(page, r.locator(".lib-ag.all"));
+        const r = row(page, "pdf"), all = r.locator(".lib-ag.all");
+        // #10660: only a full selection has a green mark, even under the pointer.
+        const marked = () => all.evaluate((c) => {
+          const dot = getComputedStyle(c, "::after");
+          const ink = document.createElement("span");
+          ink.style.color = getComputedStyle(c).getPropertyValue("--green");
+          return dot.content !== "none" && parseFloat(dot.width) > 0 && dot.backgroundColor === ink.style.color;
+        });
+        assert.equal(await all.getAttribute("aria-pressed"), "false");
+        assert.equal(await marked(), false, "one of four agents looks like all");
+        await click(page, all);
         await toast(page, words[lang].skill);
+        assert.equal(await all.getAttribute("aria-pressed"), "true");
+        assert.equal(await marked(), true, "All has no green mark with every agent selected");
         assert.deepEqual(posts.map((p) => [p.path, p.name, [...p.agents].sort()]), [["skills", "pdf", ["claude", "codex", "pi", "zcode"]]]);
         // the row's own click (open the SKILL.md) wasn't set off
         assert.equal(await page.locator("#modal").isHidden(), true);

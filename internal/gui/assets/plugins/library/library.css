@@ -1268,9 +1268,10 @@ input.lib-setname.lib-routername { width: min(220px, 100%); }
    rest, revealed on hover with fine pointers) and recessed inactive chips
    so active agents stand out at a glance without a wall of tiny boxes */
 .lib-groups .lib-row > .lib-agents > .lib-ag.all { background: transparent; border-color: transparent; outline-color: transparent; box-shadow: none; color: var(--muted); }
-.lib-groups .lib-row > .lib-agents > .lib-ag.all.on { background: var(--pill); color: var(--fg-2); }
+.lib-groups .lib-row > .lib-agents > .lib-ag.all.on { background: var(--green-soft); color: var(--fg-2); }
 .lib-groups .lib-row > .lib-agents > .lib-ag.all:hover { background: var(--pill); color: var(--fg); }
-.lib-groups .lib-row > .lib-agents > .lib-ag.all.on:hover { background: var(--pill-hover); color: var(--fg); }
+.lib-groups .lib-row > .lib-agents > .lib-ag.all.on:hover { background: var(--green-soft); color: var(--fg); }
+.lib-groups .lib-row > .lib-agents > .lib-ag.all.on::after { content: ""; position: absolute; top: 2px; right: 1px; width: 5px; height: 5px; border-radius: 50%; background: var(--green); }
 @media (hover: hover) and (pointer: fine) {
   .lib-groups .lib-vl > .row > .lib-agents > .lib-ag.all:not(.on) { opacity: 0; transition: opacity .14s ease, background .14s, color .14s; }
   .lib-groups .lib-vl > .row:is(:hover, :focus-within) > .lib-agents > .lib-ag.all:not(.on) { opacity: 1; }

@@ -168,7 +168,13 @@ window.pluginMarkdown = function markdown(src, { literal = false } = {}) {
     if (li) {
       para = null;
       const ordered = /\d/.test(li[1]);
-      if (!list || list.tagName !== (ordered ? "OL" : "UL")) { list = el(ordered ? "ol" : "ul"); root.append(list); }
+      if (!list || list.tagName !== (ordered ? "OL" : "UL")) {
+        list = el(ordered ? "ol" : "ul");
+        // A blank line or sub-rule bullet breaks the list in a shared rule.
+        // Markdown markers have up to nine digits and a delimiter (#11050).
+        if (literal && ordered && li[1].length <= 10) list.start = parseInt(li[1], 10);
+        root.append(list);
+      }
       const item = el("li");
       inline(li[2].replace(/^\[( |x)\]\s*/i, (s, x) => x.trim() ? "✓ " : "☐ "), item);
       list.append(item);

@@ -293,6 +293,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal(await page.locator(`${view} .lib-sublink`).count(), 0);
           assert.equal((await page.locator(`${view} .lib-subadd`).textContent()).trim(), "+ " + await tr("Sub-rule"));
 
+          // Link sub-rule keeps both the folder and file readable in the editor (#11050).
+          await page.locator(`${view} .lib-subadd`).click();
+          await nw.fill("指南/规范");
+          await page.locator(`${view} .lib-subnew-ok`).click();
+          await page.locator(`${view} .lib-subtab-child[data-sub="指南/规范.md"]`).waitFor();
+          await page.locator(`${view} .lib-subtab-main`).click();
+          const work = page.locator(`${view} textarea[data-lib="set:work"]`);
+          await work.click();
+          await work.press(caretEnd);
+          await page.locator(`${view} .lib-sublink`).click();
+          await page.locator(".proto-menu .pm-item").first().click();
+          assert.equal(await work.inputValue(), "Work rules.[规范](指南/规范.md)");
+
           // an agent's Preview: its file and the sub-rules beside it
           await page.locator(`${view} .lib-list .row:not(.lib-set)`).filter({ hasText: "Claude Code" }).first().click();
           await page.locator(`${view} .lib-instrprev`).click();

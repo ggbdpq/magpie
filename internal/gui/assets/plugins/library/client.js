@@ -4438,7 +4438,8 @@ magpie.plugin("library", (ctx) => {
     const a = from ? from.split("/").slice(0, -1) : [], b = to.split("/");
     let i = 0;
     while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
-    return [...a.slice(i).map(() => ".."), ...b.slice(i)].map(encodeURI).join("/");
+    // Keep letters and digits readable, as relTo does on a move (#11050).
+    return [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/").replace(/[^\p{L}\p{Nd}._/-]+/gu, encodeURI);
   }
   function toggleSubLock(x, s) {
     const next = !s.locked;

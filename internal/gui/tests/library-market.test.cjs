@@ -59,7 +59,7 @@ const pages = {
       version: 1,
       instructions: {
         name: "Reviewer",
-        text: "## Review\n- like a **peer**\n- keep <Button> as written",
+        text: "## Review\n- like a **peer**\n- keep <Button> as written\n\n1. One\n\n2. Two\n- [testing](guides/testing.md)\n\n3. Three\n- [style](style.md)\n\n4. Four",
         subs: [
           { name: "guides/testing.md", text: "## Testing\nRun `go test -race` and keep <Input> literal." },
           { name: "style.md", text: "Keep names short." },
@@ -441,8 +441,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await sheet.waitFor();
           await page.waitForFunction(() => document.querySelector("#modal .lib-mktmd"));
           // markdown drawn: a heading, a list, bold; what looks like HTML kept as words
-          assert.deepEqual(await sheet.locator(".lib-mktmd").evaluate((e) => [e.querySelector("h4")?.textContent, [...e.querySelectorAll("li")].map((l) => l.textContent), e.querySelector("li strong")?.textContent]),
+          assert.deepEqual(await sheet.locator(".lib-mktmd").evaluate((e) => [e.querySelector("h4")?.textContent, [...e.querySelector("ul").children].map((l) => l.textContent), e.querySelector("li strong")?.textContent]),
             ["Review", ["like a peer", "keep <Button> as written"], "peer"]);
+          // Blank lines and sub-rule bullets start new lists, not new numbering (#11050).
+          assert.deepEqual(await sheet.locator(".lib-mktmd ol").evaluateAll((lists) => lists.map((l) => l.start)), [1, 2, 3, 4]);
           // #10981: sub-rules appear beside Main rule in the market preview sheet
           const tabs = sheet.locator(".lib-mktsubs .lib-subtab");
           assert.equal(await tabs.count(), 3, "Main rule + 2 sub-rules in preview");

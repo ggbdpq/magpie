@@ -120,3 +120,35 @@ func TestCxTextPromptDecodesItsHead(t *testing.T) {
 		t.Fatalf("a plain prompt's title made %v allocations, want %v, its title's own", n, own)
 	}
 }
+
+// Without a thread name (as in WSL), the first prompt supplies the
+// title. The IDE puts its open files before the user's words (#5253).
+func TestCodexIDERequestTitle(t *testing.T) {
+	const active = "# Context from my IDE setup:\n\n## Active file: projects/README.md\n"
+	const tabs = "# Context from my IDE setup:\r\n\r\n## Open tabs:\r\n"
+	const request = "## My request for Codex:\n"
+	for _, c := range []struct{ name, text, want string }{
+		{"active", active + request + "更新\n文档", "更新 文档"},
+		{"long tabs", tabs + strings.Repeat("- a.go\r\n", 400) + "## My request:\r\nFix the build", "Fix the build"},
+		{"ordinary", "Discuss\n" + request + "an example", "Discuss ## My request for Codex: an example"},
+		{"no request", active, title(active)},
+		{"empty", active + request, title(active + request)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, err := json.Marshal(c.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range []string{
+				`{"type":"event_msg","payload":{"type":"user_message","message":` + string(q) + `}}`,
+				`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":` + string(q) + `}]}}`,
+			} {
+				var s state
+				codexLine(&s, []byte(line), true)
+				if s.Title != c.want {
+					t.Errorf("Codex fallback title = %q, want %q", s.Title, c.want)
+				}
+			}
+		})
+	}
+}

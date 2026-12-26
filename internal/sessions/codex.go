@@ -993,7 +993,7 @@ func cxTextPrompt(q []byte) string {
 		return whole()
 	}
 	t := strings.TrimLeftFunc(v, unicode.IsSpace)
-	p, cut := titleCut(t)
+	p, cut := titleCut(cxTitleText(t))
 	if !cut {
 		return whole() // the head doesn't hold the whole title
 	}
@@ -1089,12 +1089,36 @@ func hexVal(h byte) int {
 	return -1 << 20
 }
 
+// cxTitleText skips the IDE's file list only for its own two headings.
+// An empty result asks the head reader for more: the request may start
+// thousands of bytes into a list of open tabs.
+func cxTitleText(t string) string {
+	const ide = "# Context from my IDE setup:"
+	if !strings.HasPrefix(t, ide+"\n") && !strings.HasPrefix(t, ide+"\r\n") {
+		return t
+	}
+	for {
+		line, rest, ok := strings.Cut(t, "\n")
+		if !ok {
+			return ""
+		}
+		switch strings.TrimRight(line, " \t\r") {
+		case "## My request for Codex:", "## My request:":
+			return strings.TrimSpace(rest)
+		}
+		t = rest
+	}
+}
+
 // cxPrompt is the words of a prompt, or "" for what Codex put in itself
 // (the environment, AGENTS.md, instructions).
 func cxPrompt(text string) string {
 	t := strings.TrimSpace(text)
 	if t == "" || strings.HasPrefix(t, "<") || strings.HasPrefix(t, "# AGENTS.md") {
 		return ""
+	}
+	if request := cxTitleText(t); request != "" {
+		t = request
 	}
 	return title(t)
 }

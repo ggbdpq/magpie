@@ -225,10 +225,50 @@ func TestCarefulEveryAccountUnread(t *testing.T) {
 	if tried, _ := b.seen(); code != 429 || tried != "" {
 		t.Fatalf("%d tried %q: %s", code, tried, body)
 	}
-	for _, want := range []string{"rate_limit_error", "couldn't be read", "--careful off"} {
+	if strings.Contains(body, "usage cap reached") {
+		t.Errorf("no cap was reached: %s", body)
+	}
+	if calls := srv.Recent(); len(calls) == 0 {
+		t.Error("refusal not recorded")
+	} else if calls[0].Error != "every account's usage unread" {
+		t.Errorf("refusal recorded as %q", calls[0].Error)
+	}
+	for _, want := range []string{"rate_limit_error", "usage unknown", "couldn't be read", "--careful off"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q in %s", want, body)
 		}
+	}
+}
+
+// Two models of the same provider in a group: the refusal names each
+// unread account once, even when both are named alike (#6756). A known
+// cap alongside an unread account is still told.
+func TestCarefulGroupUnreadReasons(t *testing.T) {
+	b := carefulPool(t, 50, 10, true)
+	if err := provider.SetAccountCap("codex", "spare@example.com", 90); err != nil {
+		t.Fatal(err)
+	}
+	r := standInReads(t)
+	for _, u := range []string{"me@example.com", "spare@example.com"} {
+		if err := provider.SetAccountName("codex", u, "work"); err != nil {
+			t.Fatal(err)
+		}
+		r.set(u, time.Now(), true)
+	}
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"codex/gpt-5.5", "codex/gpt-5.4-mini"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := postTo(t, New(), "/v1/messages", `{"model":"group/g","max_tokens":20,"messages":[{"role":"user","content":"hi"}]}`)
+	if tried, _ := b.seen(); code != 429 || tried != "" || strings.Count(body, "(work) is held") != 2 {
+		t.Errorf("%d tried %q: %s", code, tried, body)
+	}
+
+	capUsage(t, map[string]float64{"me@example.com": 50, "spare@example.com": 95})
+	r.set("spare@example.com", time.Now(), false)
+	code, body = resetPost(t, New())
+	if tried, _ := b.seen(); code != 429 || tried != "" || !strings.Contains(body, "usage cap reached") ||
+		!strings.Contains(body, "past its 90% cap") || !strings.Contains(body, "couldn't be read") {
+		t.Errorf("mixed: %d tried %q: %s", code, tried, body)
 	}
 }
 

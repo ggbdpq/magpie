@@ -1423,8 +1423,12 @@ func cappedError(model string, ws []Weighed, now time.Time) (string, time.Time) 
 		}
 		return msg + "; and " + strings.Join(spends, "; ") + " (to use it, " + spendAdvice + ")", soonest
 	}
-	if unread(ws) {
-		return fmt.Sprintf("usage cap reached: every account that serves %q is held at the usage cap set on it in magpie, or held as its usage can't be told right now — %s. magpie reads it again at the next request and uses it once it is under its cap; %s, or turn off Check usage near the cap (Providers → the provider's accounts, or magpie provider pool <id> --careful off)", model, strings.Join(held, "; "), heldAdvice(ws)), soonest
+	if some, all := unread(ws); some {
+		what, why := "usage cap reached", "at the usage cap set on it in magpie, or held as its usage can't be told right now"
+		if all {
+			what, why = "usage unknown", "as its usage can't be told right now"
+		}
+		return fmt.Sprintf("%s: every account that serves %q is held %s — %s. magpie reads it again at the next request and uses it once it is under its cap; %s, or turn off Check usage near the cap (Providers → the provider's accounts, or magpie provider pool <id> --careful off)", what, model, why, strings.Join(held, "; "), heldAdvice(ws)), soonest
 	}
 	switch {
 	case !noCredits:
@@ -1477,9 +1481,19 @@ func heldUntil(ws []Weighed, window string) string {
 func heldReasons(ws []Weighed, now time.Time) ([]string, time.Time) {
 	var held []string
 	var soonest time.Time
+	seen := map[[3]string]bool{}
 	for _, w := range ws {
 		if w.Capped == 0 {
 			continue
+		}
+		// A group may name several models on one account. Tell the same
+		// unread reason once per account, not per model or display name (#6756).
+		if w.Unread != "" && w.Who != "" && w.CapBack == nil {
+			key := [3]string{w.Provider, w.Who, w.Unread}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 		}
 		capText := provider.FormatCap(w.capShare())
 		of := "a usage window"
@@ -1745,7 +1759,10 @@ func cappedRecord(ws []Weighed) string {
 		}
 		return "every key at its spend cap"
 	}
-	if unread(ws) {
+	if some, all := unread(ws); some {
+		if all {
+			return "every account's usage unread"
+		}
 		return "every account at its usage cap or its usage unread"
 	}
 	switch capped, noCredits := heldBy(ws); {
@@ -1783,15 +1800,17 @@ func capHeldOne(ws []Weighed) *Weighed {
 	return &w
 }
 
-// unread says whether one of ws is held as its usage can't be told
-// (carefulDoubt).
-func unread(ws []Weighed) bool {
+// unread says whether any of the accounts held, and whether all of
+// them, are held as their usage can't be told (carefulDoubt).
+func unread(ws []Weighed) (some, all bool) {
+	all = true
 	for _, w := range ws {
-		if w.Capped > 0 && w.Unread != "" {
-			return true
+		if w.Capped > 0 {
+			some = some || w.Unread != ""
+			all = all && w.Unread != ""
 		}
 	}
-	return false
+	return some, some && all
 }
 
 // creditsHeld are those of cs held only as they won't spend their

@@ -1300,8 +1300,9 @@ with them (`Parts.AgentFiles`). Back up by itself doesn't carry them.
   50.8 MB backup (about 68 MB of body) got 422 "Sorry, your input was too
   large to process" (Zhang-Wei, Discord), while a 19 MB file's Contents
   PUT (about 25 MB of body) went through; GitHub documents no request
-  size. So a backup over 16 MiB (`githubPart`) goes up in parts, in the
-  same one commit: `magpie.magpie-backup.parts/1`, `/2`, … beside it, and
+  size. On a slow uplink even a 10 MiB blob took over a minute and
+  got a 401 (#11410). Backups over 4 MiB (`githubPart`) go up in parts
+  in the same commit: `magpie.magpie-backup.parts/1`, `/2`, … beside it, and
   at the backup's own path a short list of them (`githubParts`: format
   `magpie-backup`, version 2, `split: github-parts`, the total size and
   each part's blob SHA and size). The list's blob SHA is the version, and
@@ -1311,7 +1312,8 @@ with them (`Parts.AgentFiles`). Back up by itself doesn't carry them.
   an error, never a backup put together wrong. A write removes the parts
   the list at the head named and the new backup doesn't use, in the same
   commit, so going back to one file leaves no part behind. Backups up to
-  16 MiB stay one file, as before.
+  4 MiB stay one file. The reader still accepts older parts up to 16 MiB
+  (`githubMaxPart`) and backups written as one file.
 - A blob's name is git's: `blob <size>\0` and the bytes, hashed in the
   repository's object format (`gitBlobSHA`). GitHub's create-repository
   form offers SHA-1 (the default) or SHA-256 (a preview, fixed when the
@@ -1364,7 +1366,7 @@ with them (`Parts.AgentFiles`). Back up by itself doesn't carry them.
   The initial write omits `branch` so GitHub creates its default branch; other
   conflicts and missing branches are not treated as an empty repository.
 - Large files and parts are downloaded by blob SHA, preserving the version
-  that was read. Sync files are limited to 64 MiB in all (four parts), the
+  that was read. Sync files are limited to 64 MiB in all (up to 16 parts), the
   bound the library's skill budget is sized for. Usage listing fails at the Contents
   API's 1,000-file limit rather than treating a truncated list as complete.
 - A stale SHA, a backup another commit changed, or a racing initial
@@ -1553,13 +1555,15 @@ node --test internal/gui/tests/github-sync.test.cjs internal/gui/tests/sync-comm
 `TestGitHubEmptyRepository` covers the first encrypted backup initializing an
 empty repository and an unchanged second sync. `TestGitHubEmptyRepositoryFailures`
 covers missing branches, unrelated ref conflicts and another computer winning
-the initial write. `TestGitHubLargeBackup` writes a 21 MB backup past a fixture whose Contents
+the initial write. `TestGitHubLargeBackup` writes a 4 MiB backup past a fixture whose Contents
 API refuses it, as one commit, and reads it back by blob SHA.
 `TestGitHubBranchMovedMeanwhile` covers a head that moved before the ref
 update, and `TestGitHubEmptyRepositoryLargeBackup` a large first backup.
 `TestGitHubSplitBackup` writes a 50.8 MB backup past a fixture that refuses
-a blob over 24 MiB, as four parts in one commit, reads it back byte for
-byte, then goes to two parts and back to one file with no part left.
+a blob over 24 MiB, as thirteen parts in one commit, reads it back byte
+for byte, then goes to five parts and back to one file with no part left.
+`TestGitHubSlowUplinkParts` limits each blob POST to a minute of bytes
+at 190 KB/s; `TestGitHubOldPartsStillRead` reads and replaces 16 MiB parts.
 `TestGitHubOneFileBackupStillReads` reads a 30 MB backup in one file and
 replaces it with parts; `TestGitHubPartsOlderMagpie` checks the list stops
 an older magpie as a newer magpie's backup; `TestGitHubPartsDamaged`,

@@ -16,7 +16,7 @@ import (
 
 // A sync is never given a time to end in: a backup of tens of MB to a
 // server on a slow line takes minutes (#657, 43 MB at 305 KB/s), and one
-// part of a GitHub backup may take as long to go up (#4576, 16 MiB of file
+// part of a GitHub backup may take as long to go up (#4576, then 16 MiB of file
 // as about 21 MB of base64 through a POST). What ends a request is a
 // server that stops: a GET or a PUT (S3's too, and GitHub's blob POSTs,
 // which haul those parts) fails once nothing has moved, either way, for
@@ -57,8 +57,7 @@ var moved = netproxy.Watch()
 
 // bigBody says whether the request hauls a body that a live but slow line
 // may take longer than the whole metaLimit to send: GitHub's blob POSTs
-// carry up to 16 MiB of file, about 21 MB of base64, where a flat 30 s
-// needs 550 KB/s and a line under it never gets a part through (#4576),
+// can take over 30 s even for one part on a slow uplink (#4576),
 // while the metadata requests (PROPFIND's query, the GitHub tree, commit
 // and ref JSON) stay kilobytes small — a good way under the 64 KiB that
 // takes a line under 2 KB/s the whole limit to send.

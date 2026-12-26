@@ -301,8 +301,7 @@ func TestMetadataRequestHasALimit(t *testing.T) {
 // slowGitHub is the least of GitHub's API a commit talks to, so a blob POST
 // can be eaten as slowly as a live line: chunk bytes every gap. GitHub is
 // the one backend whose uploads ride a method the watchdog used to see as
-// metadata: its blob POSTs haul up to 16 MiB of file each, about 21 MB of
-// base64 (#4576).
+// metadata: its blob POSTs carry whole backup parts as base64 (#4576).
 type slowGitHub struct {
 	chunk     int
 	gap       time.Duration

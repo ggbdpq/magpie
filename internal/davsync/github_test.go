@@ -50,6 +50,8 @@ type githubFixture struct {
 	// with 422 "Sorry, your input was too large to process" (Discord),
 	// and took a 19 MB file's Contents PUT (about 25 MB of body).
 	blobLimit int
+	// A slow uplink can send at most this many JSON bytes before a 401.
+	blobBodyLimit int64
 	// biggestBlob is the largest blob a POST sent.
 	biggestBlob int
 	// beforeRef runs, under the lock, before a ref update is judged: a
@@ -371,6 +373,10 @@ func (f *githubFixture) serveGit(w http.ResponseWriter, r *http.Request, base st
 		b, err := base64.StdEncoding.DecodeString(in.Content)
 		if err != nil || in.Encoding != "base64" {
 			fail(422, "Invalid blob")
+			return true
+		}
+		if f.blobBodyLimit > 0 && r.ContentLength > f.blobBodyLimit {
+			fail(401, "Bad credentials")
 			return true
 		}
 		if len(b) > f.blobLimit {
@@ -858,7 +864,6 @@ func TestGitHubPublicRepositoryRefused(t *testing.T) {
 // is read back by its blob SHA.
 func TestGitHubLargeBackup(t *testing.T) {
 	f := newGithubFixture(t)
-	f.contentsLimit = 10 << 20
 	g, err := newGitHub(githubConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -869,14 +874,14 @@ func TestGitHubLargeBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	large := make([]byte, 15<<20) // over the Contents API's, under githubPart
+	large := make([]byte, 4<<20) // over the Contents limit, exactly one part
 	for i := range large {
 		large[i] = byte(i*7919 + i>>11)
 	}
 	before := f.writes
 	v, err = g.put(ctx, large, v.ETag)
 	if err != nil {
-		t.Fatalf("a 15 MB backup: %v", err)
+		t.Fatalf("a 4 MiB backup: %v", err)
 	}
 	if v.ETag != githubSHA(large) || f.writes != before+1 {
 		t.Fatalf("one commit per update, versioned by the blob: %+v, commits %d", v, f.writes-before)
@@ -886,7 +891,7 @@ func TestGitHubLargeBackup(t *testing.T) {
 	}
 	b, got, err := g.get(ctx, version{})
 	if err != nil || got != v || !bytesEqual(b, large) {
-		t.Fatalf("reading the 15 MB backup back: size %d, %+v, %v", len(b), got, err)
+		t.Fatalf("reading the 4 MiB backup back: size %d, %+v, %v", len(b), got, err)
 	}
 	if !slices.Contains(f.requests, "GET /repos/alice/private/git/blobs/"+v.ETag) {
 		t.Fatal("a file over 1 MB must be downloaded by its blob SHA")

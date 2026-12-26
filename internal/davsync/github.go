@@ -60,14 +60,11 @@ func commitAs(c Config) (map[string]string, error) {
 	return map[string]string{"name": name, "email": email}, nil
 }
 
-// githubPart is the most of a backup one request sends. A blob goes up as
-// base64 in a JSON body, a third bigger than the file, and GitHub refuses a
-// body far under the 100 MB a blob can hold: a 50.8 MB backup (about 68 MB
-// of body) got 422 "Sorry, your input was too large to process" (Zhang-Wei,
-// Discord), while a 19 MB file's Contents PUT, about 25 MB of body, went
-// through. GitHub documents no request size, so a part stays under the
-// largest body seen accepted.
-const githubPart = 16 << 20
+// githubPart bounds each upload. On a slow uplink even a 10 MiB blob
+// took over a minute as base64 and got a 401 (#11410). At 190 KB/s a
+// 4 MiB part takes about 30 seconds. Older writers sent up to 16 MiB.
+const githubPart = 4 << 20
+const githubMaxPart = 16 << 20 // read old and new lists
 
 // githubSplit names a backup sent in parts. Its file at the backup's path
 // is a short list of the parts, each a blob in a folder beside it, all in
@@ -112,7 +109,7 @@ func parseParts(b []byte) (*githubParts, error) {
 	for _, p := range m.Parts {
 		// Every part is named in the repository's one object format: 40
 		// hex digits in a SHA-1 repository, 64 in a SHA-256 one.
-		if gitFormatOf(p.SHA) == "" || len(p.SHA) != len(m.Parts[0].SHA) || p.Size <= 0 || p.Size > githubPart {
+		if gitFormatOf(p.SHA) == "" || len(p.SHA) != len(m.Parts[0].SHA) || p.Size <= 0 || p.Size > githubMaxPart {
 			return nil, errors.New("the GitHub backup's list of parts is damaged")
 		}
 		total += p.Size

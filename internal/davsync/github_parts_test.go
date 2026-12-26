@@ -40,6 +40,60 @@ func (f *githubFixture) parts() int {
 	return n
 }
 
+// #11410: a blob POST that took over a minute got a 401. Bound its
+// base64 JSON body to what the reported uplink sends in a minute.
+func TestGitHubSlowUplinkParts(t *testing.T) {
+	for _, n := range []int{11 << 20, 15_537_232, 16 << 20, 17 << 20} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			f := newGithubFixture(t)
+			f.blobBodyLimit = 190_000 * 60
+			g, err := newGitHub(githubConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := filled(n, 11)
+			v, err := g.put(t.Context(), data, "")
+			if err != nil {
+				t.Fatalf("uploading %d bytes on a slow uplink: %v", n, err)
+			}
+			if f.writes != 1 || f.biggestBlob > 4<<20 {
+				t.Fatalf("commits %d, largest blob %d", f.writes, f.biggestBlob)
+			}
+			if b, got, err := g.get(t.Context(), version{}); err != nil || got != v || !bytesEqual(b, data) {
+				t.Fatalf("reading back %d bytes: size %d, %v", n, len(b), err)
+			}
+		})
+	}
+}
+
+// An older writer used 16 MiB parts. Read them and remove them when a
+// smaller backup replaces the list.
+func TestGitHubOldPartsStillRead(t *testing.T) {
+	f := newGithubFixture(t)
+	g, err := newGitHub(githubConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filled(17<<20, 12)
+	m := githubParts{Format: "magpie-backup", Version: 2, Split: githubSplit, Size: int64(len(data))}
+	for i, b := range [][]byte{data[:16<<20], data[16<<20:]} {
+		f.objects[partAt(i+1)] = b
+		m.Parts = append(m.Parts, githubPartRef{githubSHA(b), int64(len(b))})
+	}
+	f.objects[backupAt], err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.advance("main")
+	b, v, err := g.get(t.Context(), version{})
+	if err != nil || !bytesEqual(b, data) {
+		t.Fatalf("reading old parts: size %d, %v", len(b), err)
+	}
+	if _, err := g.put(t.Context(), []byte("small"), v.ETag); err != nil || f.parts() != 0 {
+		t.Fatalf("replacing old parts: %d left, %v", f.parts(), err)
+	}
+}
+
 // A backup too large for one blob request goes up in parts, in one commit,
 // and reads back whole (Zhang-Wei, Discord: a 50.8 MB backup, about 68 MB
 // of base64 in one POST /git/blobs, got 422 "Sorry, your input was too
@@ -63,8 +117,8 @@ func TestGitHubSplitBackup(t *testing.T) {
 		t.Fatalf("a 50.8 MB backup: %v", err)
 	}
 	list := f.objects[backupAt]
-	if f.writes != before+1 || v.ETag != githubSHA(list) || f.parts() != 4 {
-		t.Fatalf("one commit of four parts and their list, versioned by the list: commits %d, %+v, parts %d", f.writes-before, v, f.parts())
+	if f.writes != before+1 || v.ETag != githubSHA(list) || f.parts() != 13 {
+		t.Fatalf("one commit of thirteen parts and their list, versioned by the list: commits %d, %+v, parts %d", f.writes-before, v, f.parts())
 	}
 	if f.biggestBlob > githubPart {
 		t.Fatalf("a blob of %d bytes was sent in one request", f.biggestBlob)
@@ -87,8 +141,8 @@ func TestGitHubSplitBackup(t *testing.T) {
 	if v, err = g.put(ctx, mid, v.ETag); err != nil {
 		t.Fatal(err)
 	}
-	if f.writes != before+1 || f.parts() != 2 {
-		t.Fatalf("two parts left after one commit: commits %d, parts %d", f.writes-before, f.parts())
+	if f.writes != before+1 || f.parts() != 5 {
+		t.Fatalf("five parts left after one commit: commits %d, parts %d", f.writes-before, f.parts())
 	}
 	if b, _, err := g.get(ctx, version{}); err != nil || !bytesEqual(b, mid) {
 		t.Fatalf("reading the 20 MB backup back: size %d, %v", len(b), err)
@@ -125,7 +179,7 @@ func TestGitHubOneFileBackupStillReads(t *testing.T) {
 	}
 	big := filled(40<<20, 4)
 	v, err := g.put(ctx, big, githubSHA(f.objects[backupAt]))
-	if err != nil || f.parts() != 3 {
+	if err != nil || f.parts() != 10 {
 		t.Fatalf("parts over a backup in one file: %v, parts %d", err, f.parts())
 	}
 	if b, got, err := g.get(ctx, version{}); err != nil || got != v || !bytesEqual(b, big) {

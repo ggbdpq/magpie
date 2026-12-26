@@ -21,7 +21,6 @@ func TestGitHubSHA256Repository(t *testing.T) {
 	f := newGithubFixture(t)
 	f.sha256 = true
 	f.empty = true
-	f.contentsLimit = 10 << 20
 	g, err := newGitHub(githubConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -50,17 +49,17 @@ func TestGitHubSHA256Repository(t *testing.T) {
 		t.Fatalf("a version in the other format is another version: %v", err)
 	}
 
-	// Past the Contents API's limit, under one part.
-	large := filled(15<<20, 5)
+	// Past the Contents API's limit, exactly one part.
+	large := filled(4<<20, 5)
 	if v, err = g.put(ctx, large, v.ETag); err != nil {
-		t.Fatalf("a 15 MB backup: %v", err)
+		t.Fatalf("a 4 MiB backup: %v", err)
 	}
 	if b, got, err := g.get(ctx, version{}); err != nil || got != v || !bytesEqual(b, large) {
-		t.Fatalf("reading the 15 MB backup back: size %d, %v", len(b), err)
+		t.Fatalf("reading the 4 MiB backup back: size %d, %v", len(b), err)
 	}
 
 	// Past one part: the list names each part by its SHA-256 blob name.
-	big := filled(githubPart+(5<<20), 6)
+	big := filled(githubPart+1, 6)
 	before := f.writes
 	if v, err = g.put(ctx, big, v.ETag); err != nil {
 		t.Fatalf("a backup in parts: %v", err)

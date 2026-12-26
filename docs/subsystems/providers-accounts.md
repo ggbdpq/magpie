@@ -1182,6 +1182,12 @@ user quota groups still count their listed ids (#8661).
 
 ## Constraints and failure behavior
 
+At `api.venice.ai`, [`catalog.fetchPage`](../../internal/catalog/live.go)
+reads `model_spec.name` as the vendor's name when the row gives no
+top-level name or label (#11346, `TestFetchVeniceNames`). Fetch models
+can filter by that name; picking it still picks the id. An odd or missing
+spec leaves the usual name fallback in place.
+
 The vendor's model list can name `modalities` as an object (`input`/`output`
 or Ark's `input_modalities`/`output_modalities`) or as a flat string array
 (#7901). `catalog.fetchPage` reads the flat array as inputs only when no

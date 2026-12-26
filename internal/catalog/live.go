@@ -1281,6 +1281,8 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 	// last_id.
 	var out []Model
 	vercel, together, jina := VercelGateway(url), TogetherAPI(url), JinaAPI(url)
+	parsed, err := urlmemo.Parse(url)
+	venice := err == nil && strings.EqualFold(parsed.Hostname(), "api.venice.ai")
 	for i, r := range rows {
 		id := r.ID
 		if id == "" {
@@ -1437,6 +1439,16 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 			continue
 		}
 		name, plain := r.DisplayName, ""
+		// Venice gives the name in model_spec (#11346). Read it only
+		// as a name, never as the id; an odd value can't lose the list.
+		if venice && r.Name == "" && name == "" && r.Label == "" && i < len(raws) {
+			var row struct {
+				Spec struct{ Name string } `json:"model_spec"`
+			}
+			if json.Unmarshal(raws[i], &row) == nil {
+				r.Name = strings.TrimSpace(row.Spec.Name)
+			}
+		}
 		// OpenRouter's "Anthropic: Claude …" is a vendor-prefixed name;
 		// leave it to the catalog rather than changing every display name.
 		if name == "" && !strings.Contains(r.Name, ": ") {

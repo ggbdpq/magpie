@@ -241,6 +241,46 @@ func TestFetchCommandCodeNames(t *testing.T) {
 	}
 }
 
+// Venice's list puts its own names in model_spec (#11346). The form
+// filters by name or id, then picks the id, not the name.
+func TestFetchVeniceNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[
+		  {"id":"qwen-3-6-plus","context_length":1000000,"model_spec":{"name":"Qwen 3.6 Plus Orchid"}},
+		  {"id":"display","display_name":"Display","name":"Name","model_spec":{"name":"Nested"}},
+		  {"id":"named","name":"Name","model_spec":{"name":"Nested"}},
+		  {"id":"label","magpie_label":"Label","model_spec":{"name":"Nested"}},
+		  {"id":"absent"},
+		  {"id":"odd","model_spec":[]},
+		  {"id":"other","model_spec":{"name":123}},
+		  {"id":"blank","model_spec":{"name":" "}},
+		  {"model_spec":{"name":"Missing id"}},
+		  {"id":"qwen-3-8-27b","model_spec":{"name":"Qwen 3.8 27B"}}]}`))
+	}))
+	defer srv.Close()
+	old := http.DefaultClient.Transport
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	http.DefaultClient.Transport = toServer{srv}
+	for _, host := range []string{"api.venice.ai", "api.venice.ai.example"} {
+		ms, err := Fetch(context.Background(), "https://"+host+"/api/v1", "", false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"qwen-3-6-plus", "Display", "Name", "Label", "absent", "odd", "other", "blank", "qwen-3-8-27b"}
+		if host == "api.venice.ai" {
+			want[0], want[8] = "Qwen 3.6 Plus Orchid", "Qwen 3.8 27B"
+		}
+		if len(ms) != len(want) || ms[0].ID != "qwen-3-6-plus" || ms[0].Context != 1000000 {
+			t.Fatalf("%s: rows or model facts lost: %+v", host, ms)
+		}
+		for i, m := range ms {
+			if m.Name != want[i] {
+				t.Errorf("%s %s: name %q, want %q", host, m.ID, m.Name, want[i])
+			}
+		}
+	}
+}
+
 func TestFetchNamePrecedence(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"models":[

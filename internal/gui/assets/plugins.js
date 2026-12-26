@@ -1659,8 +1659,11 @@
     val.append(onoff, rm);
     r.append(val);
     r.onclick = (ev) => { if (!ev.target.closest("button, .pm-opts, .pm-chgs")) detail(l || (isGit(e.spec) ? { package: e.spec, name: shownName(e), icon: e.icon, npm: { version: e.version, repository: gitWeb(e.spec) } } : { package: pkg, name: shownName(e), icon: e.icon, npm: { version: e.latest } })); };
-    // the plugin check's tag when its package has warnings
-    chk((c) => c.rowTag(e.spec, mine, nm, r));
+    // Draw after the row joins its list but before the next paint:
+    // even an already loaded import can miss that frame (#11172).
+    const tag = (c) => c.rowTag(e.spec, mine, nm, r);
+    if (window.skillCheck) queueMicrotask(() => tag(window.skillCheck.packages));
+    else chk(tag);
     return r;
   }
 

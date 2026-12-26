@@ -52,6 +52,7 @@ function serve(lang, asked) {
     if (url.pathname === "/api/plugins/market") return json({ listings, state: state() });
     if (url.pathname === "/api/plugins/listings") return json({ listings });
     if (url.pathname === "/api/plugins") return json(state());
+    if (url.pathname === "/api/plugins/check") return json({ state: state(), plugins: [] });
     if (url.pathname === "/api/plugins/page") return json({ readme: "# " + url.searchParams.get("name"), updated: "2026-12-01T00:00:00Z" });
     if (url.pathname === "/api/plugins/scan") {
       const spec = url.searchParams.get("spec");
@@ -141,6 +142,59 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(asked.filter(([k]) => k === "add").map(([, b]) => ({ spec: b.spec, seen: b.seen || 0 })), [{ spec: "opencode-evil-auth", seen: 0 }, { spec: "opencode-evil-auth", seen: 1 }]);
         assert.deepEqual(errors, []);
       });
+    }
+  });
+
+  // #11172 (xisdumpling): hold the fresh scan over a paint. The previous
+  // warning and reminder stay together until that scan says otherwise.
+  test(engine + ": the installed plugin reminder stays through a refresh", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 900, height: 820 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(15000);
+    page.setDefaultNavigationTimeout(60000);
+    await page.route("**/*", serve("en", []));
+    await page.goto("http://magpie.test/?view=plugins");
+    const view = page.locator("#view-plugins");
+    await view.locator(".lib-tabs .opt", { hasText: "Installed" }).click();
+    const hint = view.locator(".lib-scanlisthint"), tag = view.locator(".pm-row .lib-scantag");
+    await hint.waitFor();
+    // Let the tab's own content-in (a 2px slide) finish before measuring.
+    await view.locator(".pm-body").evaluate((b) => Promise.allSettled(b.getAnimations().map((a) => a.finished)));
+    for (const warns of [false, true]) {
+      const watch = await view.evaluateHandle((v) => {
+        const frames = [];
+        let id;
+        function read() {
+          frames.push({
+            list: v.querySelector(".pm-list").getBoundingClientRect().top,
+            foot: v.querySelector(".pm-foot").getBoundingClientRect().top,
+            reminders: v.querySelectorAll(".lib-scanlisthint").length,
+            tags: v.querySelectorAll(".pm-row .lib-scantag").length,
+          });
+          id = requestAnimationFrame(read);
+        }
+        read();
+        return () => { cancelAnimationFrame(id); return frames; };
+      });
+      let release;
+      const hold = new Promise((resolve) => { release = resolve; });
+      const scan = "**/api/plugins/scan";
+      await page.route(scan, async (r) => {
+        await hold;
+        return warns ? r.fallback() : r.fulfill({ json: {} });
+      }, { times: 1 });
+      const requested = page.waitForRequest(scan);
+      await view.locator(".pm-bar .pm-check").click();
+      await requested;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const [before, ...pending] = await watch.evaluate((stop) => stop());
+      release();
+      assert(pending.length > 0);
+      for (const frame of pending) assert.deepEqual(frame, before, "the list and Bun line moved during the scan");
+      const state = warns ? "visible" : "detached";
+      await tag.waitFor({ state });
+      await hint.waitFor({ state });
     }
   });
 }

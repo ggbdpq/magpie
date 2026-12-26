@@ -165,14 +165,23 @@
 
   // a row's tag, when what it stands for has warnings
   function tagRow(from, key, name, nm, title, open) {
+    const row = typeof open !== "function" && open;
     let b = null;
     return from.soon(key, (m) => {
       const x = m[name];
       const fs = (x?.warns && Array.isArray(x.kinds) ? x.kinds : []).map((kind) => ({ kind }));
       if (b ? fs.length && b.title === title(fs) : nm.querySelector(".lib-scantag")) return b;
-      const next = fs.length ? opener(tagText(fs), "lib-scanrow", title(fs), open) : null;
+      const next = fs.length ? opener(tagText(fs), "lib-scanrow", title(fs), row ? () => row.click() : open) : null;
       if (b) b.replaceWith(...[next].filter(Boolean));
       else if (next) nm.append(next);
+      // Installed passes the row to open. Draw its list's reminder with
+      // the tag, even on the first draw from the previous scan (#11172).
+      if (row && (b || next)) {
+        const ls = nm.closest(".list"), prev = ls?.previousElementSibling;
+        if (prev?.matches(".lib-scanlisthint")) {
+          if (!next && !ls.querySelector(".lib-scantag")) prev.remove();
+        } else if (next) ls?.before(hint(tagHintText(), "lib-scanlisthint"));
+      }
       return (b = next);
     });
   }
@@ -237,16 +246,7 @@
   function kind(route, param, title = tagTitle) {
     const from = answers(route);
     return {
-      // a row: a tag when it has warnings. open is what the tag does, or
-      // the row the tag opens as a click on it would, with the reminder
-      // over its list once (the Plugins page's, which has no listHint)
-      rowTag(name, key, nm, open) {
-        const row = typeof open !== "function" && open;
-        tagRow(from, key, name, nm, title, row ? () => row.click() : open).then((b) => {
-          const ls = b && row && nm.closest(".list");
-          if (ls && !ls.previousElementSibling?.matches(".lib-scanlisthint")) ls.before(hint(tagHintText(), "lib-scanlisthint"));
-        });
-      },
+      rowTag: (name, key, nm, open) => tagRow(from, key, name, nm, title, open),
       // one row that stands for several: a tag when any of names warns,
       // with their kinds. open gets the ones that warn; without it the tag
       // only says so, and a click on it is the row's (a folded list's)

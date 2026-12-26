@@ -181,6 +181,32 @@ func TestStructuredOutputCrossesEveryAPI(t *testing.T) {
 	}
 }
 
+// A Chat client's verbosity belongs in Responses' text, alongside any
+// format. Without it Codex supplied its default instead (#11649, arkii).
+func TestChatVerbosityReachesCodex(t *testing.T) {
+	f := &fake{t: t, ctype: "none", reply: effortReply}
+	effortCodexAccount(t, f)
+	const chat = `{"model":"codex/gpt-6-luna","stream":true,"messages":[{"role":"user","content":"Reply in JSON."}],`
+	for _, tc := range []struct{ fields, want string }{
+		{`"verbosity":"low"`, `{"verbosity":"low"}`},
+		{`"verbosity":"high","response_format":{"type":"json_object"}`, `{"verbosity":"high","format":{"type":"json_object"}}`},
+		{`"verbosity":null,"response_format":{"type":"json_object"}`, `{"format":{"type":"json_object"}}`},
+		{`"verbosity":false`, `{"verbosity":"medium"}`},
+	} {
+		code, reply := post(t, "/v1/chat/completions", chat+tc.fields+"}")
+		if code != 200 || !strings.Contains(reply, "pong") {
+			t.Fatalf("%s: status %d: %s", tc.fields, code, reply)
+		}
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(f.got, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if sent["verbosity"] != nil || !sameFormat(t, string(sent["text"]), tc.want) {
+			t.Errorf("%s: Codex got text = %s, want %s", tc.fields, sent["text"], tc.want)
+		}
+	}
+}
+
 // A Responses client's verbosity goes on beside its format to a Responses
 // upstream, the format said once.
 func TestResponsesTextKeepsVerbosityBesideFormat(t *testing.T) {

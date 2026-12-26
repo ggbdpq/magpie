@@ -96,6 +96,7 @@ type cRequest struct {
 	ServiceTier       string          `json:"service_tier,omitempty"`
 	PromptCacheKey    string          `json:"prompt_cache_key,omitempty"`
 	ResponseFormat    json.RawMessage `json:"response_format,omitempty"`
+	Verbosity         json.RawMessage `json:"verbosity,omitempty"`
 	// not a Chat field: OpenCode merges a model's options into its body
 	// whichever API it speaks, and a Codex model it asks on Chat is asked
 	// on Responses (Request.AccessPrograms)
@@ -164,6 +165,13 @@ func readChat(body []byte, facts bool) (*Request, error) {
 	r := &Request{Model: c.Model, MaxTokens: c.MaxCompletionTokens, Temp: c.Temperature, TopP: c.TopP,
 		Stream: c.Stream, Effort: chatEffort(&c), Parallel: c.ParallelToolCalls, Fast: c.ServiceTier == "priority" || c.ServiceTier == "ultrafast", Ultrafast: c.ServiceTier == "ultrafast", Tier: c.ServiceTier,
 		CacheKey: c.PromptCacheKey, Format: openAIFormat(c.ResponseFormat), AccessPrograms: keep(c.AccessPrograms)}
+	// Responses takes a Chat caller's verbosity in text, beside the
+	// format buildResponses adds. Ignore non-strings as before (#11649).
+	if !facts && len(c.Verbosity) != 0 {
+		if v, ok := unquoteJSON(c.Verbosity); ok && strings.TrimSpace(v) != "" {
+			r.Text = json.RawMessage(`{"verbosity":` + string(c.Verbosity) + `}`)
+		}
+	}
 	// Only an opt-in on the client's stream, before a whole reply may
 	// itself be asked streamed. Leave tool_choice in charge of the mode.
 	if c.Stream && (len(c.ToolConfig) > 0 || len(c.ExtraBody) > 0) {

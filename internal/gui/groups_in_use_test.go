@@ -146,3 +146,45 @@ func TestSettingsStateNamesPicksMissing(t *testing.T) {
 		t.Errorf("missing with an image model gone: %v", got)
 	}
 }
+
+// #3438: the page needs the names as data, not split out of an English
+// sentence. A group can be a member of another or classify for it.
+func TestGroupsDeleteReference(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := provider.Save(provider.Provider{ID: "a", Name: "A", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m"}}); err != nil {
+		t.Fatal(err)
+	}
+	const name = "Free is in A, B"
+	for _, g := range []provider.Group{
+		{Name: "Inner", Members: []string{"a/m"}},
+		{Name: "Judge", Members: []string{"a/m"}},
+		{ID: "outer", Name: name, Members: []string{"group/inner"}, Effort: provider.EffortAuto, Classifier: "group/judge"},
+	} {
+		if err := provider.SaveGroup(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := http.NewServeMux()
+	groupRoutes(mux)
+	for id, msg := range map[string]string{"inner": "inner is in Free is in A, B: take it out first", "judge": "judge is Free is in A, B's classifier: choose another first"} {
+		for _, body := range []string{`{"id":"` + id + `"}`, `{"ids":["` + id + `"]}`} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/groups/delete", strings.NewReader(body)))
+			var out struct{ Error, Why string }
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 400 || out.Error != msg {
+				t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+			}
+			var why struct {
+				ID         string
+				In         []string
+				Classifier bool
+			}
+			if json.Unmarshal([]byte(out.Why), &why) != nil || why.ID != id || !slices.Equal(why.In, []string{name}) || why.Classifier != (id == "judge") {
+				t.Errorf("%s: missing group reference in why: %q", body, out.Why)
+			}
+		}
+	}
+}

@@ -44,7 +44,7 @@ function serve(lang, posts, why) {
     if (url.pathname === "/api/groups/delete") {
       const body = JSON.parse(r.request().postData() || "{}");
       posts.push(["delete", body]);
-      if (why && posts.length === 1) return r.fulfill({ status: 400, json: { error: "Two is used by Image recognition", why: JSON.stringify(why) } });
+      if (why && posts.length === 1) return r.fulfill({ status: 400, json: { error: why.in ? "two is in " + why.in.join(", ") + ": take it out first" : "Two is used by Image recognition", why: JSON.stringify(why) } });
       list = list.filter((g) => g.id !== body.id);
       return json({ ...groups(), moved: why ? [{ agent: "Codex", field: "model", from: "group/two", to: "a/m" }] : [] });
     }
@@ -144,4 +144,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(posts.length, 2);
     });
   }
+}
+
+// #3438: the group holding this one can have a comma or "is in" in its
+// name. Say where to take it out, beside Remove, not only in the footer.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine} zh: a nested group says why it stays beside Remove`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await (await browser.newContext({ viewport: { width: 420, height: 900 }, reducedMotion: "reduce" })).newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const posts = [];
+    await page.route("**/*", serve("zh", posts, { id: "two", in: ["Free is in A, B", "另一个组"] }));
+    await page.goto("http://magpie.test/?view=groups");
+    await page.locator(".rt-group[data-id=two] .main").click();
+    const bar = page.locator(".rt-gedit > .bar");
+    await bar.locator("button.danger").click();
+    await page.getByRole("alertdialog").locator("button").last().click();
+    await page.waitForFunction(() => document.querySelector(".rt-gedit > .bar [role=alert], #status.err"));
+    const line = bar.getByRole("alert");
+    assert.equal(await line.count(), 1, "the refusal is beside Remove");
+    assert.match(await line.innerText(), /Two.*Free is in A, B、另一个组.*请先.*移除/);
+    assert.ok(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth + 1));
+    assert.deepEqual(posts, [["delete", { id: "two" }]]);
+  });
 }

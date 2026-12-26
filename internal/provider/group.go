@@ -3417,6 +3417,21 @@ func memberGroupsIn(entries []Entry) map[string][]string {
 	return out
 }
 
+// GroupReference says which groups still use ID, as a member or as
+// their classifier. A name may itself contain a comma or "is in" (#3438).
+type GroupReference struct {
+	ID         string   `json:"id"`
+	In         []string `json:"in"`
+	Classifier bool     `json:"classifier,omitempty"`
+}
+
+func (e *GroupReference) Error() string {
+	if e.Classifier {
+		return fmt.Sprintf("%s is %s's classifier: choose another first", e.ID, strings.Join(e.In, ", "))
+	}
+	return fmt.Sprintf("%s is in %s: take it out first", e.ID, strings.Join(e.In, ", "))
+}
+
 // DeleteGroup removes a group of the user's; one magpie found is hidden,
 // to come back with ShowGroup. A group another has in it, or classifies
 // with, stays until it is taken out of that one, and one a job is on until
@@ -3439,11 +3454,11 @@ func deleteGroup(id string) error {
 		for _, g := range in {
 			names = append(names, g.Name)
 		}
-		return fmt.Errorf("%s is in %s: take it out first", id, strings.Join(names, ", "))
+		return &GroupReference{ID: id, In: names}
 	}
 	for _, g := range groupsIn(providerEntries()) {
 		if !g.Hidden && g.ClassifiesWith(GroupPrefix+id) {
-			return fmt.Errorf("%s is %s's classifier: choose another first", id, g.Name)
+			return &GroupReference{ID: id, In: []string{g.Name}, Classifier: true}
 		}
 	}
 	found := false
@@ -3520,10 +3535,10 @@ func DeleteGroups(ids []string) error {
 		}
 		for _, id := range left {
 			if slices.Contains(g.Members, GroupPrefix+id) {
-				return fmt.Errorf("%s is in %s: take it out first", id, g.Name)
+				return &GroupReference{ID: id, In: []string{g.Name}}
 			}
 			if g.ClassifiesWith(GroupPrefix + id) {
-				return fmt.Errorf("%s is %s's classifier: choose another first", id, g.Name)
+				return &GroupReference{ID: id, In: []string{g.Name}, Classifier: true}
 			}
 		}
 	}

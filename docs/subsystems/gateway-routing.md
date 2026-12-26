@@ -29,6 +29,12 @@ select-all Remove) also turns found groups off (`SetAutoGroups(false)`,
 xwang_sh on X), so a model a provider lists later brings no new one; the
 removed records stay and turning them on again restores the groups as they were.
 
+A group another uses as a member or classifier isn't removed (#3438).
+On a refused removal, `groups/delete` keeps the original error and sends
+[`GroupReference`](../../internal/provider/group.go) in `why` as a JSON
+object string, distinct from the array for settings. The Routing page
+names the holding groups beside Remove or on the card whose menu asked.
+
 A group a setting is on isn't removed (QingLong-C, #11568): the removal says
 where it is used, by the names those rows have, and none of several goes
 while one of them is (`GroupInUse` in

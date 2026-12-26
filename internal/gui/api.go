@@ -5324,6 +5324,13 @@ func fail(rw http.ResponseWriter, err error) {
 		b, _ := json.Marshal(inUse.Groups)
 		out["why"] = string(b)
 	}
+	// A reference from another group is an object, not the array of
+	// settings above. Older windows still show the original error.
+	var ref *provider.GroupReference
+	if errors.As(err, &ref) {
+		b, _ := json.Marshal(ref)
+		out["why"] = string(b)
+	}
 	var unavailable *agent.RuntimeUnavailableError
 	if errors.As(err, &unavailable) {
 		out["code"] = "runtime_unavailable"

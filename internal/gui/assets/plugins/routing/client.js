@@ -9453,9 +9453,28 @@ function routingPage(part) {
   const inUse = (e) => e.why?.[0] !== "[" ? e.message : JSON.parse(e.why).map((g) =>
     t("{name} is used by {places}: pick another model there first", { name: g.name,
       places: g.places.map((p) => (p.agent ? p.agent + " " : "") + t(p.label)).join(t(", ")) })).join("\n");
-  async function groupAction(action, body, ok, { keepEdit = false } = {}) {
+  // Another group still holds this one (#3438). Say where beside
+  // Remove, or on the card whose menu asked. Names aren't delimiters.
+  function clearGroupError(where) {
+    where.querySelector(".rt-remove-why")?.remove();
+    where.classList.remove("rt-refused");
+  }
+  function groupError(e, where) {
+    if (!where || e.why?.[0] !== "{") return status(inUse(e), "err");
+    const { id, in: parents, classifier } = JSON.parse(e.why);
+    const vars = { name: groups?.groups.find((g) => g.id === id)?.name || id, groups: parents.join(t(", ")) };
+    const msg = classifier ? t("{name} classifies for {groups}: choose another classifier there first", vars)
+      : t("{name} is a member of {groups}: remove it there first", vars);
+    if (!where?.isConnected) return status(msg, "err");
+    const why = el("div", "rt-remove-why", msg);
+    why.setAttribute("role", "alert");
+    where.classList.add("rt-refused");
+    where.append(why);
+  }
+  async function groupAction(action, body, ok, { keepEdit = false, where } = {}) {
     if (action === "delete" && !await confirmRemoval(groups?.groups.find((g) => g.id === body.id)?.name || body.id,
       "This routing group will no longer be available to agents.")) return;
+    if (where) clearGroupError(where);
     const editBefore = gEdit;
     // an editor or Smart create's box folding into the row it saved
     const folds = action === "save" && !keepEdit && ((!!gEdit && (gEdit.id || "") === (body.from || "")) || !!gSmart?.saving);
@@ -9485,7 +9504,7 @@ function routingPage(part) {
       }
       if (ok) saidMoved(ok, groups.moved || []);
       load(); // the gateway's model list, the agents' pickers
-    } catch (e) { status(inUse(e), "err"); }
+    } catch (e) { groupError(e, where); }
   }
   // a member may be a model at an effort of its own, "provider/model:low" —
   // unless the whole is a model's own id (a :free, a :7b); see
@@ -13828,6 +13847,7 @@ function routingPage(part) {
     done.type = "button";
     done.onclick = () => { gSel = null; renderGroups(); };
     const sync = () => {
+      clearGroupError(bar);
       const k = gSel.size;
       all.checked = k > 0 && k === shown.length;
       all.indeterminate = k > 0 && k < shown.length;
@@ -13846,6 +13866,7 @@ function routingPage(part) {
       if (!gSel.size) return;
       const ids = shown.map((g) => g.id).filter((id) => gSel.has(id));
       if (!await confirmRemoval(shown.filter((g) => ids.includes(g.id)).map((g) => g.name).join(t(", ")), "These routing groups will no longer be available to agents.")) return;
+      clearGroupError(bar);
       rm.disabled = true;
       try {
         groups = groupsFrom(await api("groups/delete", { ids }));
@@ -13854,8 +13875,8 @@ function routingPage(part) {
         saidMoved(ids.length === 1 ? t("{name} removed", { name: ids[0] }) : t("{n} groups removed", { n: ids.length }), groups.moved || []);
         load(); // the gateway's model list, the agents' pickers
       } catch (e) {
-        sync();
-        status(inUse(e), "err");
+        if (bar.isConnected) sync();
+        groupError(e, bar);
       }
     };
     bar.append(all, n, el("span", "grow"), rm, done);
@@ -14326,7 +14347,7 @@ function routingPage(part) {
         run: () => shareSheet(g) },
       // the card's own Remove, with its own question first (jimlee0824v2 on X)
       { name: "Remove", icon: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4", sep: true,
-        run: () => groupAction("delete", { id: g.id }, t("{name} removed", { name: g.name }), { keepEdit: true }) },
+        run: () => groupAction("delete", { id: g.id }, t("{name} removed", { name: g.name }), { keepEdit: true, where: anchor.closest(".rt-group")?.querySelector(".main") }) },
     ], at);
   }
   // nextTo: where a group moved one up (-1) or down goes, among them all:
@@ -16833,7 +16854,7 @@ function routingPage(part) {
     const bar = el("div", "bar view-foot");
     if (g) {
       const del = el("button", "text danger", t("Remove"));
-      del.onclick = () => groupAction("delete", { id: g.id }, t("{name} removed", { name: g.name }));
+      del.onclick = () => groupAction("delete", { id: g.id }, t("{name} removed", { name: g.name }), { where: bar });
       bar.append(del);
     }
     bar.append(el("span", "grow"));

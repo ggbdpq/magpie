@@ -161,8 +161,7 @@ func TestPluginCodexNowledgeMem(t *testing.T) {
 	}
 }
 
-// On Windows Codex runs a hook's commandWindows, with %COMSPEC% /C, and
-// so does what the library gives it.
+// On Windows Codex runs commandWindows in the session's PowerShell.
 func TestPluginCodexHookWindows(t *testing.T) {
 	defer func(o string) { cmdOS = o }(cmdOS)
 	cmdOS = "windows"
@@ -181,15 +180,58 @@ func TestPluginCodexHookWindows(t *testing.T) {
 		t.Fatalf("session start isn't its commandWindows: %+v", start)
 	}
 	start.Bundle = pl.name // as installed
-	e := string(codexHookSpec(filepath.Join(t.TempDir(), "hooks.json")).entry(start, "SessionStart"))
-	root := pluginDir(pl.name)
-	want, _ := json.Marshal(`set "PLUGIN_ROOT=` + root + `" && set "PLUGIN_DATA=`)
-	if !strings.Contains(e, strings.Trim(string(want), `"`)) {
-		t.Errorf("entry doesn't set the folders as cmd does:\n%s", e)
+	sp := codexHookSpec("")
+	if c := sp.command(sp.entry(start, "SessionStart")); !strings.HasPrefix(c, "$env:PLUGIN_ROOT=") || !strings.HasSuffix(c, start.Command) {
+		t.Errorf("PowerShell didn't get commandWindows with its environment: %s", c)
 	}
 	// a hook of the user's own is as they wrote it
 	if e := string(codexHookSpec("").entry(&Hook{Name: "x", Event: "codex:Stop", Command: "run"}, "Stop")); strings.Contains(e, "PLUGIN_ROOT") {
 		t.Errorf("the user's own hook: %s", e)
+	}
+}
+
+// A Codex manifest's hook reads the folders in the command and again in
+// its child process (#11539). Neither comes from a user's hooks.json.
+func TestPluginCodexWindowsFolders(t *testing.T) {
+	defer func(o string) { cmdOS = o }(cmdOS)
+	cmdOS = "windows"
+	ps, _ := exec.LookPath("pwsh")
+	if ps == "" {
+		ps, _ = exec.LookPath("powershell")
+	}
+	node, _ := exec.LookPath("node")
+	h := sandbox(t)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, "O'Neil’s $kit"))
+	pluginAgents(t, h)
+	src := t.TempDir()
+	write(t, filepath.Join(src, ".codex-plugin/plugin.json"), `{"name":"kit","hooks":"./.codex-plugin/hooks.json"}`)
+	write(t, filepath.Join(src, ".codex-plugin/hooks.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command",
+		"command":"node \"${PLUGIN_ROOT}/hook.mjs\" \"$PLUGIN_ROOT\" \"${PLUGIN_DATA}\" \"$PLUGIN_DATA\""}]}]}}`)
+	write(t, filepath.Join(src, "hook.mjs"), `const e = process.env;
+console.log([...process.argv.slice(2), e.PLUGIN_ROOT, e.PLUGIN_DATA, e.CLAUDE_PLUGIN_ROOT, e.CLAUDE_PLUGIN_DATA].join('|'))`)
+	ok(t)(InstallPlugins(src, nil, []string{"codex"}))
+	got := codexHookCommands(t, h)["SessionStart"]
+	if len(got) != 1 {
+		t.Fatalf("session start: %v", got)
+	}
+	root, data := pluginDir("kit"), pluginData("kit")
+	q := strings.NewReplacer("'", "''", "’", "’’").Replace
+	want := "$env:PLUGIN_ROOT=$PLUGIN_ROOT='" + q(root) + "'; $env:PLUGIN_DATA=$PLUGIN_DATA='" + q(data) + "'; " +
+		"$env:CLAUDE_PLUGIN_ROOT=$PLUGIN_ROOT; $env:CLAUDE_PLUGIN_DATA=$PLUGIN_DATA; " +
+		`node "${PLUGIN_ROOT}/hook.mjs" "$PLUGIN_ROOT" "${PLUGIN_DATA}" "$PLUGIN_DATA"`
+	if got[0] != want || pluginFolderIn(got[0]) != "kit" {
+		t.Errorf("PowerShell needs both the variables and the child environment:\n got %s\nwant %s", got[0], want)
+	}
+	if ps == "" || node == "" {
+		t.Log("no PowerShell or Node here: the hook isn't run")
+		return
+	}
+	run := exec.Command(ps, "-NoProfile", "-Command", got[0])
+	run.Env = append(os.Environ(), "PATH="+filepath.Dir(node)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := run.CombinedOutput()
+	want = strings.Join([]string{root, data, data, root, data, root, data}, "|")
+	if s := strings.TrimSpace(string(out)); err != nil || s != want {
+		t.Errorf("session start printed %q (%v), want %q", s, err, want)
 	}
 }
 

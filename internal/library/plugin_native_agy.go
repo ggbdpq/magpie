@@ -459,8 +459,7 @@ func agyTexts(dst string, texts []string, sub func(string) string) error {
 // agyHooks writes every hook of the plugin copied to dst, those of its
 // hooks/hooks.json and those its manifest names or holds, into its
 // hooks/hooks.json, each command with the plugin's folders resolved and in
-// its environment. agy runs a hook with sh, and with cmd on Windows, as
-// Codex does (codexPluginHookEnv).
+// its environment. agy runs a hook with sh, and with cmd on Windows.
 func agyHooks(name, dst string, man map[string]any) error {
 	std := filepath.Join(dst, "hooks", "hooks.json")
 	var docs []map[string]any
@@ -529,7 +528,7 @@ func agyHooks(name, dst string, man map[string]any) error {
 								line, _ = hookLine(h, cmd, name)
 								delete(h, "args") // agy reads none
 							}
-							h["command"] = codexPluginHookEnv(line, name)
+							h["command"] = shOrCmdHookEnv(line, name)
 						}
 					}
 				}

@@ -191,19 +191,31 @@ func pluginFolderSpellings() []string {
 			}
 		}
 	}
+	if x := psHookQuotes.Replace(in); !slices.Contains(out, x) {
+		out = append(out, x)
+	}
 	return out
 }
 
-// codexPluginHookEnv is cmd, a Codex plugin's hook (one of Codex's own
-// events, read from its .codex-plugin manifest) given to Codex, with
-// the variables Codex's plugin runtime sets for a plugin's own hook set in
-// front of it: PLUGIN_ROOT and PLUGIN_DATA, and CLAUDE_PLUGIN_ROOT and
-// CLAUDE_PLUGIN_DATA beside them (codex-rs hooks, engine/discovery.rs).
-// Codex runs a hook with $SHELL -lc on macOS and Linux and with
-// %COMSPEC% /C on Windows (engine/command_runner.rs). A hooks.json hook
-// has no env of its own, so the command is where they go. Nowledge Mem's
-// Codex hooks read os.environ['PLUGIN_ROOT'] (@x_czyt on X).
+// PowerShell also treats curly single quotes as delimiters.
+var psHookQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
+
+// Codex runs hooks in the session shell (codex-rs core's build_hooks_config),
+// on Windows normally PowerShell, not the runner's cmd fallback (#11539).
+// Give $PLUGIN_ROOT and ${PLUGIN_ROOT} a shell variable, and a script the
+// four environment variables Codex sets only for native plugins.
 func codexPluginHookEnv(cmd, name string) string {
+	if cmdOS != "windows" {
+		return shOrCmdHookEnv(cmd, name)
+	}
+	return "$env:PLUGIN_ROOT=$PLUGIN_ROOT='" + psHookQuotes.Replace(pluginDir(name)) + "'; " +
+		"$env:PLUGIN_DATA=$PLUGIN_DATA='" + psHookQuotes.Replace(pluginData(name)) + "'; " +
+		"$env:CLAUDE_PLUGIN_ROOT=$PLUGIN_ROOT; $env:CLAUDE_PLUGIN_DATA=$PLUGIN_DATA; " + cmd
+}
+
+// shOrCmdHookEnv sets the same four variables for Antigravity (cmd on
+// Windows, sh elsewhere) and for Codex on macOS and Linux.
+func shOrCmdHookEnv(cmd, name string) string {
 	root, data := pluginDir(name), pluginData(name)
 	vars := [][2]string{{"PLUGIN_ROOT", root}, {"PLUGIN_DATA", data}, {"CLAUDE_PLUGIN_ROOT", root}, {"CLAUDE_PLUGIN_DATA", data}}
 	var b strings.Builder

@@ -309,6 +309,23 @@ func TestAntigravityPluginCopy(t *testing.T) {
 	}
 }
 
+// Antigravity still runs the copied plugin's hooks with cmd on Windows.
+func TestAntigravityWindowsHookEnv(t *testing.T) {
+	defer func(o string) { cmdOS = o }(cmdOS)
+	cmdOS = "windows"
+	sandbox(t)
+	dst := t.TempDir()
+	f := filepath.Join(dst, "hooks/hooks.json")
+	write(t, f, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo done"}]}]}}`)
+	if err := agyHooks("kit", dst, nil); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(`set "PLUGIN_ROOT=` + pluginDir("kit") + `" && set "PLUGIN_DATA=`)
+	if got := read(t, f); !strings.Contains(got, strings.Trim(string(want), `"`)) {
+		t.Errorf("entry doesn't set the folders as cmd does:\n%s", got)
+	}
+}
+
 // agyGiven installs the plugin at src for Antigravity, syncs, and gives the
 // folder agy was handed and what the library says of the plugin.
 func agyGiven(t *testing.T, src, plugins string) (at func(string) string, v *View) {

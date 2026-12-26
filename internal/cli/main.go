@@ -1248,19 +1248,31 @@ func list(agents []*agent.Agent, detectedOnly bool, dimFrom int) error {
 	if len(agents) == 0 {
 		return fmt.Errorf("no agents on this computer · an agent on another computer connects with magpie agent config <agent> --gateway <url> --key-env <NAME>")
 	}
+	// Show the command ID in both lists, even a one-row ls. Only
+	// "magpie <agent>" passes detectedOnly with no dimFrom cutoff.
+	idW := 0
+	if !detectedOnly || dimFrom >= 0 {
+		for _, a := range agents {
+			idW = max(idW, lipgloss.Width(a.ID))
+		}
+	}
 	type row struct{ name, vals, path string }
 	var rows []row
 	nameW, valW := 0, 0
 	for i, a := range agents {
-		r := row{name: a.Name, path: tilde(a.Path)}
+		name := a.Name
+		if idW > 0 {
+			name = pad(a.ID, idW) + "  " + name
+		}
+		r := row{path: tilde(a.Path)}
 		if !detectedOnly && !a.Detected() {
-			r.name = faint.Render(a.Name)
+			r.name = faint.Render(name)
 			r.vals = faint.Render("not detected")
 			r.path = ""
 		} else if a.CLIMissing() {
 			// its folder left by an uninstall (#2173): what it holds is
 			// read by nothing
-			r.name = faint.Render(a.Name)
+			r.name = faint.Render(name)
 			r.vals = faint.Render("CLI not found")
 		} else {
 			vals := a.Values()
@@ -1286,9 +1298,9 @@ func list(agents []*agent.Agent, detectedOnly bool, dimFrom int) error {
 					parts = append(parts, label.Render(f.Label)+" "+v)
 				}
 			}
-			r.name = bold.Render(a.Name)
+			r.name = bold.Render(name)
 			if dim {
-				r.name = faint.Render(a.Name) + " " + faint.Render("hidden")
+				r.name = faint.Render(name) + " " + faint.Render("hidden")
 			}
 			r.vals = strings.Join(parts, label.Render("  ·  "))
 			// through magpie for account failover while not connected (#1385)

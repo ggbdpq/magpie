@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/testenv"
 )
 
@@ -68,5 +69,25 @@ func TestStaysOffTheNetwork(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "tests stay off the network") {
 		t.Fatalf("models.dev: %v, not testenv's refusal", err)
+	}
+}
+
+// #11026: agy and antigravity are two agents, not two names for one.
+func TestListAgentIDs(t *testing.T) {
+	agents := []*agent.Agent{
+		{ID: "agy", Name: "Antigravity CLI", Path: "cli.json"},
+		{ID: "antigravity", Name: "Antigravity", Path: "app.json"},
+	}
+	for _, tc := range []struct {
+		detectedOnly bool
+		dimFrom      int
+	}{{false, -1}, {true, 1}} {
+		out, err := captureStdout(t, func() error { return list(agents, tc.detectedOnly, tc.dimFrom) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "agy          Antigravity CLI") || !strings.Contains(out, "antigravity  Antigravity ") {
+			t.Errorf("want each command ID beside its agent name:\n%s", out)
+		}
 	}
 }

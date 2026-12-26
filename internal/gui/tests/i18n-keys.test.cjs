@@ -42,6 +42,14 @@ test("a routing group has one name in Chinese", () => {
   assert.deepEqual(other, []);
 });
 
+test("masking calls a placeholder 占位符 in Simplified Chinese", () => {
+  // The demo said 编码 where the page said 占位符 (#11500).
+  const file = require("node:path").join("plugins", "redact", "i18n.js");
+  const { dict } = strings().files.find((f) => f.file === file);
+  const other = Object.entries(dict.zh).filter(([key, says]) => /\bplaceholders?\b/i.test(key) && !says.includes("占位符"));
+  assert.deepEqual(other, []);
+});
+
 test("a skill has one name in Chinese", () => {
   // 技能 in most texts, Skill in some fifty; the file, the folders and the
   // command keep their names

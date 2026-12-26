@@ -235,6 +235,46 @@ func TestZCodeFoundByItsApp(t *testing.T) {
 	}
 }
 
+// Scoop's ZCode has neither a registered folder nor a command (#11606).
+// Only the desktop program in the current install counts.
+func TestZCodeFoundByScoop(t *testing.T) {
+	home := syncHome(t)
+	standApps(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("MAGPIE_ZCODE_BIN", "")
+	t.Setenv("SCOOP", "")
+	was := zcodeOS
+	t.Cleanup(func() { zcodeOS = was })
+	zcodeOS = "windows"
+	a := zcode(home)
+	writeT(t, filepath.Join(a.Dir, "v2", "provider_config.json"), "{}\n")
+	exe := filepath.Join("apps", "zcode", "current", "ZCode.exe")
+	writeT(t, filepath.Join(home, "scoop", exe), "MZ")
+	if !a.Detected() || !a.HasApp() || ZCodeCLI() != "" {
+		t.Fatal("Scoop's ZCode.exe not found as a desktop app alone")
+	}
+
+	root := t.TempDir()
+	t.Setenv("SCOOP", root)
+	at := filepath.Join(root, exe)
+	if a.Detected() {
+		t.Fatal("still found at the default root with SCOOP set elsewhere")
+	}
+	writeT(t, at, "MZ")
+	if !a.Detected() {
+		t.Fatal("not found under SCOOP")
+	}
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(at, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if a.Detected() {
+		t.Fatal("a folder named ZCode.exe kept ZCode detected after removal")
+	}
+}
+
 // ZCode run in a terminal with no app: the community's build for Windows
 // (npm's zcode-app-cli) shares the app's ~/.zcode, and ZCode wasn't listed
 // with that alone (惜萱 on Discord). Its zcode command says it is here,

@@ -39,6 +39,8 @@ var Vars = []string{
 	"MAGPIE_ZED_BIN", "MAGPIE_ZED_CONFIG_DIR", "MAGPIE_ZED_PROCESS_NAMES",
 	// ZCode's command, when it isn't zcode on PATH
 	"MAGPIE_ZCODE_BIN",
+	// Scoop's root on Windows, where it installs ZCode
+	"SCOOP",
 	// Codex's state database, when it is kept apart from CODEX_HOME
 	"CODEX_SQLITE_HOME",
 	// Gemini CLI's session/config home

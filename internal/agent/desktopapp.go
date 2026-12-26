@@ -930,12 +930,36 @@ func (app desktopApp) toldOnWindows() bool {
 
 // HasApp reports whether the agent's desktop app is installed here: its
 // bundle on macOS (AppVersion), its executable on Windows: under
-// %LOCALAPPDATA%\Programs, or in the folder its installer registered; on
-// Linux the folder its package installed (desktopApp.linux), or one a
-// packager's install or an AppImage's desktop entry names (linuxApp).
+// %LOCALAPPDATA%\Programs, in the folder its installer registered, or
+// for ZCode in Scoop's current install. On Linux the folder its package
+// installed (desktopApp.linux), or one a packager's install or an
+// AppImage's desktop entry names (linuxApp).
 func (a *Agent) HasApp() bool {
 	app, ok := desktopApps[a.ID]
-	return ok && a.WSL == "" && slices.ContainsFunc(app.builds(), desktopApp.installed)
+	if !ok || a.WSL != "" {
+		return false
+	}
+	if slices.ContainsFunc(app.builds(), desktopApp.installed) {
+		return true
+	}
+	return a.ID == "zcode" && scoopZCode()
+}
+
+// Scoop's ZCode has no command or installer registration (#11606).
+// Follow current to the version installed now, never an old version left behind.
+func scoopZCode() bool {
+	if zcodeOS != "windows" {
+		return false
+	}
+	root := appdir.Getenv("SCOOP")
+	if !filepath.IsAbs(root) {
+		home := appdir.Getenv("USERPROFILE")
+		if !filepath.IsAbs(home) {
+			return false
+		}
+		root = filepath.Join(home, "scoop")
+	}
+	return statFile(filepath.Join(root, "apps", "zcode", "current", "ZCode.exe"))
 }
 
 // installed reports whether app is installed on this machine (see HasApp).

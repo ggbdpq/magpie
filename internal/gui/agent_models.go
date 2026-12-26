@@ -360,7 +360,7 @@ func usedBy(a *agent.Agent, vals map[string]string, e provider.Entry) bool {
 		if v == "" {
 			continue
 		}
-		if v == e.ID || strings.HasSuffix(v, "/"+e.ID) {
+		if strings.TrimPrefix(v, "magpie/") == e.ID {
 			return true
 		}
 		if acc := e.Provider.Account; e.Group == "" && acc != nil && acc.Agent == a.ListsFor() && v == e.Model {

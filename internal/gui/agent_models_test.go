@@ -82,6 +82,37 @@ func TestAgentModelsAPI(t *testing.T) {
 	}
 }
 
+// Pi set to a remote magpie's model keeps that entry, not also the
+// local one with the same provider and model behind it (#11619).
+func TestPiKeepsOnlyTheRemoteModel(t *testing.T) {
+	sandboxHome(t)
+	for _, p := range []provider.Provider{
+		{ID: "relay", Name: "Relay", Chat: "http://127.0.0.1:1/v1", Key: "k", Models: []string{"m1"}},
+		{ID: "nas", Name: "NAS", Preset: provider.RemoteMagpiePreset, Chat: "http://127.0.0.1:2/v1", Key: "k", Models: []string{"relay/m1"}},
+	} {
+		if err := provider.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pi, err := agent.Find("pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pi.Field("model").Set("magpie/nas/relay/m1"); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	agentModelsAPI(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/agent-models/pi", strings.NewReader(`{"hidden":["relay/m1","nas/relay/m1"]}`)))
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if got := settings.Load().HiddenModels["pi"]; !slices.Equal(got, []string{"relay/m1"}) {
+		t.Fatalf("hidden %v, want only the local relay/m1", got)
+	}
+}
+
 // codexBackground are Codex's pickers of its background work's models, its
 // compaction's and its memories': the two that offer a model left out of
 // Codex's list (#11568).

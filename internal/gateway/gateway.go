@@ -13682,8 +13682,9 @@ func refusedFields(status int, msg, body []byte, fields []string) []string {
 	if !badRequest(status) {
 		return nil
 	}
+	// Only the keys are read. The names returned come from fields, not m.
 	var m map[string]json.RawMessage
-	if decodeJSON(body, &m) != nil {
+	if decodeJSONView(body, &m) != nil {
 		return nil
 	}
 	var fault any

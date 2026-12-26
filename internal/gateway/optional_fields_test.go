@@ -320,3 +320,33 @@ func TestServiceTierRefusedForTheValueRetried(t *testing.T) {
 		t.Errorf("the tier not remembered unfit for the provider")
 	}
 }
+
+// #8272: a refusal checks which fields went upstream, twice on the
+// same request. On a rewritten body no longer held, copying the raw
+// values copied the whole conversation both times.
+func TestRefusedFieldsLeaveLongValuesInPlace(t *testing.T) {
+	body := withFields(largeConversation(provider.Responses, "m1", 100_000), map[string]any{"store": false, "temperature": 0.5})
+	reply := []byte(`{"error":{"message":"Unsupported parameters: store, temperature"}}`)
+	before := slices.Clone(body)
+	optional := refusedOptional(400, reply, body)
+	sampling := refusedSampling(400, reply, body)
+	if !slices.Equal(body, before) {
+		t.Fatal("reading the refusal changed the request")
+	}
+	if !raceOn {
+		r := testing.Benchmark(func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				refusedOptional(400, reply, body)
+				refusedSampling(400, reply, body)
+			}
+		})
+		if n := r.AllocedBytesPerOp(); n > int64(len(body))/2 {
+			t.Errorf("checking refused fields copied the conversation: %d B for a %d B request", n, len(body))
+		}
+	}
+	clear(body)
+	if !slices.Equal(optional, []string{"store"}) || !slices.Equal(sampling, []string{"temperature"}) {
+		t.Errorf("refused optional %v, sampling %v", optional, sampling)
+	}
+}

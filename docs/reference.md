@@ -565,11 +565,16 @@ variant a plugin picked for the effort (Antigravity's
 `gemini-3.1-pro-high` for `gemini-3.1-pro` at high). A request's row shows it
 as Sent, and each try in `/v1/magpie/route` has it as `wire`.
 
-**Output speed** (tok/s on the Usage and Routing pages, `magpie usage`) is
-all output tokens the vendor counted, reasoning and tool calls included, over
-the time from the first output to the last, summed per request: the
-tokens of every timed request over the sum of their windows, so concurrent
-subagents never add up. The first output is the earlier of the first content
+**Output speed** (tok/s) is measured per reply. On the Usage page and in
+`magpie usage`, a group with one timed reply shows that reply's speed.
+With more than one, each reply counts once: speeds are grouped in 2% bins
+to estimate the median. On the Routing page, a session's **Avg. speed**
+is the total output of its timed replies divided by the sum of their
+timing windows. Neither adds up concurrent subagents' speeds.
+
+For each reply, divide the output tokens the vendor counted (reasoning
+and tool calls included) by the time from the first output to the last.
+The first output is the earlier of the first content
 and the first sign the stream gave of reasoning (a reasoning item's or a
 thinking block's start — a vendor's `encrypted_content` on the item seals it
 only when no reasoning follows the start — or reasoning deltas over 100 ms or
@@ -625,8 +630,9 @@ least it wrote at over the whole turn, the wait for the first token in it
 a whole time: 1,000 tokens or more over a second or more. Under that the
 wait is too much of the time to tell anything, so an 11-token answer in
 2.75 s shows none, as an 815-token Claude Code reply does. Gateway rows and other agents' keep their own
-speed. A floor never mixes into a measured speed: the Speed trend and
-`magpie usage` count timed calls only.
+speed. A floor never mixes into a measured speed. The Speed trend
+counts timed calls only. The Usage page and `magpie usage` group floors
+separately, using the same median rule.
 
 A group's speed (a row of the Usage page's ranking, by model, provider or
 agent, its Output speed card, and the overview's lists) says how many

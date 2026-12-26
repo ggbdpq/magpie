@@ -670,6 +670,7 @@ const T = {
     notAgent: "not {}", subagent: "sent by a subagent", notSubagent: "not sent by a subagent", inFolders: "in {}", notInFolders: "not in {}",
     textCond: { message: "message {op} “{text}”", system: "system prompt {op} “{text}”", last: "last user message {op} “{text}”" },
     textOps: { contains: "contains", excludes: "doesn’t have", starts: "starts with", matches: "matches" },
+    regexCond: { message: "message matches a regular expression", system: "system prompt matches a regular expression", last: "last user message matches a regular expression" },
     uses: "{} using it", likes: "{} likes", text: "Copy as text", copy: "Copy", copied: "Copied", report: "Report", like: "Like",
     fine: "magpie shows what it adds, and which of these models you have, before it adds anything.",
     more: "More routing groups", gone: "This routing group isn’t shared any more.",
@@ -684,6 +685,7 @@ const T = {
     notAgent: "不是 {}", subagent: "子代理发出", notSubagent: "不是子代理发出", inFolders: "在 {} 中", notInFolders: "不在 {} 中",
     textCond: { message: "消息{op}「{text}」", system: "系统提示词{op}「{text}」", last: "最后一条用户消息{op}「{text}」" },
     textOps: { contains: "包含", excludes: "不包含", starts: "开头是", matches: "匹配" },
+    regexCond: { message: "消息匹配正则表达式", system: "系统提示词匹配正则表达式", last: "最后一条用户消息匹配正则表达式" },
     uses: "{} 人在用", likes: "{} 赞", text: "复制为文字", copy: "复制", copied: "已复制", report: "举报", like: "赞",
     fine: "magpie 会先列出要添加的内容，以及其中哪些模型你已经有了，再添加。",
     more: "更多路由组", gone: "这个路由组已不再分享。",
@@ -698,6 +700,7 @@ const T = {
     notAgent: "{} 以外", subagent: "サブエージェントから", notSubagent: "サブエージェント以外から", inFolders: "{} 内", notInFolders: "{} 以外",
     textCond: { message: "メッセージが「{text}」{op}", system: "システムプロンプトが「{text}」{op}", last: "最後のユーザーメッセージが「{text}」{op}" },
     textOps: { contains: "を含む", excludes: "を含まない", starts: "で始まる", matches: "にマッチ" },
+    regexCond: { message: "メッセージが正規表現にマッチ", system: "システムプロンプトが正規表現にマッチ", last: "最後のユーザーメッセージが正規表現にマッチ" },
     uses: "{} 人が使用中", likes: "{} いいね", text: "テキストとしてコピー", copy: "コピー", copied: "コピーしました", report: "報告", like: "いいね",
     fine: "magpie は追加する前に、内容とお持ちのモデルを表示します。",
     more: "他のルーティンググループ", gone: "このルーティンググループは共有されていません。",
@@ -860,7 +863,8 @@ function whereText(c, t) {
       if (!val) break;
       const fmt = (text) => t.textCond[field].replace("{op}", () => t.textOps[op] || op).replace("{text}", () => text);
       const short = clipText(val, MAX_WHERE_TEXT);
-      return short !== val ? [fmt(short), fmt(val)] : [fmt(val), ""];
+      if (short === val) return [fmt(val), ""];
+      return [op === "matches" ? t.regexCond[field] : fmt(short), fmt(val)];
     }
   }
   const raw = [field, op, val].filter(Boolean).join(" ");

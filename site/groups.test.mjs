@@ -788,10 +788,10 @@ test("groups: rules with where conditions are shown as conditions, never Always,
   assert.equal(zh.includes('data-k="always"'), false, "no rule without conditions should be marked always");
   assert.ok(zh.includes('<li data-k="when" data-turn="消息匹配「^/review」" data-m="gpt-5.5"><i class="no">1</i><b>消息匹配「^/review」</b>'));
   assert.ok(zh.includes('data-k="when" data-turn="带图片 · 系统提示词包含「title」"'));
-  // long regex is folded in the headline/data-turn and expanded in <small>, escaped
-  assert.equal(zh.includes(`data-turn="最后一条用户消息匹配「${longRe}`), false);
-  assert.ok(zh.includes(`最后一条用户消息匹配「${longRe.slice(0, 48)}…」`));
-  assert.ok(zh.includes("$&amp;&lt;tag&gt;」"));
+  // No fragment of a long regex in the headline or data-turn; the whole escaped pattern opens below.
+  assert.equal(zh.includes(longRe.slice(0, 48) + "…"), false, "no truncated regex in the rule");
+  assert.ok(zh.includes("最后一条用户消息匹配正则表达式 · &lt; 20,000 tokens"));
+  assert.ok(zh.includes(`<small>最后一条用户消息匹配「${longRe.replace("&<tag>", "&amp;&lt;tag&gt;")}」</small>`));
   assert.ok(zh.includes("&lt; 20,000 tokens"));
   assert.ok(zh.includes("推理开启"));
   assert.ok(zh.includes("不是 codex / claude"));
@@ -826,6 +826,28 @@ test("groups: rules with where conditions are shown as conditions, never Always,
   const items = [...zh2.matchAll(/<li data-k="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(items, ["when", "when", "always"]);
   assert.equal(zh2.includes('data-k="rest"'), false);
+});
+
+test("groups: fold a long regex as a whole, not partway through an escape (#10337)", async () => {
+  const s = setup();
+  const stem = "🐦".repeat(47);
+  const use = "openai/gpt-5.5";
+  const rules = [
+    { use, where: { field: "message", op: "matches", value: stem + "\\s" } },
+    { use, where: { field: "system", op: "matches", value: stem + "$" } },
+    { use, where: { field: "message", op: "contains", value: stem + "ab" } },
+  ];
+  const got = await share(s, { group: { ...GROUP, group: { ...GROUP.group, rules } } });
+  for (const [lang, label] of [["en", "message matches a regular expression"], ["zh", "消息匹配正则表达式"], ["ja", "メッセージが正規表現にマッチ"]]) {
+    const html = await (await page(req("GET", `/g/${got.id}?lang=${lang}`), s.env)).text();
+    assert.ok(html.includes(`<li data-k="when" data-turn="${label}" data-m="gpt-5.5"><i class="no">1</i><b>${label}</b>`), label);
+    if (lang === "en") {
+      assert.ok(html.includes(`<small>message matches “${stem}\\s”</small>`));
+      assert.ok(html.includes(`data-turn="system prompt matches “${stem}$”"`));
+      assert.ok(html.includes(`data-turn="message contains “${stem}a…”"`));
+      assert.ok(html.includes(`<small>message contains “${stem}ab”</small>`));
+    }
+  }
 });
 
 test("a group whose patterns aren't ones, or that is nested without end, is turned away", async () => {

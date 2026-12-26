@@ -11438,7 +11438,7 @@ function detectAPIs(p, base, use) {
           b.title = t("Staged in Model settings and made with the Save; Auto there gives it back");
           b.onclick = () => {
             stageAPI(pm, x.protocol);
-            if (!draft[x.protocol]) use(r.results);
+            if (!draft[x.protocol]) use([x]);
             for (const o of acts.querySelectorAll(".pick-api")) o.classList.toggle("on", o === b);
             draft.onModelPrefs?.();
             status(t("{model} is asked on {api} once saved", { model: m, api: label }), "ok");

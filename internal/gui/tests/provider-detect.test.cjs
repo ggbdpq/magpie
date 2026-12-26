@@ -34,6 +34,11 @@ function serve(lang, posts) {
     if (url.pathname === "/api/provider/detect") {
       const body = route.request().postDataJSON();
       posts.push({ path: url.pathname, body });
+      if (body.model === "m-plain") return json({ results: [
+        { protocol: "chat", ok: false, status: 405, error: "Not allowed", base: ROOT + "/v1" },
+        { protocol: "responses", ok: true, ms: 123, base: ROOT + "/v1" },
+        { protocol: "anthropic", ok: true, ms: 321, base: ROOT },
+      ] });
       return json({ results: [
         { protocol: "chat", ok: false, status: 503, error: "no available channel", model: body.model, base: ROOT + "/v1" },
         { protocol: "responses", ok: false, status: 404, error: "Invalid URL", model: body.model, base: ROOT + "/v1" },
@@ -151,6 +156,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(save.body.anthropic, ROOT);
       assert.equal(save.body.chat, ROOT + "/v1");
       assert.deepEqual(save.body.modelPrefs, { "m-mixed": { api: "anthropic" } });
+
+      // #7270: without first taking all the results, give one model
+      // Anthropic. Add its missing URL, not the other answers or failures.
+      await ed.waitFor({ state: "detached" });
+      await page.locator(".row.provider[data-id]").click();
+      await ed.locator(".detect-model").fill("m-plain");
+      await ed.getByRole("button", { name: L.detect, exact: true }).click();
+      await ed.locator(".pick-api", { hasText: "Anthropic" }).click();
+      const posted = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/provider/save");
+      await ed.getByRole("button", { name: L.save, exact: true }).click();
+      const one = (await posted).postDataJSON();
+      assert.equal(one.chat, ROOT + "/v1", "one model's API choice cleared the saved chat URL");
+      assert.equal(one.responses, "", "the other answering API was not picked");
+      assert.equal(one.anthropic, ROOT);
+      assert.deepEqual(one.modelPrefs, { "m-plain": { api: "anthropic" } });
 
       const missing = await page.evaluate(() => [
         "Detect APIs", "Send the smallest request to each API (OpenAI chat completions, Responses, Anthropic messages, Gemini generateContent) at this URL, to see which answer",

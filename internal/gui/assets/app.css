@@ -3488,7 +3488,9 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 #view-providers .pv-head > .rt-mask { flex: none; }
 .rt-mask svg { width: 13px; height: 13px; flex: none; }
 .rt-mask[aria-pressed="true"] { color: var(--fg-2); }
-#view-providers .pv-q { flex: 0 1 220px; min-width: 120px; }
+#view-providers .pv-q { display: flex; align-items: center; gap: 8px; flex: 0 1 280px; min-width: 160px; }
+#pvQ { order: 0; flex: 1; min-width: 0; }
+.pv-q label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-2); white-space: nowrap; cursor: pointer; }
 /* Select (eiyuuzaki2333 on X): a box on every row, and over the list a bar
    that stays in view as it scrolls: all or none, how many, Remove, Done.
    While picking, a row neither opens nor drags, and nothing is added. */
@@ -3497,7 +3499,7 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* held under the held head (#pvHead, its height --head-h), where it stands */
 body.window #view-providers .pv-sel { top: calc(var(--head-h, 0px) + var(--find-gap) - 2px); }
 #view-providers .pv-sel .note { font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; min-width: 0; }
-#view-providers .pv-sel input, #view-providers .pv-pickbox { margin: 0; flex: none; accent-color: var(--fg); }
+#pvExact, #view-providers .pv-sel input, #view-providers .pv-pickbox { margin: 0; flex: none; accent-color: var(--fg); }
 #view-providers .row.pv-pick { cursor: default; user-select: none; -webkit-user-select: none; }
 #view-providers .row.pv-pick.picked { background: var(--card-2); }
 #view-providers.pv-picking .after-list, #view-providers.pv-picking :is(#addSheet, #pvBelow), #view-providers.pv-picking #providerDiscovery, #view-providers.pv-picking #addProvider { display: none; }

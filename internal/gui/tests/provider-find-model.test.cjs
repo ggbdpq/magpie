@@ -21,7 +21,7 @@ const prov = (id, name, models, extra = {}) => ({
 });
 const m = (id, name, on = true) => ({ id, name, on });
 
-function fixture(lang) {
+function fixture(lang, presets = []) {
   const providers = {
     providers: [
       prov("anthropic", "Anthropic", [m("claude-opus-5-5", "Claude Opus 5.5"), m("claude-sonnet-5", "Claude Sonnet 5")]),
@@ -32,7 +32,7 @@ function fixture(lang) {
       prov("relay-c", "Relay C", [m("claude-opus-5-5", "Claude Opus 5.5", false), m("glm-5", "GLM-5")]),
       prov("relay-off", "Relay Off", [m("claude-opus-5-5", "Claude Opus 5.5")], { off: true }),
     ],
-    presets: [], excluded: [], gateway: { running: true, window: true },
+    presets, excluded: [], gateway: { running: true, window: true },
   };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   const route = async (route) => {
@@ -73,6 +73,45 @@ const overflow = (page) => page.evaluate(() => {
 
 const LANGS = ["en", "zh", "zh-TW", "ja", "de"];
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": exact provider search matches one complete name or id", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 380, height: 560 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const presets = ["opus-5.5", "opus-5.5-plus"].map((id) => ({ id, name: id, kind: "vendor", icon: "generic", chat: "https://example.com" }));
+    await page.route("**/*", fixture("en", presets).route);
+    await page.goto("http://magpie.test/?view=providers");
+    const q = page.locator("#pvQ"), exact = page.getByRole("checkbox", { name: "Exact" });
+    await q.fill("  OPUS-5.5  ");
+    const fuzzy = await shown(page);
+    assert.equal(fuzzy.length, 3);
+    const tiles = page.locator("#pvBelow .tile .n");
+    assert.equal(await tiles.count(), 2);
+    if (await exact.count()) await exact.check();
+    assert.deepEqual(await shown(page), [["relay-a", "Serves opus-5.5"]], "exact search still included partial model names");
+    assert.deepEqual(await tiles.allTextContents(), ["opus-5.5"]);
+    assert.deepEqual(await overflow(page), []);
+    await q.fill("Claude Opus 5.5");
+    assert.deepEqual(await shown(page), [["anthropic", "Serves claude-opus-5-5"], ["relay-off", "Serves claude-opus-5-5"]]);
+    for (const s of ["relay", "Relay  A", "opus5.5", "relay-a.example.com"]) {
+      await q.fill(s);
+      assert.deepEqual(await shown(page), [], s);
+      assert.ok(await page.locator("#pvNone").isVisible());
+    }
+    for (const s of ["relay-a", "  RELAY A "]) {
+      await q.fill(s);
+      assert.deepEqual(await shown(page), [["relay-a", ""]]);
+    }
+    await q.press("Escape");
+    assert.equal((await shown(page)).length, 4);
+    assert.equal(await page.locator("#foldOff").getAttribute("aria-expanded"), "false");
+    await q.fill("opus-5.5");
+    await exact.uncheck();
+    assert.deepEqual(await shown(page), fuzzy);
+    assert.equal(await tiles.count(), 2);
+  });
+
   test(engine + ": the Providers page finds the providers serving a model, and names it", { timeout: 180000 }, async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));

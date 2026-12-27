@@ -6699,7 +6699,9 @@ $("#pvSelect").onclick = async () => await leaveDraft() && import("./pvpick.js")
 // Providers' search (#1614): the rows saying every word, on and off, by their
 // text, ids, addresses, users and keys; a word they don't say is a model's
 // they serve, named under the row (frankdeng, Neo).
-let pvQuery = "";
+// pvWhole (addcatalog.js): when Exact is checked, match a name or id
+// as one field instead of looking for each word, separators included.
+let pvQuery = "", pvWhole;
 function providerText(p, row) {
   const a = p.account;
   return [row.textContent, p.id, p.name, p.vendorName, p.preset, p.host, p.chat, p.responses, p.anthropic, p.gemini,
@@ -6709,21 +6711,23 @@ function providerText(p, row) {
 }
 const pvSq = (s) => (s || "").toLowerCase().replace(/[\s._-]+/g, "");
 function findProviders() {
-  const view = $("#view-providers"), q = $("#pvQ"), none = $("#pvNone");
-  q.setAttribute("aria-label", t("Find a provider"));
+  const view = $("#view-providers"), none = $("#pvNone");
+  pvQuery = pvQ.value.trim().toLowerCase();
+  pvQ.setAttribute("aria-label", t("Find a provider"));
   $("#pvHead").hidden = !providers.providers.length || adding;
   view.classList.toggle("pv-searching", !!pvQuery);
-  const words = pvQuery.split(/\s+/).filter(Boolean), byId = new Map(providers.providers.map((p) => [p.id, p]));
+  const words = pvQuery.split(/\s+/), byId = new Map(providers.providers.map((p) => [p.id, p]));
   let n = 0;
   for (const row of view.querySelectorAll(PV_ROWS)) {
     const p = byId.get(row.dataset.id);
     row.querySelector(".pv-hits")?.remove();
-    const own = p ? providerText(p, row) : "", rest = words.filter((w) => !own.includes(w));
-    const hits = rest.length ? (p?.models || []).filter((m) => m.on && rest.every((w) => (pvSq(m.id) + "|" + pvSq(m.name)).includes(pvSq(w)))).map((m) => m.id) : [];
-    const hit = !p || !rest.length || hits.length;
+    const own = p && !pvWhole ? providerText(p, row) : "";
+    const rest = words.filter((w) => !own.includes(w));
+    const seek = p && pvQuery && (pvWhole ? !pvWhole(p) : rest.length);
+    const hits = seek ? (p.models || []).filter((m) => m.on && (pvWhole ? pvWhole(m) : rest.every((w) => (pvSq(m.id) + "|" + pvSq(m.name)).includes(pvSq(w))))).map((m) => m.id) : [];
     if (hits.length) row.querySelector(".who").append(el("div", "sub pv-hits", t("Serves {models}", { models: hits.join(", ") })));
-    row.hidden = !hit;
-    if (hit) n++;
+    row.hidden = !!seek && !hits.length;
+    if (!row.hidden) n++;
   }
   // while searching, the ones off that match show, whatever the fold says;
   // a list shows when a row of its own does (one in a group is its group's)
@@ -6736,25 +6740,20 @@ function findProviders() {
   $("#offProviders").hidden = !offs || !pvQuery && offFolded;
   $("#offCount").textContent = offs || "";
   none.hidden = !pvQuery || n > 0;
-  none.textContent = none.hidden ? "" : t("No provider matches “{q}”", { q: q.value.trim() });
+  none.textContent = none.hidden ? "" : t("No provider matches “{q}”", { q: pvQ.value.trim() });
   self.pvGroupHeads?.();
   self.findBelow?.();
 }
-{
-  const q = $("#pvQ");
-  if (q) {
-    q.oninput = () => { pvQuery = q.value.trim().toLowerCase(); findProviders(); };
-    setupPaste(q);
-    q.onkeydown = (e) => {
-      if (e.key !== "Escape" || !q.value) return;
-      e.preventDefault();
-      e.stopPropagation();
-      q.value = "";
-      pvQuery = "";
-      findProviders();
-    };
-  }
-}
+const pvQ = $("#pvQ");
+pvQ.oninput = findProviders;
+setupPaste(pvQ);
+pvQ.onkeydown = (e) => {
+  if (e.key !== "Escape" || !pvQ.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pvQ.value = "";
+  findProviders();
+};
 
 // arrangeProvider puts the provider at index `to` among the ones on; the
 // ones switched off keep their places among the rest. The list is drawn in

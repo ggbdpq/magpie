@@ -187,9 +187,10 @@ new MutationObserver(() => { if ($("#view-providers").hidden) belowAt.counted.cl
 // there were any. at: the place, the add sheet unless told.
 window.drawCatalog = function (tiles, query, at = sheetAt) {
   tiles.replaceChildren();
-  const f = query.trim().toLowerCase();
+  const f = query.trim().toLowerCase(), exact = at.below && f && pvWhole;
+  const match = (id, name) => exact ? exact({ id, name }) : !f || name.toLowerCase().includes(f) || id.includes(f);
   // the note is found in the words it is shown in, too (远程 for Remote magpie)
-  const hit = (pr) => !f || pr.name.toLowerCase().includes(f) || pr.id.includes(f) || hostOf(pr.chat || pr.responses || pr.anthropic).includes(f) || (pr.note || "").toLowerCase().includes(f) || (pr.note ? t(pr.note).toLowerCase().includes(f) : false);
+  const hit = (pr) => match(pr.id, pr.name) || !exact && (hostOf(pr.chat || pr.responses || pr.anthropic).includes(f) || (pr.note || "").toLowerCase().includes(f) || (pr.note ? t(pr.note).toLowerCase().includes(f) : false));
   // a section: its name, what it is in a word, and its rows, three to a line
   const section = (title, hint) => {
     const k = el("div", "kind");
@@ -214,13 +215,13 @@ window.drawCatalog = function (tiles, query, at = sheetAt) {
   // one moved onto its plugin stays where it was, signing in through it;
   // a deprecated one whose plugin is installed is that plugin's row alone
   // (ARNO on Discord: Qoder CN twice), and one with no account isn't
-  const named = (x) => !f || x.name.toLowerCase().includes(f) || x.agent.includes(f) || "subscription".includes(f);
+  const named = (x) => match(x.agent, x.name) || !exact && "subscription".includes(f);
   const subs = SUBS.filter((x) => !(replacedSub(x.agent) || unusedSub(x.agent)) || signing?.agent === x.agent).map((x) => subOf(x.agent)).filter(named);
   const inPlugins = f && SUBS.some((x) => unusedSub(x.agent) && signing?.agent !== x.agent && named(subOf(x.agent)));
   // partners pay to be listed first, under a heading that says so; who
   // they are comes from usemagpie.ai (internal/provider/partners.go), and
   // each may name the languages it is shown in
-  const partners = providers.presets.filter((p) => p.kind === "partner" && partnerShown(p) && (hit(p) || partnerNote(p).toLowerCase().includes(f)));
+  const partners = providers.presets.filter((p) => p.kind === "partner" && partnerShown(p) && (hit(p) || !exact && partnerNote(p).toLowerCase().includes(f)));
   if (partners.length) {
     any = true;
     const grid = section("Partners", "magpie's sponsors");
@@ -253,7 +254,7 @@ window.drawCatalog = function (tiles, query, at = sheetAt) {
     if (!f || inPlugins) grid.append(morePluginsTile(f));
     signIn(subs);
   }
-  const plugged = pluginSubs().filter((x) => !(movedSub(x.agent) && SUBS.some((y) => y.agent === x.agent))).filter((x) => !f || x.name.toLowerCase().includes(f) || x.agent.includes(f) || "plugin".includes(f));
+  const plugged = pluginSubs().filter((x) => !(movedSub(x.agent) && SUBS.some((y) => y.agent === x.agent))).filter((x) => match(x.agent, x.name) || !exact && "plugin".includes(f));
   if (plugged.length) {
     any = true;
     const grid = section("From plugins", "signed in by an OpenCode plugin or a pi package");
@@ -265,7 +266,7 @@ window.drawCatalog = function (tiles, query, at = sheetAt) {
   // good (#694, mintonight: no menu to open first, and no "Don't show
   // here": hiding one left its sign-in where it was). One hidden before
   // (#116) is listed with the rest.
-  const gone = (providers.excluded || []).filter((x) => x.quiet && x.provider && (!f || x.agentName.toLowerCase().includes(f) || x.agent.includes(f)));
+  const gone = (providers.excluded || []).filter((x) => x.quiet && x.provider && match(x.agent, x.agentName));
   if (gone.length) {
     any = true;
     const grid = section("Removed from magpie", "still signed in");
@@ -330,6 +331,16 @@ window.catalogTools = function () {
 // changes). It has no search of its own: the page's one above narrows it
 // with the list, and it goes when that finds nothing in it.
 let belowQuery = "";
+// Exact applies to the list and the catalog it searches, not the add sheet.
+const exactBox = $("#pvExact");
+exactBox.parentElement.hidden = false;
+exactBox.onchange = () => {
+  pvWhole = exactBox.checked ? (x) => [x.id, x.name].some((s) => s?.trim().toLowerCase() === pvQuery) : null;
+  if (!pvQuery) return;
+  belowQuery = "";
+  findProviders();
+  if (pvSel) pvSelSync();
+};
 window.drawBelow = function () {
   const box = $("#pvBelow"), active = document.activeElement;
   // drawn again, it gives the focus back to the tile that had it

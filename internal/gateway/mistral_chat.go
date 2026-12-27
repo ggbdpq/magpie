@@ -100,6 +100,11 @@ func mistralMessageFit(m []byte, marks bool) ([]byte, bool) {
 	}
 	role, _ := memberOf(m, "role")
 	m, changed := withoutMembers(m, func(k, v []byte) bool { return !mistralMessageTakes(role, k, v) })
+	if keyIs(role, "assistant") {
+		var typed bool
+		m, typed = rewriteMember(m, "content", func(parts []byte) ([]byte, bool) { return rewriteElements(parts, mistralPartTyped) })
+		changed = changed || typed
+	}
 	if !marks {
 		return m, changed
 	}
@@ -130,6 +135,59 @@ func mistralMessageTakes(role, k, v []byte) bool {
 		return true
 	}
 	return false
+}
+
+// mistralPartTyped is a content part of an assistant's turn with the
+// "type" Mistral's tagged union reads, where the part came without one:
+// CodeBuddy injects its history with {"thinking":[{"text":…}]} and
+// {"text":…}, which Mistral turns away with 422 union_tag_not_found, and
+// takes with the tag its key names (#7639). A part that has a type, or
+// whose key names none Mistral has, keeps its bytes; so does a thinking
+// part's chunks with theirs.
+func mistralPartTyped(el []byte) ([]byte, bool) {
+	if len(el) == 0 || el[0] != '{' {
+		return el, false
+	}
+	if _, typed := memberOf(el, "type"); typed {
+		return el, false
+	}
+	kind := ""
+	if v, has := memberOf(el, "thinking"); has && len(v) > 0 && v[0] == '[' {
+		kind = "thinking"
+	} else if v, has := memberOf(el, "text"); has && len(v) > 0 && v[0] == '"' {
+		kind = "text"
+	}
+	if kind == "" {
+		return el, false
+	}
+	out := make([]byte, 0, len(el)+len(`"type":"",`)+len(kind))
+	out = append(out, el[:1]...)
+	out = append(out, `"type":"`...)
+	out = append(out, kind...)
+	out = append(out, `",`...)
+	out = append(out, el[1:]...)
+	if kind == "thinking" {
+		out, _ = rewriteMember(out, "thinking", func(chunks []byte) ([]byte, bool) { return rewriteElements(chunks, mistralChunkTyped) })
+	}
+	return out, true
+}
+
+// mistralChunkTyped is a thinking part's chunk with "type":"text" before
+// it, where it came without a type and holds a text.
+func mistralChunkTyped(el []byte) ([]byte, bool) {
+	if len(el) == 0 || el[0] != '{' {
+		return el, false
+	}
+	if _, typed := memberOf(el, "type"); typed {
+		return el, false
+	}
+	if v, has := memberOf(el, "text"); !has || len(v) == 0 || v[0] != '"' {
+		return el, false
+	}
+	out := make([]byte, 0, len(el)+len(`"type":"text",`))
+	out = append(out, el[:1]...)
+	out = append(out, `"type":"text",`...)
+	return append(out, el[1:]...), true
 }
 
 // withoutOthersMarks is a content part, a tool call or a tool, and the function

@@ -94,6 +94,22 @@ async function down(list) {
   return top;
 }
 
+// A skill's tick lines up under its directory's name (#11054). Without
+// directory headings, the ticks stay at the start of the list.
+async function checkIndent(list, grouped) {
+  const { parents, dirs, ticks, fits } = await list.evaluate((l) => {
+    const left = l.getBoundingClientRect().left;
+    const column = (selector) => [...new Set([...l.querySelectorAll(selector)].map((e) => Math.round(e.getBoundingClientRect().left - left)))];
+    const dir = l.querySelector(".lib-pick-directory");
+    const fits = [...l.querySelectorAll(".lib-pick")].every((row) =>
+      (!dir || row.offsetWidth <= dir.offsetWidth + 1) && row.scrollWidth <= row.clientWidth + 1);
+    return { parents: column(".lib-pick-directory input"), dirs: column(".lib-pick-directory span"), ticks: column(".lib-pick input"), fits };
+  });
+  assert.deepEqual(parents, grouped ? [6] : [], "directory checkbox column");
+  assert.deepEqual(ticks, grouped ? dirs : [6], "skill checkbox column");
+  assert(fits, "skills fit under the directory and their contents fit the row");
+}
+
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const market of [false, true]) {
     test(`${engine}: ${market ? "Discover" : "Find skills"} installs the selected directory`, async (t) => {
@@ -103,6 +119,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         { name: names[2], path: `skills/tools/${names[2]}`, have: true },
         { name: names[3], path: `skills/writing/${names[3]}` },
         { name: names[4], path: names[4] },
+        ...candidates.slice(5, 9), // enough rows to show the filter
       ] };
       const { page, errors } = await open(engine, "en", t, st, market ? "discover" : "library");
       let picker;
@@ -117,6 +134,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
       const tools = picker.getByRole("checkbox", { name: "skills/tools", exact: true });
       await tools.waitFor();
+      const list = picker.locator(".lib-picks");
+      await checkIndent(list, true);
+      assert.equal(await list.locator(".lib-pick.dim input:disabled").count(), 1);
       if (market) {
         for (const box of await picker.locator(".lib-pick input:not(:disabled)").all()) {
           await box.uncheck();
@@ -126,6 +146,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await picker.locator(".lib-pick input:checked").count(), 2);
       const first = picker.locator(".lib-pick").filter({ hasText: names[0] }).locator("input");
       await first.uncheck();
+      assert.equal(await tools.evaluate((box) => box.indeterminate), true);
+      const filter = picker.locator(".lib-filter");
+      await filter.fill(names[1]);
+      assert.equal(await list.locator(".lib-pick").count(), 1);
+      assert(await tools.isChecked());
+      await checkIndent(list, true);
+      await filter.clear();
       assert.equal(await tools.evaluate((box) => box.indeterminate), true);
       await tools.check();
       await picker.getByRole("button", { name: "Install 2 skills" }).click();
@@ -145,6 +172,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const sheet = page.locator("#modal .mk-reposheet");
       await page.waitForFunction(() => document.querySelectorAll("#modal .mk-reposheet .lib-pick").length === 40);
       const list = sheet.locator(".lib-picks");
+      await checkIndent(list, false);
       const rows = sheet.locator(".lib-pick");
       const go = sheet.locator(".bar .primary");
       const every = sheet.locator(".mk-repoall");
@@ -201,6 +229,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const probe = page.locator("#view-library .lib-probe");
       await page.waitForFunction(() => document.querySelectorAll("#view-library .lib-probe .lib-pick").length === 40);
       const list = () => probe.locator(".lib-picks");
+      await checkIndent(list(), false);
       const top = await down(list());
       await probe.locator(".lib-pick").nth(29).locator("input").click();
       assert.equal(await list().evaluate((l) => l.scrollTop), top, "a tick keeps the list's place");

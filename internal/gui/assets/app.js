@@ -11447,7 +11447,7 @@ function renderModels(p) {
   const names = el("div", "mnames");
   names.dataset.provider = names.dataset.keep = p.id;
   const q = p.models.length > 24 ? input("", t("filter {n} models…", { n: p.models.length })) : null;
-  let showAll = false;
+  let showAll = false, byRate = false;
   // the chips are held to a few lines, scrolled within, and let out to
   // their full height and folded back (#833), while taller than those lines;
   // kept open from one editor to the next till folded
@@ -11495,7 +11495,7 @@ function renderModels(p) {
     // models that would read alike say what tells them apart (modelTells)
     const tells = modelTells(p.models);
     // by maker, the newest first (modelorder.js; WJaunita45604 on X)
-    const mo = window.modelOrder ? modelOrder(p.models, chips) : void import("./modelorder.js").then(() => chips.isConnected && draw(), () => {});
+    const mo = window.modelOrder ? modelOrder(p.models, chips, byRate) : void import("./modelorder.js").then(() => chips.isConnected && draw(), () => {});
     const put = mo ? mo.put : (c) => chips.append(c);
     // a filter is a search: what it doesn't match is left out
     for (const m of mo ? mo.list : p.models) {
@@ -12070,6 +12070,15 @@ function renderModels(p) {
   allOff.title = t("Unpick every model");
   allOff.onclick = () => { draft.chosen = []; draft.match = []; draft.away = []; draft.none = true; draft.picking = false; draw(); };
   bulk.append(allOn, allOff);
+  if (p.models.some((m) => m.rate > 0 || m.rateWas > 0)) {
+    const sort = el("button", "text action", t("Lowest rate first"));
+    sort.onclick = () => {
+      byRate = !byRate;
+      sort.textContent = t(byRate ? "Default order" : "Lowest rate first");
+      draw();
+    };
+    bulk.append(sort);
+  }
   // unpicks those whose last test failed (H20 on Discord)
   const workOn = el("button", "text action works-only", t("Working only"));
   const failedPicks = () => {

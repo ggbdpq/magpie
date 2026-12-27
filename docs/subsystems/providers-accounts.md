@@ -961,9 +961,12 @@ sensitivity; quentin_hsu on X: the vendor's order was hard to scan;
 `model-makers.test.cjs`), and by maker an agent's model list does the
 same (`agent-models-other-by-name.test.cjs`). A list with no maker magpie
 knows draws no Other label and keeps the day, else the vendor's order,
-which Trae's and Cline's lists use to put theirs first. Only the order
-drawn changes: with
-none picked the vendor's first 24 are still the ones served.
+which Trae's and Cline's lists use to put theirs first. Where a credit
+rate is shown, Lowest rate first sorts across makers by the multiple
+shown, not the struck price (#5714). Free goes first, unknown last,
+ties in the usual order. Default order puts the makers back. Only the
+order drawn changes: with none picked the vendor's first 24 are still
+the ones served.
 
 Every other list a model is picked from puts each provider's models the
 newest first the same way: by day, two of a day by name, and the undated

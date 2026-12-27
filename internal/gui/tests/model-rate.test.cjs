@@ -131,6 +131,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await editor.locator(".mchips .mchip.on").count(), 1, "the chip picked alone");
       assert.equal(await editor.locator(".mchips .mchip.auto").count(), 0);
       assert.equal(await scrolled(), before, "the page moved");
+
+      // #5714: sort on the current multiple, not the struck price. An
+      // unknown rate isn't free, and the pick survives both orders.
+      const sort = editor.getByRole("button", { name: lang === "en" ? "Lowest rate first" : "倍率从低到高", exact: true });
+      assert.equal(await sort.count(), 1, "can sort models by credit rate");
+      const ids = () => editor.locator(".mchips .mchip").evaluateAll((cs) => cs.map((c) => c.dataset.model));
+      await sort.click();
+      assert.deepEqual(await ids(), ["qfmodel", "Sage-A1.5", "wb-sg", "qmodel_offpeak", "qmodel_38max", "plain"]);
+      assert.equal(await editor.locator(".mchip.on").getAttribute("data-model"), "qmodel_38max");
+      await editor.getByRole("button", { name: lang === "en" ? "Default order" : "恢复默认顺序", exact: true }).click();
+      assert.deepEqual(await ids(), qoder.models.map((m) => m.id));
+      assert.equal(await editor.locator(".mchip.on").getAttribute("data-model"), "qmodel_38max");
       await page.keyboard.press("Escape");
       await page.locator("dialog.action-confirm[open] button").last().click();
       await page.locator("#modal").waitFor({ state: "hidden" });

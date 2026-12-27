@@ -105,11 +105,17 @@ const newestFirst = (models) => models.sort(released);
 // a model went under that model's maker (maohy915 on X). Then those a
 // server on that computer runs (m.local: its Ollama's), under the
 // server's name (m.by), newest first, as the agents' lists draw them.
-window.modelOrder = function (models, chips) {
+window.modelOrder = function (models, chips, byRate) {
   const key = (m) => (m.route ? "\0" : m.local ? "\x01" + m.by : makerOf(m));
   const many = new Set(models.map(key)).size > 1;
   const run = models.filter((m) => m.local && !m.route).sort((a, b) => (a.by > b.by) - (a.by < b.by) || released(a, b));
   const list = [...models.filter((m) => m.route), ...run, ...byMaker(models.filter((m) => !m.route && !m.local), false, many)];
+  // #5714: across makers, ties in the usual order. No rate may mean
+  // free (including a struck price alone, as in rateTag), else unknown.
+  if (byRate) {
+    const rate = (m) => m.rate > 0 ? m.rate : m.rateWas > 0 || listsFree(m) ? 0 : Infinity;
+    list.sort((a, b) => rate(a) - rate(b));
+  }
   let last;
   return {
     list,
@@ -118,7 +124,7 @@ window.modelOrder = function (models, chips) {
       // (the whole window, and the prompt's share when smaller: plugins#2380)
       if (m.context > 0) c.title = [c.title, windowWords(m.whole || m.context, m.context)].filter(Boolean).join("\n");
       const k = key(m);
-      if (many && k !== last) chips.append(el("div", "mmaker", k === "\0" ? t(ROUTING_GROUPS) : k[0] === "\x01" ? k.slice(1) : k ? t(MAKERS[k]) : t("Other")));
+      if (!byRate && many && k !== last) chips.append(el("div", "mmaker", k === "\0" ? t(ROUTING_GROUPS) : k[0] === "\x01" ? k.slice(1) : k ? t(MAKERS[k]) : t("Other")));
       last = k;
       chips.append(c);
     },

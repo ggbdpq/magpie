@@ -216,6 +216,41 @@ func TestNoEmbeddingModelSaysHowToGetOne(t *testing.T) {
 	}
 }
 
+// #5416 (HeathLee): a relay's list says no kind of its rows, and its
+// embedding model's id is the vendor's name before BGE-M3, no "embed" in
+// it. ?kind=embedding didn't list it, and /v1/embeddings for it was told
+// magpie knew no such model. A chat model the same vendor names after bge
+// is still one for chat.
+func TestEmbeddingModelNamedByFamilyIsServed(t *testing.T) {
+	fresh(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/embeddings" {
+			var b struct {
+				Model string `json:"model"`
+			}
+			json.NewDecoder(r.Body).Decode(&b)
+			io.WriteString(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.25,0.75]}],"model":"`+b.Model+`"}`)
+			return
+		}
+		io.WriteString(w, `{"object":"list","data":[{"id":"vendor-BGE-M3","object":"model"},{"id":"vendor-bge-chat","object":"model"},{"id":"chat-model","object":"model"}]}`)
+	}))
+	defer up.Close()
+	saveFetched(t, provider.Provider{ID: "relay", Name: "Relay", Chat: up.URL + "/v1", Key: "k"})
+
+	s := New()
+	code, _, raw := asKey(t, s.Handler(), "", "GET", "/v1/models?kind=embedding", "")
+	if code != http.StatusOK || !strings.Contains(string(raw), `"id":"relay/vendor-BGE-M3"`) || strings.Contains(string(raw), "vendor-bge-chat") {
+		t.Errorf("GET /v1/models?kind=embedding: %d %s", code, raw)
+	}
+	if code, raw := postRetrieval(t, s, "/v1/embeddings", `{"model":"relay/vendor-BGE-M3","input":"hi"}`); code != http.StatusOK || !strings.Contains(raw, `"embedding":[0.25,0.75]`) {
+		t.Errorf("POST /v1/embeddings vendor-BGE-M3: %d %s", code, raw)
+	}
+	if code, _, raw := asKey(t, s.Handler(), "", "GET", "/v1/models?kind=chat", ""); code != http.StatusOK || !strings.Contains(string(raw), `"id":"relay/vendor-bge-chat"`) {
+		t.Errorf("GET /v1/models?kind=chat: %d %s", code, raw)
+	}
+}
+
 // #10274: a custom OpenAI-compatible provider configured with only a Responses
 // base URL (baseAPI=responses, no separate Chat URL) advertises its embedding
 // and rerank models and serves /v1/embeddings and /v1/rerank at that base URL.

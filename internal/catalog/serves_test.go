@@ -46,6 +46,47 @@ func TestFetchKeepsModelsOfOtherAPIs(t *testing.T) {
 	}
 }
 
+// A list that says no kind of its rows (an OpenAI-compatible relay's) leaves
+// an embedding model to its id, and the ids of gte-*, e5-*, m3e-* and
+// text2vec-* name no "embed" (#5416), nor does a vendor's name before bge
+// (HeathLee: a relay's vendor-BGE-M3). Each was kept as a chat model.
+func TestFetchKeepsEmbeddingModelsNamedByFamily(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Write([]byte(`{"object":"list","data":[{"id":"gte-base"},{"id":"intfloat/e5-large"},{"id":"m3e-base"},{"id":"text2vec-base-chinese"},{"id":"vendor-BGE-M3"},{"id":"vendor-bge-reranker-v2-m3"},{"id":"vendor-bge-chat"},{"id":"vendor-bge-m3-chat"},{"id":"chat-model"}]}`))
+	}))
+	defer srv.Close()
+	ms, _, err := FetchAt(context.Background(), srv.URL+"/v1", "k", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range ms {
+		got[m.ID] = m.Serves
+	}
+	want := map[string]string{
+		"gte-base":                  ServesEmbedding,
+		"intfloat/e5-large":         ServesEmbedding,
+		"m3e-base":                  ServesEmbedding,
+		"text2vec-base-chinese":     ServesEmbedding,
+		"vendor-BGE-M3":             ServesEmbedding,
+		"vendor-bge-reranker-v2-m3": ServesRerank,
+		"vendor-bge-chat":           "",
+		"vendor-bge-m3-chat":        "",
+		"chat-model":                "",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+	for id, s := range want {
+		if v, ok := got[id]; !ok || v != s {
+			t.Errorf("%s: %q %v, want %q", id, v, ok, s)
+		}
+	}
+	if c := Chat(ms); len(c) != 3 || c[0].ID != "vendor-bge-chat" || c[1].ID != "vendor-bge-m3-chat" || c[2].ID != "chat-model" {
+		t.Errorf("Chat %v", c)
+	}
+}
+
 // A saved list's models of other APIs are found by API, and the list says
 // it kept them, so a list saved before they were kept is known by it.
 func TestLiveServingByAPI(t *testing.T) {
@@ -86,6 +127,20 @@ func TestServesOf(t *testing.T) {
 		// Voyage AI's, which name no "embed" (heatonz on Discord)
 		"voyage-4-large": ServesEmbedding, "voyage-code-3": ServesEmbedding, "voyage/voyage-3.5-lite": ServesEmbedding,
 		"rerank-3": ServesRerank, "rerank-2.5-lite": ServesRerank,
+		// gte-*, e5-*, m3e-* and text2vec-* name no "embed" (#5416), nor does
+		// a vendor's name before bge (HeathLee: a relay's vendor-BGE-M3)
+		"gte-base":                          ServesEmbedding,
+		"Alibaba-NLP/gte-Qwen2-7B-instruct": ServesEmbedding,
+		"intfloat/e5-large":                 ServesEmbedding,
+		"moka-ai/m3e-base":                  ServesEmbedding,
+		"shibing624/text2vec-base-chinese":  ServesEmbedding,
+		"vendor-BGE-M3":                     ServesEmbedding,
+		"vendor-bge-reranker-v2-m3":         ServesRerank,
+		// bge alone names no kind: no hyphen before it, or a chat model
+		// after its family's name
+		"vendorxbge-m3":      "",
+		"vendor-bge-chat":    "",
+		"vendor-bge-m3-chat": "",
 	} {
 		if got := ServesOf(id); got != want {
 			t.Errorf("ServesOf(%q) = %q, want %q", id, got, want)

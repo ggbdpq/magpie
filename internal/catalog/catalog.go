@@ -2841,7 +2841,10 @@ const (
 // vendors' OpenAI-style lists say no more (text-embedding-3-small,
 // bge-reranker-v2-m3, tts-1, gpt-4o-mini-tts, whisper-1,
 // gpt-4o-transcribe). Voyage AI makes embedding models alone, and names
-// them voyage-* (voyage-4, voyage-code-3), with no "embed" in the id.
+// them voyage-* (voyage-4, voyage-code-3), with no "embed" in the id. So
+// do the gte-, e5-, m3e- and text2vec-* families (#5416), and BAAI's bge-m3
+// by a vendor's name too (vendor-BGE-M3, HeathLee): by its whole name, as
+// bge alone names no kind (vendor-bge-chat).
 // OpenAI's gpt-live-transcribe and gpt-realtime-whisper transcribe over its
 // Realtime API alone, not in answer to a file
 // (developers.openai.com/api/docs/guides/speech-to-text): none of these.
@@ -2855,7 +2858,9 @@ func ServesOf(id string) string {
 		return ""
 	case strings.Contains(id, "rerank"):
 		return ServesRerank
-	case strings.Contains(id, "embed") || strings.HasPrefix(id, "bge-") || strings.HasPrefix(id, "voyage-"):
+	case strings.Contains(id, "embed") || strings.HasPrefix(id, "bge-") || strings.HasSuffix(id, "-bge-m3") ||
+		strings.HasPrefix(id, "voyage-") || strings.HasPrefix(id, "gte-") || strings.HasPrefix(id, "e5-") ||
+		strings.HasPrefix(id, "m3e-") || strings.HasPrefix(id, "text2vec-"):
 		return ServesEmbedding
 	case strings.Contains(id, "whisper") || strings.Contains(id, "transcribe") ||
 		(strings.HasPrefix(id, "mimo-") && (strings.HasSuffix(id, "-asr") || strings.Contains(id, "-asr-"))):

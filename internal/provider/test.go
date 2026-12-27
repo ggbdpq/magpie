@@ -389,22 +389,21 @@ func retrievalOf(model string) string {
 	return ""
 }
 
-// retrievalOf is the retrieval API p serves model on: retrievalOf's by
-// its id, else the one its fetched list or plan keeps it apart for
-// (catalog.LiveServing, PlanRetrieval), as the gateway sends it there
+// retrievalOf is the retrieval API p serves model on: the one its fetched
+// list or plan keeps it apart for (catalog.LiveServing, PlanRetrieval),
+// else retrievalOf's by its id, as the gateway sends it there
 // (RetrievalModels) whatever its id says: a list's "type": "embedding" on
 // an id with no "embed" in it was asked to chat (JonahFu on X: Test on an
-// embedding model's own right-click).
+// embedding model's own right-click). The list's word is over the id's, as
+// the fetch keeps it: "type": "reranking" on gte-ranker, whose id's family
+// says embedding.
 func (p *Provider) retrievalOf(model string) string {
-	if kind := retrievalOf(model); kind != "" {
-		return kind
-	}
 	for _, m := range append(catalog.LiveServing(p.ID, ""), p.PlanRetrieval("")...) {
 		if m.ID == model && (m.Serves == catalog.ServesEmbedding || m.Serves == catalog.ServesRerank) {
 			return m.Serves
 		}
 	}
-	return ""
+	return retrievalOf(model)
 }
 
 // tinyRetrieval is the smallest request for a model of kind's at an

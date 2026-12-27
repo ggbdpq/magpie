@@ -7240,6 +7240,35 @@ function refreshUsage(now = false) {
   return flight;
 }
 renderUsageEvery();
+// The soonest expiry alone doesn't say how many resets are about to
+// run out (#3584). Only the individual dates in (now, now + 2h] count.
+// The page's own tick revisits the count at the next entry or expiry,
+// even with automatic reads off. Nothing is spent or read again.
+function expiringResets(each) {
+  const line = el("div", "resets-soon");
+  let next = 0;
+  line.draw = () => {
+    const now = Date.now();
+    if (now < next) return;
+    next = Infinity;
+    let fiveHour = 0, weekly = 0, other = 0;
+    for (const c of each) {
+      const at = Date.parse(c.until);
+      if (!(at > now)) continue;
+      const start = at - 2 * 36e5;
+      next = Math.min(next, start > now ? start : at);
+      if (start > now) continue;
+      if (c.window === "fiveHour") fiveHour++;
+      else if (c.window === "weekly") weekly++;
+      else other++;
+    }
+    const resets = resetCounts(fiveHour, weekly, other);
+    line.hidden = !resets;
+    line.textContent = resets ? t("Expiring within 2 hours: {resets}", { resets }) : "";
+  };
+  line.draw();
+  return line;
+}
 // the refresh is looked at each second only while the page is in sight: a
 // look with nothing to do wakes the web content process all the same
 // (#3185), so out of sight there is none until it is shown again
@@ -7248,6 +7277,7 @@ function usageTicks() {
   if ($("#view-usage").hidden || document.hidden) { clearInterval(usageSecond); usageSecond = 0; return; }
   usageSecond ||= setInterval(() => {
     if ($("#view-usage").hidden || document.hidden) return usageTicks();
+    if (usageTab === "usage") for (const line of document.getElementsByClassName("resets-soon")) line.draw();
     if (!usageEvery || view !== "usage" || document.querySelector(".pop:not([hidden])")) return;
     if (performance.now() - usageLast >= usageEvery * 1000) refreshUsage();
   }, 1000);

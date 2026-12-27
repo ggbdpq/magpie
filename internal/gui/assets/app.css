@@ -1631,6 +1631,8 @@ body.panel .row.pref.flash { border-radius: 10px; }
 :root[data-colorblind="1"] :is(.qc-line, .qc-dash)[data-series="4"] { stroke-dasharray: 3.5 4 3.5 9; }
 :root[data-colorblind="1"] :is(.qc-line, .qc-dash)[data-series="5"] { stroke-dasharray: 16 4; }
 :root[data-colorblind="1"] :is(.qc-line, .qc-dash)[data-series="6"] { stroke-dasharray: 12 4 3.5 4 3.5 4; }
+.resets-soon { margin-top: 9px; font-size: 10.5px; color: var(--amber); }
+.resets-soon:not([hidden]) + .quota-resets { margin-top: 2px; }
 .quota-resets { display: flex; align-items: center; gap: 8px; margin-top: 9px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .quota-resets .text { margin-left: auto; flex: none; font-size: 11px; padding: calc(2px + var(--trim, 0px)) 7px; }
 /* a plugin card's own buttons (cardactions.js): to the right, wrapping

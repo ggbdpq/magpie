@@ -16067,6 +16067,7 @@ function renderQuotas(lazy) {
       if (!brief && !history && sub.resets?.count && resetsShown()) {
         const r = el("div", "quota-resets");
         r.append(resetsWords(sub.resets, sub));
+        if (!sub.error && !sub.asOf && sub.resets.each?.length) box.append(expiringResets(sub.resets.each));
         // only Codex's are spent from here: a GLM team's are spent on
         // bigmodel.cn, a plugin's wherever its vendor spends them
         if (codexResetCard(sub)) {
@@ -17626,14 +17627,19 @@ function panelQuotaCard(q, first = false) {
 // panelOptsFolded: the panel cards, by id, whose options are folded.
 const panelOptsFolded = new Set(kept("panelOptsFolded", []));
 
+// The same counts for the resets left and those about to run out.
+function resetCounts(fiveHour, weekly, other) {
+  const parts = [];
+  if (fiveHour) parts.push(t(fiveHour === 1 ? "1 five-hour reset" : "{n} five-hour resets", { n: fiveHour }));
+  if (weekly) parts.push(t(weekly === 1 ? "1 weekly reset" : "{n} weekly resets", { n: weekly }));
+  if (other) parts.push(t(other === 1 ? "1 reset" : "{n} resets", { n: other }));
+  return parts.join(" · ");
+}
 // resetsWords: "↺ 2 resets · until Sat 22:30"; a GLM team's by window.
 function resetsWords(r, q) {
   const w = el("span", "resets-words");
   if (r.byWindow) {
-    const parts = [];
-    if (r.fiveHour) parts.push(t(r.fiveHour === 1 ? "1 five-hour reset" : "{n} five-hour resets", { n: r.fiveHour }));
-    if (r.weekly) parts.push(t(r.weekly === 1 ? "1 weekly reset" : "{n} weekly resets", { n: r.weekly }));
-    w.append(el("span", "resets-n", "↺ " + parts.join(" · ")));
+    w.append(el("span", "resets-n", "↺ " + resetCounts(r.fiveHour, r.weekly)));
     // a GLM Coding plan's resets, a team's or the person's own (#1191)
     w.title = r.team ? t("The team plan's resets, used on bigmodel.cn or z.ai") : t("The plan's resets, used on bigmodel.cn or z.ai");
     if (r.until) {
@@ -17644,7 +17650,7 @@ function resetsWords(r, q) {
     if (r.each?.length) w.title += "\n" + resetsEach(r);
     return w;
   }
-  w.append(el("span", "resets-n", "↺ " + t(r.count === 1 ? "1 reset" : "{n} resets", { n: r.count })));
+  w.append(el("span", "resets-n", "↺ " + resetCounts(0, 0, r.count)));
   if (r.until) {
     const at = new Date(r.until);
     w.append(el("span", "resets-until", " · " + t("until {when}", { when: resetClock(at) })));

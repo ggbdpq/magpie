@@ -2,6 +2,7 @@
 // kernel adds them to i18n.js's (magpie.strings).
 magpie.strings({
   zh: {
+    "Expiring within 2 hours: {resets}": "2 小时内到期：{resets}",
     "{year} in review": "{year} 年度回顾",
     "days used": "使用天数",
     "Busiest: {day}": "调用最多：{day}",
@@ -331,6 +332,7 @@ magpie.strings({
     "Counted from gateway usage reports and agents' own session files · {path}": "统计自网关用量记录与各 Agent 自己的会话文件 · {path}",
   },
   "zh-TW": {
+    "Expiring within 2 hours: {resets}": "2 小時內到期：{resets}",
     "{year} in review": "{year} 年度回顧",
     "days used": "使用天數",
     "Busiest: {day}": "呼叫最多：{day}",
@@ -660,6 +662,7 @@ magpie.strings({
     "Counted from gateway usage reports and agents' own session files · {path}": "統計自閘道用量記錄與各 Agent 自己的會話檔案 · {path}",
   },
   ja: {
+    "Expiring within 2 hours: {resets}": "2 時間以内に期限切れ：{resets}",
     "{year} in review": "{year}年の振り返り",
     "days used": "利用日数",
     "Busiest: {day}": "最多の日：{day}",
@@ -989,6 +992,7 @@ magpie.strings({
     "Counted from gateway usage reports and agents' own session files · {path}": "ゲートウェイの使用量レポートと各エージェント自身のセッションファイルから集計 · {path}",
   },
   de: {
+    "Expiring within 2 hours: {resets}": "Ablauf in den nächsten 2 Stunden: {resets}",
     "{year} in review": "{year} im Rückblick",
     "days used": "Tage genutzt",
     "Busiest: {day}": "Meiste Aufrufe: {day}",
@@ -1318,6 +1322,7 @@ magpie.strings({
     "Counted from gateway usage reports and agents' own session files · {path}": "Aus Gateway-Nutzungsberichten und den eigenen Sitzungsdateien der Agenten gezählt · {path}",
   },
   ko: {
+    "Expiring within 2 hours: {resets}": "2시간 안에 만료: {resets}",
     "{year} in review": "{year}년 돌아보기",
     "days used": "사용한 날",
     "Busiest: {day}": "가장 많은 날: {day}",

@@ -32,7 +32,7 @@ const quotas = [
       each: [{ until: b, window: "weekly" }, { until: c, window: "fiveHour" }] } },
 ];
 
-function serve(lang) {
+function serve(lang, list = quotas) {
   const settings = { theme: "light", lang, tray: "panel", quotaLeft: false, currency: "usd", trayUsages: ["codex", "zhipu", "codex-plugin", "glm"], trayUsageEvery: 3 };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -41,7 +41,7 @@ function serve(lang) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
     if (url.pathname === "/api/settings") return json(settings);
-    if (url.pathname === "/api/usage/quotas") return json(quotas);
+    if (url.pathname === "/api/usage/quotas") return json(list);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -83,6 +83,30 @@ const words = {
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: resets expiring within two hours on Overview`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const now = Date.UTC(2027, 0, 5, 12);
+    await page.clock.install({ time: now - 60000 });
+    await page.clock.pauseAt(now);
+    await page.addInitScript(() => localStorage.setItem("magpie.usageEvery", "0"));
+    const at = (ms) => new Date(now + ms).toISOString();
+    const each = [{ until: at(-1) }, { until: at(0) }, {}, { until: "invalid" },
+      { until: at(1000), window: "fiveHour" }, { until: at(72e5), window: "fiveHour" }, { until: at(72e5 + 1), window: "weekly" }];
+    const team = { ...quotas[1], resets: { ...quotas[1].resets, each, until: at(1000) } };
+    const plugin = { ...quotas[2], resets: { count: 2, until: at(1000) } };
+    await page.route("**/*", serve("en", [team, plugin]));
+    await page.goto("http://magpie.test/?view=usage");
+    await page.waitForSelector(".quota-resets .resets-n", { state: "attached" });
+    const notices = () => page.locator(".resets-soon:visible").allTextContents();
+    assert.deepEqual(await notices(), ["Expiring within 2 hours: 2 five-hour resets"], "only individual resets in (now, now + 2h]");
+    await page.clock.fastForward(1000);
+    assert.deepEqual(await notices(), ["Expiring within 2 hours: 1 five-hour reset · 1 weekly reset"]);
+    await page.clock.fastForward(72e5);
+    assert.deepEqual(await notices(), [], "even an open card loses its notice");
+  });
+
   for (const lang of Object.keys(words)) {
     const w = words[lang];
     test(`${engine} ${lang}: a card's resets, hovered, list each one and when it runs out`, async (t) => {

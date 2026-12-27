@@ -210,6 +210,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.waitForFunction(() => document.body.classList.contains("side-nav"));
       const sel = ["#themeSegs .opt.on", "#birdSegs .opt.on", "body.side-nav #prefs.on svg"];
       const before = await settled(page, sel);
+      const preview = () => page.locator('#accentPick .swatch[data-accent=""]').evaluate((e) => getComputedStyle(e).backgroundColor);
+      assert.equal(await preview(), before.fg, "Default previews the neutral ink of a chosen option");
       same(before, before.fg, "magpie's own look: what is chosen is in the text's ink");
       // 「主题深色依然还是灰色」: the chosen option's thumb is tinted too,
       // and with no accent is the raised grey the header switch's is
@@ -226,6 +228,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.waitForFunction((w) => getComputedStyle(document.documentElement).getPropertyValue("--mark").trim() === w, want);
         const r = await settled(page, sel);
         assert.notEqual(r.mark, r.fg);
+        assert.equal(await preview(), before.fg, "Default stays neutral when a colour is picked");
         same(r, r.mark, `${v}: what is chosen is in the colour picked`);
         assert.deepEqual(await grounds(), thumbs.map(() => rgbOf(varOf(v, "--mark-fill", theme === "dark"))), `${v}: the chosen thumb is tinted`);
       }

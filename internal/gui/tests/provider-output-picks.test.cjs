@@ -1,6 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // #875: a provider's Max output has the usual sizes under it, one click
-// each, as its Context window has (8K … 128K): a click fills the box and
+// each, as its Context window has (8K … 256K): a click fills the box and
 // lights, a size typed lights its pick, and the Save sends it. Under More
 // endpoints, Anthropic URL and Responses URL stand on one line rather than
 // wrap their last character (Anthropic 地址's 址) under them. English and
@@ -34,7 +34,9 @@ function serve(lang, posts) {
     if (url.pathname === "/api/providers") return json(providers);
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname.startsWith("/api/provider/")) {
-      posts.push({ path: url.pathname, body: route.request().postDataJSON() });
+      const body = route.request().postDataJSON();
+      posts.push({ path: url.pathname, body });
+      if (url.pathname === "/api/provider/save") provider.outputs = body.outputs;
       return json(providers);
     }
     if (url.pathname.startsWith("/api/")) return json({});
@@ -61,18 +63,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const box = page.locator("input.outputs");
       await box.waitFor();
       const picks = box.locator("xpath=following-sibling::div[contains(@class,'cxpicks')]").locator(".cxpick");
-      assert.deepEqual(await picks.allInnerTexts(), ["8K", "16K", "32K", "64K", "128K"]);
+      const lit = box.locator("xpath=following-sibling::div").locator(".cxpick.on");
+      assert.deepEqual(await picks.allInnerTexts(), ["8K", "16K", "32K", "64K", "128K", "256K"]);
       assert.equal(await page.locator(".cxpicks .cxpick.on").count(), 0, "nothing lit while empty");
 
       // a click fills the box and lights; a size typed lights its pick
       await picks.nth(2).click();
       assert.equal(await box.inputValue(), "32k");
-      assert.deepEqual(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").allInnerTexts(), ["32K"]);
+      assert.deepEqual(await lit.allInnerTexts(), ["32K"]);
       await box.fill("64000");
-      assert.deepEqual(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").allInnerTexts(), ["64K"]);
+      assert.deepEqual(await lit.allInnerTexts(), ["64K"]);
       await box.fill("64k, model-1=8k");
-      assert.equal(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").count(), 0, "a per-model value lights no pick");
-      await picks.nth(4).click();
+      assert.equal(await lit.count(), 0, "a per-model value lights no pick");
+      await picks.nth(5).click();
+      assert.equal(await box.inputValue(), "256k");
+      assert.deepEqual(await lit.allInnerTexts(), ["256K"]);
 
       // More endpoints: each label on one line
       await page.locator(".editor .more:not(.advanced) > summary").click();
@@ -84,10 +89,23 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       }
       if (process.env.ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.ARTIFACT_DIR, `provider-output-picks-${engine}-${lang}.png`) });
 
-      await page.getByRole("button", { name: zh ? "保存" : "Save", exact: true }).click();
-      await page.waitForFunction(() => !document.querySelector("input.outputs"));
-      assert.deepEqual(posts.map((p) => p.path), ["/api/provider/save"]);
-      assert.deepEqual(posts[0].body.outputs, { "*": 128000 });
+      // #10013: 256K is a pick, not a cap. A larger value still saves as typed.
+      const saveAndReopen = async (n) => {
+        await page.getByRole("button", { name: zh ? "保存" : "Save", exact: true }).click();
+        await page.waitForFunction(() => !document.querySelector("input.outputs"));
+        assert.deepEqual(posts.map((p) => p.path), ["/api/provider/save"]);
+        assert.deepEqual(posts.shift().body.outputs, { "*": n * 1000 });
+        await page.locator(".row.provider[data-id]").click();
+        await unfold(page);
+        assert.equal(await box.inputValue(), n + "k");
+      };
+      await saveAndReopen(256);
+      assert.deepEqual(await lit.allInnerTexts(), ["256K"]);
+      await box.fill("384k");
+      await saveAndReopen(384);
+      assert.equal(await lit.count(), 0);
+      await picks.nth(4).click();
+      await saveAndReopen(128);
       assert.deepEqual(errors, []);
     });
   }

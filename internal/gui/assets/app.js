@@ -16111,7 +16111,7 @@ function renderQuotas(lazy) {
   requestAnimationFrame(focusQuotaCard);
 }
 
-// A subscription's accounts: one in full (the last to answer), the others
+// A subscription's accounts: one in full (usageShown), the others
 // in brief (whqtian, ARNO); the panel leaves those out. Remembered per
 // account (magpie.usageAccounts), and what the card's button opened
 // (magpie.usageAcctsOpened) so its fold folds only those.
@@ -16122,6 +16122,9 @@ addEventListener("storage", (e) => {
   if (["magpie.usageOpen", "magpie.usageAccounts", "magpie.usageAcctsOpened"].includes(e.key)) { usageFolds(); renderQuotas(); }
 });
 function usageShown(subs) {
+  return mode === "panel" || subs.length < 2 ? lastToAnswer(subs) : overviewAccount(subs);
+}
+function lastToAnswer(subs) {
   let pick = subs[0];
   for (const q of subs) if (q.lastServedAt && (!pick.lastServedAt || q.lastServedAt > pick.lastServedAt)) pick = q;
   return pick;

@@ -1,6 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // A subscription with several accounts shows one of them in full on the
-// Usage page — the one that answered last, else the first — and the others
+// Usage page — normally the last to answer, else the first — and the others
 // in brief, their bars without when they reset (whqtian on Discord: 只显示
 // 一个账号即可，其他的可以点击展开; ARNO: 以前每个账号所占的空间很小，基本
 // 能一页看到所有账号… 关了magpie后又得一个个展开); the tray panel leaves the
@@ -69,6 +69,27 @@ const cards = (page) => page.evaluate(() => [...document.querySelectorAll("#subs
 }));
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a depleted default gives way only to an account with allowance left`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    const last = wb("charlie@example.com", 100, ago(1));
+    const next = wb("bravo@example.com", 20, ago(30));
+    const stale = { ...wb("old@example.com", 10, ago(5)), asOf: ago(5) };
+    const list = [wb("alpha@example.com", 10), next, stale, last];
+    await page.route("**/*", serve("en", false, () => list));
+    await page.goto("http://magpie.test/?view=usage");
+    await page.waitForSelector(".subscription-account .user", { state: "attached" });
+    const full = async () => (await cards(page))[0].full;
+    assert.deepEqual(await full(), [next.user], "skip the depleted default and the stale reading");
+    list[3] = wb(last.user, 40, last.lastServedAt);
+    await page.evaluate(() => loadQuotas(true));
+    assert.deepEqual(await full(), [last.user], "the last to answer is back after a refresh");
+    list.splice(0, list.length, wb(next.user, 100, next.lastServedAt), last);
+    await page.evaluate(() => loadQuotas(true));
+    assert.deepEqual(await full(), [last.user], "no alternative: keep the usual default");
+  });
+
   for (const lang of ["en", "zh"]) {
     const w = words[lang];
     test(`${engine} ${lang}: several accounts: one in full, the others in brief, each remembered`, async (t) => {

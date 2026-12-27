@@ -1759,12 +1759,18 @@ one when all are folded (`drawFoldAll`; lyj1115 on X), as Routing's sessions
 have (`.rt-fold-all`). It keeps nothing of its own: it turns the folds the
 cards have, `usageAllFolded` for a card with All N accounts and each
 account's own for the rest, so a card opened by hand afterwards opens alone
-and a reload keeps it. Opened, a card's accounts are as they come, the last
-to answer in full. It is there with two cards that fold and not over the
+and a reload keeps it. Opened, a card's accounts are as they come (below).
+It is there with two cards that fold and not over the
 table. With none open the cards stand in rows of one height (`usageShut`),
 one with nothing to fold too; in one column each is as tall as what it
 holds. See
 `usage-fold-all.test.cjs`.
+
+On Overview, the last account to answer (else the first) is in full by
+default. When that subscription is at zero (`quotaAtZero`), the last to
+answer among those with a window still to spend takes its place (#5598,
+laincat). A failed or old reading counts neither way. This changes no
+order, remembered fold or tray default. See `usage-fold.test.cjs`.
 
 The Usage page's allowances are cards, or a table when the reader picks
 Table in the Allowances head (`#quotaView`; zysicyj on X: a dozen-plus

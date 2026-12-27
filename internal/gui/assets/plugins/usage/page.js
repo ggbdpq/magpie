@@ -2102,6 +2102,27 @@ function overviewCards(list) {
   list = hid.size ? list.filter((q) => !hid.has(cardHideKey(q)) || cardPeeked(q)) : list;
   return besideShown(list, modelsAllOff, (q) => !quotaSilent(q)).map(withoutHiddenRows);
 }
+// The Overview shows the last to answer in full, unless it has nothing
+// left and another subscription account has a window still to spend
+// (#5598). Not being at zero isn't enough: a failed read isn't either.
+// Decide once per group (renderQuotas groups anew on each draw), not
+// once per row. usageAcctOpen still honours each account's own fold.
+const overviewPicks = new WeakMap();
+function overviewAccount(subs) {
+  if (overviewPicks.has(subs)) return overviewPicks.get(subs);
+  let pick = lastToAnswer(subs);
+  const now = Date.now();
+  const fresh = (q) => q.user && !q.from && !q.key && !q.signInKey && (!q.kind || q.kind === "subscription")
+    && !q.asOf && !q.error && !q.readDeferred && !q.readError && q.windows?.length
+    && q.windows.every((w) => !w.notReadSince && !w.historyMissing && (!w.resetsAt || Date.parse(w.resetsAt) > now));
+  if (fresh(pick) && quotaAtZero(pick) && !quotaCyclePicks.has(usageAcctKey(pick))
+    && !state.settings?.usageWindowsHidden?.some((k) => k.startsWith(windowHideKey(pick, "")))) {
+    const left = (w) => !w.heldBy && !w.aside && (w.unlimited || w.balance > 0 || !quotaNoShare(w) && w.used >= 0 && w.used < 100);
+    pick = lastToAnswer(subs.filter((q) => !q.off && !q.held && fresh(q) && q.windows.some(left))) || pick;
+  }
+  overviewPicks.set(subs, pick);
+  return pick;
+}
 // A provider's cards can be shown inside another's on the Overview
 // (FrankYa25198244 on X: a relay's own quota source, a custom provider
 // kept for its numbers, on the card of the provider it pays for), from the
@@ -7574,7 +7595,7 @@ function packUsageNow(list) {
 // all are folded (lyj1115 on X), as Routing's sessions have. foldCards: the
 // cards as drawn, each with its accounts (quotaCardMenus). It turns the same
 // folds the cards have: All N accounts' (quotaall.js), or each account's own.
-// Opened, a card's accounts are as they come: the last to answer in full.
+// Opened, a card's accounts are as they come (overviewAccount).
 let foldCards = [];
 const foldStrip = ([card]) => card.querySelector(":scope > .quota-all");
 function drawFoldAll() {

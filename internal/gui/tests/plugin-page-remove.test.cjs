@@ -105,6 +105,48 @@ const dialog = (page) => page.locator("dialog.action-confirm[open]");
 const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Discover removes only an installed plugin after confirmation (#6509)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 800, height: 760 } });
+    const asked = [], spec = "@acme/opencode-chat";
+    await page.route("**/*", server("en", asked));
+    await page.route("**/api/plugins/listings*", (r) => r.fulfill({ json: { listings: [
+      { package: spec, name: "Chat", npm: { version: "2.0.0" } },
+      { package: "@acme/other", name: "Other", npm: { version: "1.0.0" } },
+    ] } }));
+    await page.goto("http://magpie.test/?view=plugins");
+    const card = page.locator(`.pm-card[data-pkg="${spec}"].have`).first();
+    await card.waitFor();
+    const rm = card.locator(".pm-remove");
+    assert.equal(await rm.count(), 1, "the installed card offers Remove");
+    const other = page.locator('.pm-card[data-pkg="@acme/other"]').first();
+    await other.waitFor();
+    assert.equal(await other.locator(".pm-remove").count(), 0);
+    await rm.press("Enter");
+    await dialog(page).waitFor();
+    assert.equal(await page.locator(".pm-detail").count(), 0);
+    assert.equal(await dialog(page).locator("h2").innerText(), W.en.title("Chat"));
+    assert.equal(await dialog(page).locator("p").innerText(), W.en.moved);
+    assert.equal(await dialog(page).locator("button:focus").innerText(), W.en.no);
+    await page.keyboard.press("Enter");
+    await dialog(page).waitFor({ state: "detached" });
+    assert.deepEqual(asked, []);
+
+    // The same package installed under a different spec is not this card's.
+    await page.route("**/api/plugins", (r) => r.fulfill({ json: { plugins: [{ spec: spec + "@3" }] } }), { times: 1 });
+    const read = page.waitForResponse("**/api/plugins");
+    await rm.click();
+    await (await read).finished();
+    await frames(page);
+    assert.equal(await dialog(page).count(), 0);
+    assert.deepEqual(asked, []);
+    await rm.click();
+    await dialog(page).getByRole("button", { name: W.en.yes }).click();
+    await card.waitFor({ state: "detached" });
+    assert.deepEqual(asked, [{ spec }]);
+  });
+
   test(`${engine}: a plugin's page tab removes its plugin from a right-click`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

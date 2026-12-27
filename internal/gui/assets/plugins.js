@@ -774,6 +774,16 @@
       b.title = t("magpie's own sign-in to this subscription is deprecated: this plugin takes its place, and accounts signed in there move to it");
       meta.append(b);
     }
+    if (e) {
+      const rm = el("button", "text quiet danger pm-remove", t("Remove"));
+      rm.title = t("Remove {name}…", { name: l.name });
+      rm.disabled = window.pmRemove.held(e);
+      rm.onclick = (ev) => {
+        ev.stopPropagation();
+        import("./pluginpagemenu.js").then((m) => m.ask(rm, e)).catch(statusErr);
+      };
+      meta.append(rm);
+    }
     c.append(top);
     showSource(c, l);
     c.append(sum, meta);

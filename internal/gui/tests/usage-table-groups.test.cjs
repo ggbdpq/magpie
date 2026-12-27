@@ -31,15 +31,15 @@ const unnamed = [
   { provider: "zai", name: "Z.ai", icon: "zai", windows: [w("5 hours", 64, 1), w("7 days", 12, 70)] },
 ];
 
-function serve(lang, quotas) {
-  const settings = { theme: "light", lang, tray: "panel", quotaLeft: false, currency: "usd" };
+function serve(lang, quotas, prefs = {}) {
+  const settings = () => ({ theme: "light", lang, tray: "panel", quotaLeft: false, currency: "usd", ...prefs });
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
-    if (url.pathname === "/api/settings") return json(settings);
+    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: settings() });
+    if (url.pathname === "/api/settings") return json(settings());
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true } });
     if (url.pathname === "/api/usage/quotas") return json(quotas);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
@@ -54,6 +54,58 @@ function serve(lang, quotas) {
 const COUNT = { en: "3 accounts", zh: "3 个账号", "zh-TW": "3 個帳號", ja: "3 個のアカウント", de: "3 Konten" };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": move the table's provider with its accounts, in the cards' order (#11322)", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 420, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    page.setDefaultNavigationTimeout(60000);
+    const saved = [];
+    await page.addInitScript(() => localStorage.setItem("magpie.quotaView", '"table"'));
+    const prefs = { usageOrder: ["zcode", "kimi", "qoder", "away"] };
+    await page.route("**/*", serve("en", accounts, prefs));
+    await page.route("**/api/usage/arrange", (route) => {
+      const { order } = route.request().postDataJSON();
+      saved.push(order);
+      prefs.usageOrder = order;
+      return route.fulfill({ json: { usageOrder: order } });
+    });
+    await page.goto("http://magpie.test/?view=usage");
+    const table = page.locator(".qt");
+    await table.locator(".qt-fold").first().click();
+    const handles = table.locator(".us-handle");
+    assert.equal(await handles.count(), 3, "one drag handle per provider, not per account");
+    const ids = () => table.locator("tbody tr").evaluateAll((rs) => rs.map((r) => r.dataset.provider));
+    const from = await handles.first().boundingBox(), to = await handles.last().boundingBox();
+    const x = from.x + from.width / 2;
+    await page.mouse.move(x, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, to.y + to.height / 2, { steps: 8 });
+    await Promise.all([page.waitForResponse("**/api/usage/arrange"), page.mouse.up()]);
+    await table.locator("tbody tr").first().waitFor();
+    assert.deepEqual(await ids(), ["kimi", "qoder", "zcode", "zcode", "zcode", "zcode"]);
+    await Promise.all([page.waitForResponse("**/api/usage/arrange"), handles.last().press("Alt+ArrowUp")]);
+    assert.deepEqual(await ids(), ["kimi", "zcode", "zcode", "zcode", "zcode", "qoder"]);
+    assert.equal(await page.evaluate(() => document.activeElement.closest("tr")?.dataset.provider), "zcode");
+    const sort = table.locator(".qt-sort").first();
+    await sort.click();
+    assert.equal(await handles.count(), 0, "a column's order isn't a manual one");
+    await sort.click();
+    await sort.click();
+    assert.equal(await handles.count(), 3);
+    await page.locator("#quotaView .opt").first().click();
+    const cards = page.locator("#subscriptionUsage > .subscription-card");
+    assert.deepEqual(await cards.evaluateAll((cs) => cs.map((c) => c.dataset.key)), ["kimi", "zcode", "qoder"]);
+    assert.deepEqual(saved, [["kimi", "qoder", "zcode", "away"], ["kimi", "zcode", "qoder", "away"]]);
+
+    // Even when the last provider shares the first one's card, its
+    // separate table row keeps the saved place, not the card's.
+    prefs.usageBound = { qoder: "kimi" };
+    await page.reload();
+    await handles.first().waitFor();
+    assert.deepEqual(await ids(), ["kimi", "zcode", "zcode", "zcode", "zcode", "qoder"]);
+  });
+
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     for (const width of [1100, 420]) {
       test(`${engine} ${lang} ${width}px: a provider's accounts fold under its row`, async (t) => {

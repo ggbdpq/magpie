@@ -15931,7 +15931,7 @@ function renderQuotas(lazy) {
   const shown = overviewCards(cards);
   subscriptions.hidden = !shown.length;
   // the table: a row an account, in the cards' order
-  const rows = quotaView === "table" && shown.length && (window.quotaTable ? quotaTable(byUsageOrder(keyCards(shown))) : void quotaTableJS());
+  const rows = quotaView === "table" && shown.length && (window.quotaTable ? quotaTable(byUsageOrder(keyCards(shown), true)) : void quotaTableJS());
   subscriptions.classList.toggle("tabled", !!rows);
   if (rows) {
     usagePack.disconnect();
@@ -16226,7 +16226,7 @@ function usageAcctFold(q, open) {
 
 // The Usage cards in their dragged order (usageOrder); the rest after, in
 // provider.InProviderOrder. The tray's Usage tab follows it too.
-function byUsageOrder(list) {
+function byUsageOrder(list, table = false) {
   const order = state.settings?.usageOrder || [];
   const rank = (k) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
   // a Remote magpie's card at the earlier of its own place and its
@@ -16235,46 +16235,23 @@ function byUsageOrder(list) {
   // and its host's: a card made for a host with none of its own, dragged,
   // is saved by the host's id, and went back to where the merged one was
   // (义博Bioinfo on Discord)
+  // Bound providers have separate rows in the table. If both show,
+  // respect the row's own saved place rather than pin it to its host.
+  const shown = table ? new Set(list.map((q) => q.provider)) : null;
   const at = (q) => {
-    const to = usageBoundTo(q) || q.from && q.provider.split("/")[0];
+    const bound = usageBoundTo(q);
+    if (bound && shown?.has(bound) && order.includes(q.provider)) return rank(q.provider);
+    const to = bound || q.from && q.provider.split("/")[0];
     return to ? Math.min(rank(q.provider), rank(to)) : rank(q.provider);
   };
   return [...list].sort((a, b) => at(a) - at(b) || rank(a.provider) - rank(b.provider));
 }
 
-// usageHandle: a card's logo is its handle (drag, or Alt+arrows); a grip
-// shows by it on hover.
 let usageArranging = false, usageRenderPending = false;
-function usageHandle(sub, card) {
-  const b = el("button", "ag-handle us-handle");
-  b.type = "button";
-  b.setAttribute("aria-label", t("Arrange {agent}", { agent: sub.name }));
-  b.title = t("Drag to reorder · Alt+arrow keys to move");
-  b.append(icon(sub.icon));
-  b.onkeydown = (e) => {
-    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
-    if (!e.altKey || !step) return;
-    e.preventDefault();
-    const keys = usageKeys();
-    moveUsage(sub.provider, keys.indexOf(sub.provider) + step);
-    // the cards were drawn anew: keep the keyboard on this one
-    $(`#subscriptionUsage > [data-key="${CSS.escape(sub.provider)}"] .us-handle`)?.focus(NO_SCROLL);
-  };
-  b.onpointerdown = (e) => {
-    if (usageArranging) return;
-    const list = $("#subscriptionUsage");
-    usageArranging = dragCards(e, b, card, list, [...list.children], (to) => moveUsage(sub.provider, to), () => {
-      usageArranging = false;
-      if (usageRenderPending) { usageRenderPending = false; renderQuotas(); }
-    }, usageLayout);
-    if (usageArranging) unpin($("#view-usage"));
-  };
-  return b;
-}
-
-// the subscriptions in the order on the page: the Usage page's cards, or
-// in the panel the rows of its Allowances tab's arranging
-const usageKeys = () => [...new Set([...(mode === "panel" ? $$("#panelQuota .pq-arow") : $("#subscriptionUsage").children)].map((c) => c.dataset.key))];
+// A card, a provider's rows in the table, or a row in the tray panel.
+const usageItems = () => [...$$(mode === "panel" ? "#panelQuota .pq-arow"
+  : "#subscriptionUsage > .subscription-card, #subscriptionUsage .qt tbody")];
+const usageKeys = () => [...new Set(usageItems().map((c) => c.dataset.key))];
 
 // moveUsage puts the card at index `to` among those on the page; what the
 // order named that isn't on it now (an account signed out) keeps its place

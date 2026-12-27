@@ -226,20 +226,29 @@ function quotaTable(subs) {
   if (more) head.append(el("th", "qt-w", t("Other")));
   table.append(el("thead", "", head));
 
-  const body = el("tbody");
+  // One drag moves a provider, including its open accounts and any
+  // separate balance row. A column's sort, instead, owns the order.
+  const bodies = new Map();
+  const arrange = !sorted && new Set(subs.map((q) => q.provider)).size > 1;
   const cols = names.length + (more ? 1 : 0);
   for (const g of groups) {
+    const first = g.rows[0].sub;
+    const body = bodies.get(first.provider) || table.createTBody();
+    body.dataset.key = first.provider;
+    const logo = arrange && !body.rows.length ? usageHandle(first, body) : icon(first.icon);
+    if (arrange) bodies.set(first.provider, body);
     const several = g.rows.length > 1;
     if (several) {
-      const p = g.rows[0].sub.provider, open = opened.has(p);
+      const p = first.provider, open = opened.has(p);
       const tr = el("tr", "qt-group");
       tr.dataset.provider = p;
       const s = el("td", "qt-sub");
-      const b = el("button", "qt-id qt-fold");
+      const b = el("button", "qt-fold", el("b", "", quotaName(first)));
       b.type = "button";
       b.setAttribute("aria-expanded", String(open));
-      b.append(el("span", "chev", svg(CHEV_R, 10, 1.6)), icon(g.rows[0].sub.icon), el("b", "", quotaName(g.rows[0].sub)));
-      s.append(b);
+      const who = el("div", "qt-id");
+      who.append(el("span", "chev", svg(CHEV_R, 10, 1.6)), logo, b);
+      s.append(who);
       tr.append(s);
       const n = t("{n} accounts", { n: g.rows.length });
       const ci = !open && checkin(g.rows.find((r) => r.sub.checkins)?.sub, true);
@@ -260,7 +269,8 @@ function quotaTable(subs) {
         tr.append(c);
       }
       if (more) tr.append(el("td", "qt-w qt-other"));
-      tr.onclick = () => {
+      tr.onclick = (e) => {
+        if (e.target.closest(".us-handle")) return;
         const back = document.activeElement === b;
         if (open) opened.delete(p); else opened.add(p);
         keep("quotaTableOpen", [...opened]);
@@ -279,7 +289,7 @@ function quotaTable(subs) {
       const s = el("td", "qt-sub");
       if (!several) {
         const who = el("div", "qt-id");
-        who.append(icon(sub.icon), el("b", "", quotaName(sub)));
+        who.append(logo, el("b", "", quotaName(sub)));
         s.append(who);
       }
       if (sub.plan || sub.until) s.append(planSpan(sub));
@@ -323,7 +333,6 @@ function quotaTable(subs) {
       body.append(tr);
     }
   }
-  table.append(body);
   wrap.append(table);
   return wrap;
 }

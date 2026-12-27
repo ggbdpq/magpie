@@ -89,7 +89,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const heads = await page.$$eval(".qt thead th", (ths) => ths.map((x) => x.textContent.trim()));
         assert.equal(heads.length, 2 + 4 + 1, `${heads}`);
         // the cards' figures, the same readings
-        const nth = (n) => page.$eval(`.qt tbody tr:nth-child(${n})`, (tr) => tr.innerText.replace(/\s+/g, " "));
+        const nth = (n) => page.locator(".qt tbody tr").nth(n - 1).evaluate((tr) => tr.innerText.replace(/\s+/g, " "));
         // Codex's five accounts: their windows' mean share
         const group = await nth(1);
         assert.match(group, /Codex/);

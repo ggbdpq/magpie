@@ -1780,6 +1780,11 @@ both) and the rest of an account's windows in a last column; a failed read
 and a balance say so across the windows. A head sorts by it (most used first
 for a window, A first for a name), again the other way, a third time back
 to the cards' order; accounts with nothing in that column stay last.
+In the cards' order, dragging a provider's logo or pressing Alt and an
+arrow on it moves its whole table body, open accounts included (#11322,
+kingball2333). The cards and table share the order and save it the same
+way (usageHandle, moveUsage). A provider shown on another's card keeps
+its own place when both have rows here. A column sort hides the handles.
 A column is how long its windows run, not what they are called
 (`columnOf`; normalcoder_ on X, then LotusDecoder: Volcengine's "Weekly",
 Zhipu's "MCP · Month" and Antigravity's pools' 5 hours and 7 days went in

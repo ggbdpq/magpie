@@ -7490,6 +7490,37 @@ function usagePlace(n, hs) {
   }
   return { at, ends };
 }
+// The provider's logo moves its card, or its whole table body (#11322).
+function usageHandle(sub, item) {
+  const b = el("button", "ag-handle us-handle");
+  b.type = "button";
+  b.setAttribute("aria-label", t("Arrange {agent}", { agent: sub.name }));
+  b.title = t("Drag to reorder · Alt+arrow keys to move");
+  b.append(icon(sub.icon));
+  b.onkeydown = (e) => {
+    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+    if (!e.altKey || !step || usageArranging) return;
+    e.preventDefault();
+    const keys = usageKeys();
+    moveUsage(sub.provider, keys.indexOf(sub.provider) + step);
+    // The list was drawn anew: keep the keyboard on this provider.
+    usageItems().find((c) => c.dataset.key === sub.provider)?.querySelector(".us-handle")?.focus(NO_SCROLL);
+  };
+  b.onpointerdown = (e) => {
+    if (usageArranging) return;
+    const list = $("#subscriptionUsage"), items = usageItems();
+    const commit = (to) => moveUsage(sub.provider, to);
+    const idle = () => {
+      usageArranging = false;
+      if (usageRenderPending) { usageRenderPending = false; renderQuotas(); }
+    };
+    usageArranging = item.matches("tbody") ? dragRows(e, b, item, list, items, commit, undefined, idle)
+      : dragCards(e, b, item, list, items, commit, idle, usageLayout);
+    if (usageArranging) unpin($("#view-usage"));
+  };
+  return b;
+}
+
 // usageLayout: dragCards' layout for the packed Usage cards
 function usageLayout(rects) {
   const list = $("#subscriptionUsage");

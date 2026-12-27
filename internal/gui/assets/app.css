@@ -1338,7 +1338,7 @@ body.panel .row.pref.flash { border-radius: 10px; }
 .qt-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .qt { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .qt th, .qt td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-.qt tbody tr:last-child td { border-bottom: 0; }
+.qt tbody:last-child tr:last-child td { border-bottom: 0; }
 .qt th { padding-block: 4px; font-size: 10.5px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--muted); white-space: nowrap; }
 .qt .qt-sub { position: sticky; left: 0; z-index: 1; min-width: 118px; background: var(--qt-sub-bg, var(--card)); }
 /* a window's bar is one length in every column (chen on Discord: each
@@ -1351,6 +1351,10 @@ body.panel .row.pref.flash { border-radius: 10px; }
 @media (hover: hover) and (pointer: fine) { .qt-sort:hover { color: var(--fg); } }
 .qt-id { display: flex; align-items: center; gap: 6px; }
 .qt-id .ic { width: 15px; height: 15px; flex: none; }
+body .qt-id .us-handle { position: relative; width: 23px; height: 23px; margin: -4px; }
+.qt-id .us-handle::before { left: -3px; }
+.qt tbody:is(:hover, .dragging) .us-handle::before { opacity: 1; }
+.qt tbody.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 3px 12px rgba(20, 22, 30, .12); }
 .qt-id b { font-weight: calc(600 + var(--ui-shift, 0)); white-space: nowrap; }
 .qt .plan { display: block; margin: 2px 0 0 21px; font-size: 10.5px; color: var(--muted); text-transform: capitalize; white-space: nowrap; }
 .qt .qt-acct { min-width: 120px; max-width: 220px; color: var(--fg-2); }
@@ -1371,8 +1375,8 @@ body.panel .row.pref.flash { border-radius: 10px; }
 /* a provider's accounts under its row, folded until it is clicked (#6740) */
 .qt-group { cursor: pointer; }
 .qt-fold { padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
-.qt-fold .chev { display: inline-flex; width: 10px; color: var(--muted); }
-.qt-fold[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.qt-id .chev { display: inline-flex; width: 10px; color: var(--muted); }
+.qt-id:has(.qt-fold[aria-expanded="true"]) .chev { transform: rotate(90deg); }
 .qt .qt-count { color: var(--muted); white-space: nowrap; text-transform: none; }
 /* beside a provider's chevron, every row's icon and plan line up */
 .qt.grouped tr:not(.qt-group) .qt-id::before { content: ""; width: 10px; flex: none; }

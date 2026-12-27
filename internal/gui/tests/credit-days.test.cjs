@@ -24,7 +24,7 @@ const quotas = () => [
   { provider: "codex", name: "Codex", icon: "openai", plan: "Plus", windows: [{ name: "5 hours", used: 20 }] },
 ];
 
-function serve(lang) {
+function serve(lang, cards = quotas) {
   const settings = { theme: "light", lang, quotaLeft: false, currency: "usd" };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -34,7 +34,7 @@ function serve(lang) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
     if (url.pathname === "/api/settings") return json(settings);
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true } });
-    if (url.pathname === "/api/usage/quotas") return json(quotas());
+    if (url.pathname === "/api/usage/quotas") return json(cards());
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -52,6 +52,52 @@ const words = {
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh"]) {
     const w = words[lang];
+    test(`${engine} ${lang}: today's credits across accounts of one provider (#11226)`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1000, height: 850 }, reducedMotion: "reduce" });
+      const daily = (window, used) => ({ window, since: dayKey(2), days: [{ day: dayKey(1), used: 99 }, { day: dayKey(0), used }] });
+      const account = (provider, user, used, extra) => ({
+        provider, user, name: provider, plan: "Pro", windows: [{ name: "Credits", amount: 100, limit: 500, unit: "credits", used: 20 }],
+        daily: daily("Credits", used), ...extra,
+      });
+      // WorkBuddy counts the two pools and their whole. The whole isn't a third pool.
+      const wb = (user, plan, bonus) => account("workbuddy", user, plan, {
+        windows: [{ name: "Credits", aside: true, amount: 50, limit: 100, unit: "credits" },
+          { name: "Extra credits", aside: true, amount: 75, limit: 200, unit: "credits" },
+          { name: "Total credits", amount: 125, limit: 300, unit: "credits" }],
+        moreDaily: [daily("Extra credits", bonus), daily("Total credits", plan + bonus)],
+      });
+      const cards = () => [
+        wb("a", 12, 4.74), wb("b", 50, 29.08),
+        account("trae-cn", "a", 501.57), account("trae-cn", "b", 51.79), account("trae-cn", "off", 500, { off: true }),
+        account("repeat", "a", 4), account("repeat", "A", 4),
+        account("missing", "a", 1), account("missing", "b", 0, { daily: { since: dayKey(2), days: [] } }),
+        account("pools", "a", 2, { moreDaily: [daily("Add-on credits", 5)] }), account("pools", "b", 2),
+        account("unknown", "a", 20), account("unknown", "b", 5, { daily: undefined }),
+        account("shared", "a", 40, { creditsPool: "one" }), account("shared", "b", 40, { creditsPool: "one" }),
+        account("money", "a", 4), account("money", "b", 1, { daily: { ...daily("On-demand", 1), unit: "usd" } }),
+      ];
+      await page.route("**/*", serve(lang, cards));
+      await page.goto("http://magpie.test/?view=usage");
+      const strip = (p) => page.locator(`.quota-all[data-fold="${p}"]`);
+      const check = async (p, n) => {
+        const ns = await strip(p).locator(".quota-all-n").allTextContents();
+        assert(ns.includes(lang === "zh" ? `今天 ${n}` : `${n} today`), `${p}: want ${n} today, got ${ns}`);
+      };
+      await strip("workbuddy").waitFor();
+      await check("workbuddy", 95.82);
+      await check("trae-cn", 553.36);
+      await strip("workbuddy").locator(".quota-all-fold").click();
+      await check("workbuddy", 95.82);
+      for (const p of ["unknown", "shared", "money", "pools", "repeat", "missing"]) {
+        assert.equal(await strip(p).count(), 1);
+        assert(!(await strip(p).innerText()).includes(w.head), p);
+      }
+      await page.locator("#period .opt", { hasText: new RegExp("^" + w.day7 + "$") }).click();
+      await page.locator(".credit-days .cd-day").first().waitFor();
+      assert(!(await strip("workbuddy").innerText()).includes(w.head));
+    });
     test(`${engine} ${lang}: WorkBuddy's credits a day`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       t.after(async () => {

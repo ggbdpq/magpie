@@ -43,6 +43,33 @@
 // in each window's: read, so none of the unknown (BKDL888 on X). One window the vendor's card names two ways, a
 // refusal on some accounts and an estimate on others, is one (sameWindow).
 //
+// Today's figure under each account (creditDays), together (#11226).
+// Only a whole set of readings of the same pool. WorkBuddy's Total
+// credits already includes its plan and extra credits; other pools need
+// not add up. A currency in DailyCredits.unit is money, not credits.
+function creditsToday(subs) {
+  const today = dayKeyOf(new Date()), users = new Set();
+  let pool, sum = 0;
+  for (const q of subs) {
+    if (!q.user || !q.daily || q.error || q.asOf || q.from) return; // stale, or a remote's day
+    if (q.creditsPool || q.sharedBalance || q.maybeShared || q.samePlan) return;
+    const user = q.user.toLowerCase(); // creditsKey counts once by provider and user
+    if (users.has(user)) return;
+    users.add(user);
+    const pools = [q.daily, ...(q.moreDaily || [])].filter((d) => !d.unit);
+    const d = pools.length === 1 ? pools[0] : pools.find((d) => d.window === "Total credits");
+    if (!d?.since || d.since > today || !Array.isArray(d.days)) return;
+    const name = d.window || "Credits"; // before the window was named
+    if (pool && pool !== name) return;
+    pool = name;
+    // No entry today needn't mean zero: the meter may not have been read.
+    const day = d.days.find((x) => x.day === today);
+    if (!Number.isFinite(day?.used) || day.used < 0) return;
+    sum += day.used;
+  }
+  return Math.round(sum * 100) / 100;
+}
+
 // quotaAll: the strip of them under a Usage card's or the tray panel's
 // head: "All 3 accounts", each window's figure and a thin bar, and how many
 // couldn't be read. An account turned off or paused (off) is left out, and
@@ -332,6 +359,15 @@ function quotaAll(cards, cls = "", max = Infinity) {
       w.runsOut && t("Each account says only its soonest batch; later ones within the week aren't counted, so at least this much expires"),
       w.tiers && "\n" + tiersText(w));
     box.append(item);
+  }
+  if (!cls && period === "today") { // Usage, not the panel (pq-all)
+    const used = creditsToday(subs);
+    if (used != null) {
+      const line = el("span", "quota-all-out", t("Credits used per day") + " · ");
+      line.append(el("span", "quota-all-n", t("{n} today", { n: used.toLocaleString(intlLang()) })));
+      line.title = t("Added up over {n} accounts", { n: subs.length });
+      box.append(line);
+    }
   }
   if (all.unknown) {
     const u = el("span", "quota-all-unknown", t("{n} couldn't be read", { n: all.unknown }));

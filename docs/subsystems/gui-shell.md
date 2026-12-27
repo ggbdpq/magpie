@@ -1733,6 +1733,16 @@ with the rest. See `usage-merge.test.cjs` (the merge) and
 `usage-all-accounts.test.cjs` (the three places), and
 `usage-all-balances.test.cjs` (the balances, in the three places).
 
+On Usage › Overview for Today the strip also adds up the credits the
+accounts used today (#11226, Zhuguojian77). This is use, even with Left
+picked. `creditsToday` in [quotaall.js](../../internal/gui/assets/quotaall.js)
+reads the same days as each account's `creditDays`, not its remaining
+allowance or a price. Every account in the strip must have an explicit
+entry for today for the same pool: no shared credits, repeated users,
+remote days, failed or kept readings, or money. WorkBuddy's Total
+credits counts once, not beside its plan and extra credits. Several
+pools without a total have no sum. See `credit-days.test.cjs`.
+
 In the tray panel each account's card says its own counted allowance
 under its rings (`.pq-own`, `quotaText` as the strip uses it): a window
 with a `limit` (WorkBuddy's credits) gets a line, used or left as the

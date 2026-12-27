@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -381,5 +382,34 @@ func TestInstrLinkedFilesKeepThePartOn(t *testing.T) {
 			}
 			isLinked()
 		})
+	}
+}
+
+// #8788: instructions/save replaces the whole list. Even a reader
+// without a row has to survive a click on All.
+func TestInstructionsAllKeepsUnlistedReaders(t *testing.T) {
+	sandbox(t)
+	for _, readers := range [][]string{{"claude", "missing"}, {}} {
+		ok(t)(SaveInstructions(InstructionsChange{Agents: readers}))
+		for _, api := range []bool{false, true} {
+			view, err := readInstructions(api)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(view)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v struct{ Switched []string }
+			if err := json.Unmarshal(body, &v); err != nil {
+				t.Fatal(err)
+			}
+			if api && v.Switched != nil {
+				t.Fatal("page-only list on the management API")
+			}
+			if !api && (v.Switched == nil || !slices.Equal(v.Switched, readers)) {
+				t.Fatalf("readers for All: got %v, want %v", v.Switched, readers)
+			}
+		}
 	}
 }

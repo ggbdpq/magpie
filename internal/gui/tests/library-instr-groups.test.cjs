@@ -41,12 +41,12 @@ const library = () => ({
   foundServers: [], projects: [], foundSkills: [], skills: [], servers: [],
 });
 
-function server(lang, lib, sent) {
+function server(lang, lib, sent, hidden = []) {
   return async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return route.fulfill({ json: { agents: [], profiles: [], settings: { lang, theme: "light" } } });
+    if (url.pathname === "/api/state") return route.fulfill({ json: { agents: [], profiles: [], settings: { lang, theme: "light", agentsHidden: hidden } } });
     if (url.pathname === "/api/plugins") return route.fulfill({ json: { plugins: [] } });
     if (url.pathname === "/api/library") return route.fulfill({ json: lib });
     if (url.pathname === "/api/library/share/state") return route.fulfill({ json: { shared: {}, from: {}, liked: [] } });
@@ -154,9 +154,68 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.goto("http://magpie.test/");
     await page.locator('button[data-view="library"]').click();
     const gem = page.locator(`${view} .lib-row:not(.lib-set)`).filter({ has: page.locator(":scope > .who > .name", { hasText: /^Gemini CLI$/ }) });
+    assert.equal(await page.locator(`${view} .row-head .lib-ag.all`).count(), 0, "no bulk change without the whole reader list");
     await gem.locator(":scope > .lib-switch").click();
     await until(page, () => sent.length);
     assert.equal(await page.locator(".proto-menu").count(), 0, "asked with one set on");
     assert.deepEqual(sent.map((x) => [x.path, x.body]), [["/api/library/instructions/save", { agents: ["claude", "gemini"], join: { gemini: "work" } }]]);
+  });
+
+  // #8788: the switches below the sets, not a set's own chips. The
+  // instructions-only answer redraws the switches without saving drafts.
+  test(engine + ": All in the Agents heading changes just the available readers", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 860 }, reducedMotion: "reduce" });
+    await ctx.addInitScript(() => localStorage.setItem("magpie.libTab", "instructions"));
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const lib = library(), iv = lib.instructions, sent = [];
+    lib.problems = [{ agent: "pi", what: "instructions", error: "read-only" }];
+    for (const [agent, props] of Object.entries({
+      "claude@wsl:Debian": { asleep: "Debian" }, "codex@wsl:Ubuntu": { asleep: "Ubuntu", unseen: true, path: "", on: true },
+      cursor: { elsewhere: ["Mac"] }, pi: {}, opencode: { edited: true, on: true }, omp: { on: true },
+      antigravity: { same: ["agy"], on: true },
+    })) {
+      const a = { agent, name: agent, path: "/tmp/" + agent, on: false, extra: "", ...props };
+      iv.agents.push(a);
+      lib.agents.push({ ...a, id: agent, instructions: a.path });
+    }
+    lib.agents.push({ id: "agy", name: "Antigravity CLI", instructions: "/tmp/antigravity" });
+    const kept = ["codex@wsl:Ubuntu", "opencode", "omp", "antigravity", "agy", "missing"];
+    iv.switched = ["claude", ...kept];
+    await page.route("**/*", server("en", lib, sent, ["omp", "agy"]));
+    await page.route("**/api/library/instructions/save", (route) => {
+      const body = route.request().postDataJSON();
+      sent.push(body);
+      iv.switched = body.agents;
+      for (const a of iv.agents) a.on = body.agents.includes(a.agent);
+      return route.fulfill({ json: { part: "instructions", instructions: iv, problems: lib.problems, result: { changed: [] } } });
+    });
+    await page.goto("http://magpie.test/");
+    await page.locator('button[data-view="library"]').click();
+    await page.locator(`${view} .lib-set`).first().waitFor();
+    const all = page.locator(`${view} .row-head .lib-ag.all`);
+    assert.equal(await all.count(), 1, "no All beside the agent switches");
+    assert.equal(await all.getAttribute("aria-pressed"), "false");
+    await page.locator(`${view} .lib-row:not(.lib-set) .who`, { hasText: "Claude Code" }).click();
+    const extra = page.locator('textarea[data-lib="extra:claude"]');
+    await extra.fill("not saved yet");
+    await all.click();
+    const menu = page.locator(".proto-menu");
+    await menu.waitFor();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    assert.deepEqual(sent, []);
+    await all.click();
+    await menu.locator(".pm-item", { hasText: "Work" }).click();
+    await all.and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.deepEqual(sent, [{ agents: ["claude", ...kept, "codex", "gemini"], join: { codex: "work", gemini: "work" } }]);
+    assert.equal(await extra.inputValue(), "not saved yet");
+    await all.click();
+    await all.and(page.locator('[aria-pressed="false"]')).waitFor();
+    assert.deepEqual(sent.slice(1), [{ agents: kept }]);
+    assert.equal(await extra.inputValue(), "not saved yet");
   });
 }

@@ -915,6 +915,9 @@ magpie.plugin("library", (ctx) => {
     const groups = [...box.children].filter((x) => x.dataset.members);
     const n = can.length + groups.reduce((k, g) => k + idsOf(g).length - (g.dataset.fixed ? g.dataset.fixed.split("\t").length : 0), 0);
     const full = can.every((x) => x.getAttribute("aria-pressed") === "true") && groups.every((g) => g.dataset.lit.split("\t").filter(Boolean).length === idsOf(g).length - (g.dataset.fixed ? g.dataset.fixed.split("\t").length : 0));
+    markAll(c, full, n);
+  }
+  function markAll(c, full, n) {
     c.classList.toggle("on", full);
     c.setAttribute("aria-pressed", full ? "true" : "false");
     c.title = full ? t("Every agent that can take it has it — click to take it from all {n}", { n }) : t("Give it to all {n} agents that can take it", { n });
@@ -4213,7 +4216,8 @@ magpie.plugin("library", (ctx) => {
     // on (Fate: a set made and written was read by none, the Default being
     // the one in use)
     const onSets = (iv.sets || []).filter((x) => x.on);
-    rh.append(el("span", "label", t("Agents")));
+    const label = el("span", "label", t("Agents"));
+    rh.append(label);
     if (!onSets.length) rh.append(el("span", "note lib-reads", t("Every set is off")));
     else rh.append(el("span", "note lib-reads", t("They read {name}", { name: onSets.map(setName).join(", ") }) + (onSets.some((x) => (x.text || "").trim()) ? "" : " · " + t("Empty"))));
     rh.append(el("span", "grow"), el("span", "note", t("magpie writes its part between two marker lines — the rest of each file stays yours")));
@@ -4223,13 +4227,34 @@ magpie.plugin("library", (ctx) => {
     // a row of agents reading one file (same) is hidden with all of them
     const rows = iv.agents.filter((a) => !rowHidden(a) || a.on);
     const [near, far] = splitChosen(rows, "instructions", (a) => a.on, (a) => ({ id: a.agent, twins: a.same, sharedBy: a.sharedBy || agentView(a.agent)?.sharedBy, elsewhere: a.elsewhere }));
+    const shown = shownAgents();
+    // instructions/save replaces every reader. Keep even readers without
+    // a row, and leave a shared file to its own switch if any reader is
+    // hidden or can't be written here (#8788).
+    if (Array.isArray(iv.switched)) {
+      const here = new Set(shown.filter((a) => a.instructions && !a.asleep && !fileProblem(a.id, "instructions") && !a.sharedBy?.some((id) => isHidden({ id }))).map((a) => a.id));
+      const can = near.filter((a) => a.path && !a.edited && !a.override && !a.asleep && !a.unseen && !a.elsewhere && rowAgents(a).every((id) => here.has(id)));
+      if (can.length > 1) {
+        const all = el("button", "lib-ag all", t("All"));
+        const full = can.every((a) => a.on);
+        markAll(all, full, can.length);
+        all.onclick = () => {
+          const agents = new Set(iv.switched);
+          const add = full ? [] : can.filter((a) => !a.on);
+          if (full) for (const id of can.flatMap(rowAgents)) agents.delete(id);
+          else for (const a of add) agents.add(a.agent);
+          switchReaders(all, [...agents], add);
+        };
+        label.after(all);
+      }
+    }
     for (const a of near) list.append(...instructionsRow(a));
     if (far.length) list.append(foldedRow(far, () => { opened.add("instructions"); render(); }, t("Not set up")));
     if (!rows.length) list.append(el("div", "lib-none", t("None of your agents reads a user-wide instructions file magpie knows.")));
     body.append(list);
     // a stopped WSL distro's agents are rows above when magpie saw their
     // file; one it didn't see isn't said to keep none
-    const skip = shownAgents().filter((a) => !a.instructions && !a.asleep);
+    const skip = shown.filter((a) => !a.instructions && !a.asleep);
     if (skip.length) body.append(el("p", "lib-aside", t(skip.length > 1 ? "{agents} keep no user-wide instructions file." : "{agents} keeps no user-wide instructions file.", { agents: skip.map((a) => a.name).join(", ") })));
     body.append(...asleepAsides(rows.filter((a) => a.asleep)));
     // a project's own, so the shared ones keep what holds everywhere
@@ -4783,6 +4808,20 @@ magpie.plugin("library", (ctx) => {
   // same file (Antigravity's app and agy), shown as one row
   const rowAgents = (a) => [a.agent, ...(a.same || [])];
   const rowHidden = (a) => rowAgents(a).every((id) => isHidden(id === a.agent && a.sharedBy ? { id, sharedBy: a.sharedBy } : { id }));
+  // Only readers being switched on join the chosen set. The ones
+  // already on keep reading what they read.
+  function switchReaders(anchor, agents, add, done, joined) {
+    const sets = add.length ? (iv().sets || []).filter((x) => x.on) : [];
+    const give = (x) => {
+      const join = Object.fromEntries(add.map((a) => [a.agent, x.id]));
+      change("instructions/save", { agents, join }, joined ? joined(x) : done);
+    };
+    if (sets.length > 1) {
+      openProtoMenu(anchor, sets.map((x) => ({ v: x.id, name: setName(x), literalName: true, note: "" })), "", (v) => give(sets.find((x) => x.id === v)), "Shared instructions", "", "right");
+    } else if (sets.length && add.some((a) => !setGives(sets[0], a.agent))) give(sets[0]);
+    else change("instructions/save", { agents }, done);
+  }
+
   function instructionsRow(a) {
     const isOpen = open.has(a.agent);
     const row = el("div", "row lib-row click" + (isOpen ? " open" : "") + (a.asleep ? " asleep" : "") + (a.elsewhere ? " elsewhere" : ""));
@@ -4824,14 +4863,7 @@ magpie.plugin("library", (ctx) => {
       // of two sets on or more, it reads the one picked, not each set for
       // every agent; one on that isn't for it is the one it reads
       // (CyberCaius on Discord)
-      const onSets = on ? (iv().sets || []).filter((x) => x.on) : [];
-      const join = (x) => change("instructions/save", { agents, join: { [a.agent]: x.id } }, asleepSaid || (a.elsewhere ? done : t("{agent} reads {name}", { agent: a.name, name: setName(x) })));
-      if (onSets.length > 1) {
-        openProtoMenu(sw, onSets.map((x) => ({ v: x.id, name: setName(x), literalName: true, note: "" })), "", (v) => join(onSets.find((x) => x.id === v)), "Shared instructions", "", "right");
-        return;
-      }
-      if (onSets.length === 1 && !setGives(onSets[0], a.agent)) { join(onSets[0]); return; }
-      change("instructions/save", { agents }, done);
+      switchReaders(sw, agents, on ? [a] : [], done, (x) => asleepSaid || (a.elsewhere ? done : t("{agent} reads {name}", { agent: a.name, name: setName(x) })));
     });
     const asleepSaid = a.asleep && t("WSL {distro} isn't running: its agents show what magpie last saw there, and what you change is written there the next time it runs.", { distro: a.asleep });
     if (a.unseen) { sw.setAttribute("aria-disabled", "true"); sw.title = t("WSL {distro} isn't running, and magpie hasn't seen {agent}'s files there yet: start the distro to change this", { distro: a.asleep, agent: a.name }); }

@@ -815,6 +815,9 @@ type InstructionsView struct {
 	Shared string              `json:"shared"` // the first set on's text (sharedSet)
 	Sets   []SetView           `json:"sets"`
 	Agents []AgentInstructions `json:"agents"`
+	// Switched is the page's complete list for All: Agents folds rows
+	// sharing a file and leaves out agents no longer detected.
+	Switched []string `json:"switched,omitzero"`
 }
 
 // SetView is one set of shared instructions as the page shows it.
@@ -864,6 +867,9 @@ func readInstructions(api bool) (*InstructionsView, error) {
 // did three times over (#1624).
 func (l *Library) instructionsView(targets []*Target, asleep []*agent.Agent) *InstructionsView {
 	v := &InstructionsView{Agents: []AgentInstructions{}}
+	if !l.api {
+		v.Switched = append([]string{}, l.Instructions.Agents...)
+	}
 	if !l.api || !l.managed(l.sharedSet()) {
 		v.Shared = setText(l.sharedPath())
 	}

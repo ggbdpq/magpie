@@ -111,12 +111,24 @@ func ingestReported(recs []Record) ([]bool, error) {
 	if err := catchUpReported(path); err != nil {
 		return nil, err
 	}
+	took := make([]bool, len(recs))
+	// A replay is answered by the snapshot just read. Only a batch
+	// that might append needs the writer's lock and a second look.
+	fresh := false
+	for i := range recs {
+		if id := recs[i].RequestID; id != "" && !reported.rids[id] {
+			fresh = true
+			break
+		}
+	}
+	if !fresh {
+		return took, nil
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if err := catchUpReported(path); err != nil {
 		return nil, err
 	}
-	took := make([]bool, len(recs))
 	var buf []byte
 	batch := map[string]bool{}
 	for i, r := range recs {

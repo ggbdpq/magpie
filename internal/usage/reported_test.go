@@ -218,3 +218,41 @@ func TestReportedTouchesNothingLive(t *testing.T) {
 		t.Fatalf("the week holds %+v, want the gateway's one call", h)
 	}
 }
+
+// A replay needs one consistent view of the parts, not another one
+// under the writer's lock. Compare with the cost of taking that view
+// on this filesystem rather than timing the directory reads.
+func TestReportedReplayChecksPartsOnce(t *testing.T) {
+	rotateHome(t, 1)
+	r := Record{Time: time.Now(), Agent: "cursor", Provider: "cursor", RequestID: "old"}
+	for i := range 4 {
+		Append(Record{Time: r.Time, Agent: "codex", Provider: "relay", Input: i + 1})
+		rotate(t)
+	}
+	if took, err := IngestReported([]Record{r}); err != nil || !took[0] {
+		t.Fatal(took, err)
+	}
+	path := Path()
+	one := testing.AllocsPerRun(5, func() {
+		s, err := statLogStream(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.parts) != 4 {
+			t.Fatalf("got %d parts, want 4", len(s.parts))
+		}
+	})
+	replay := testing.AllocsPerRun(5, func() {
+		if took, err := IngestReported([]Record{r}); err != nil || took[0] {
+			t.Fatal(took, err)
+		}
+	})
+	if replay > one*1.5 {
+		t.Errorf("duplicate report: %.0f allocations, one archive snapshot: %.0f", replay, one)
+	}
+	next := r
+	next.RequestID = "new"
+	if took, err := IngestReported([]Record{r, next, next}); err != nil || took[0] || !took[1] || took[2] {
+		t.Fatal(took, err)
+	}
+}

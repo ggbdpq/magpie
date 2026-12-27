@@ -286,7 +286,17 @@ function artifactsPage() {
   // the page's and its files' together, as the store counts them (skingstyle48487
   // on X), and one without a recorded size says none
   function versions(a, anchor) {
-    const opts = a.versions.map((v) => ({ v: v.url, literalName: true, name: t("Version {n}", { n: v.n }) + (v.label ? " · " + v.label : ""), note: [by(v), stamp(v.at), fmtBytes(v.size)].filter(Boolean).join(" · ") }));
+    const opts = a.versions.map((v, i) => {
+      let size = fmtBytes(v.size);
+      const older = a.versions[i + 1]?.size;
+      if (v.size > 0 && older > 0) {
+        const change = v.size - older;
+        const delta = change ? (change > 0 ? "+" : "−") + fmtBytes(Math.abs(change)) : "±0";
+        size += " (" + delta + ")";
+      }
+      const name = t("Version {n}", { n: v.n }) + (v.label ? " · " + v.label : "");
+      return { v: v.url, literalName: true, name, note: [by(v), stamp(v.at), size].filter(Boolean).join(" · ") };
+    });
     openProtoMenu(anchor, opts, "", (url) => open(url), "Versions", "art-versions");
   }
 
@@ -735,6 +745,10 @@ function artifactsPage() {
     });
     shown = shown.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
     if (!loaded) return;
+    const summary = main.querySelector("#artSummary");
+    summary.hidden = !list.length;
+    const count = shown.reduce((n, a) => n + a.versions.length, 0);
+    summary.textContent = t("Artifacts") + ": " + shown.length + " · " + t("Versions") + ": " + count;
     if (!list.length) {
       foot.hidden = true;
       foot.textContent = "";
@@ -819,6 +833,7 @@ function artifactsPage() {
   <div class="art-head" hidden><input class="sess-filter" id="artQ" type="search" spellcheck="false" autocomplete="off" placeholder="Find an artifact" aria-label="Find an artifact" data-tp></div>
   <div class="art-quick" id="artQuick" hidden></div>
   <div class="art-filters" id="artFilters" hidden></div>
+  <div class="art-size" id="artSummary" hidden></div>
   <div class="list art-list" id="artList"></div>
   <div class="art-foot" id="artFoot" hidden></div>
 `,

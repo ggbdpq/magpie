@@ -144,6 +144,35 @@ async function openPage(browser, { lang, web, width, items, off = [], agents, ho
 
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Artifacts counts only the visible pages and their versions`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const items = [
+      { ...artifacts[0], pinned: true, folder: "Reports" },
+      { ...artifacts[1], lan: true },
+      { ...artifacts[1], id: "c".repeat(26), archived: true },
+    ];
+    const { page, errors } = await openPage(browser, { lang: "en", web: true, width: 420, items });
+    await page.locator("#artList .art-row").first().waitFor();
+    const counts = async (pages, versions) => {
+      assert.equal(await page.locator("#artList .art-row").count(), pages);
+      assert.deepEqual(await page.locator("#artSummary:visible").allInnerTexts(), [`Artifacts: ${pages} · Versions: ${versions}`]);
+    };
+    await counts(2, 3);
+    await page.locator("#artQ").fill("quarterly");
+    await counts(1, 2);
+    await page.locator("#artQ").fill("missing");
+    await counts(0, 0);
+    await page.locator("#artQ").clear();
+    await page.locator("#artFilters .art-fchip").click();
+    await counts(1, 2);
+    for (const [filter, versions] of [["shared", 1], ["pinned", 2], ["archived", 1]]) {
+      await page.locator(`#artFilters [data-filter="${filter}"]`).click();
+      await counts(1, versions);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   test(`${engine}: a shared link is copied with the title in front, this computer's own without`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());
@@ -523,6 +552,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const empty = page.locator("#view-artifacts .art-empty");
         await empty.locator("b").waitFor();
         assert.equal(await empty.locator("b").textContent(), w.empty, where);
+        assert.ok(await page.locator("#artSummary").isHidden(), where);
         const asks = empty.locator(".art-ask");
         assert.equal(await asks.count(), 3, where);
         assert.equal(await asks.first().textContent(), w.ask, where);

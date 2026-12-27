@@ -1318,6 +1318,11 @@ agent's name as the Agents page says it, and `POST /api/artifacts/delete`
 deletes one; one gone already is gone as asked
 ([internal/gui/artifacts.go](../../internal/gui/artifacts.go)).
 
+Above the list, Artifacts and Versions count only the rows shown and
+their versions. In Earlier versions, each size includes the change from
+the next older version (±0 if unchanged) only if both sizes are known
+(#11416, `artifacts-page.test.cjs`, `artifact-version-size.test.cjs`).
+
 A row says the title, "Shared" and "Shared on local network" when it is, who
 made it, when, and how many versions it has. A click opens the newest in the browser. Its menu
 copies the link, lists Earlier versions (when it has any) in the app's

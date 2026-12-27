@@ -20,6 +20,8 @@ const ago = (h) => new Date(now - h * 36e5).toISOString();
 // break at
 const LABEL = "quarterly_totals_".repeat(4).slice(0, 60), AUTHOR = "an-agent-magpie-does-not-know-".repeat(3).slice(0, 64);
 const versions = [
+  { n: 8, at: ago(0), agent: "page", files: 2, size: 1.5 * 1048576, url: url(8) },
+  { n: 7, at: ago(0.5), agent: "page", files: 3, size: 2.5 * 1048576, url: url(7) },
   { n: 6, at: ago(1), label: "new chart", agent: "page", files: 3, size: 2.5 * 1048576, url: url(6) },
   { n: 5, at: ago(2), label: LABEL, agent: AUTHOR, files: 2, size: 46080, url: url(5) },
   { n: 4, at: ago(3), agent: "codex", agentName: "Codex", files: 1, size: 900, url: url(4) },
@@ -27,7 +29,7 @@ const versions = [
   { n: 2, at: ago(5), agent: "codex", agentName: "Codex", files: 1, url: url(2) },
   { n: 1, at: ago(6), agent: "codex", agentName: "Codex", files: 1, size: 1024, url: url(1) },
 ];
-const items = [{ id: ID, title: "Quarterly report", created: ago(6), updated: ago(1), url: url(), versions }];
+const items = [{ id: ID, title: "Quarterly report", created: ago(6), updated: ago(0), url: url(), versions }];
 const earlier = { en: "Earlier versions", zh: "之前的版本", "zh-TW": "之前的版本", ja: "以前のバージョン", de: "Frühere Versionen", ko: "이전 버전" };
 
 function serve(lang, theme) {
@@ -81,7 +83,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             const box = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return { left: b.left, right: b.right }; };
             const mb = m.getBoundingClientRect();
             return {
-              want: [size(2.5, "megabyte"), size(45, "kilobyte"), size(900, "byte"), "", "", size(1, "kilobyte")],
+              // The change from the next older version, only when both sizes are known (#11416).
+              want: [
+                size(1.5, "megabyte") + " (−" + size(1, "megabyte") + ")",
+                size(2.5, "megabyte") + " (±0)",
+                size(2.5, "megabyte") + " (+" + size(2.5 - 45 / 1024, "megabyte") + ")",
+                size(45, "kilobyte") + " (+" + size(45 - 900 / 1024, "kilobyte") + ")",
+                size(900, "byte"), "", "", size(1, "kilobyte"),
+              ],
               notes: [...m.querySelectorAll(".pm-note")].map((e) => e.textContent),
               menu: { left: mb.left, right: mb.right, top: mb.top, bottom: mb.bottom },
               sideways: m.scrollWidth - m.clientWidth,

@@ -5368,6 +5368,22 @@ function sessModelsText(s) {
   return sessModelNames(s.models.slice(0, 2).map((m) => m.model)) + (s.models.length > 2 ? " +" + (s.models.length - 2) : "") + (via ? " " + via : "");
 }
 
+// The Context tab and a session's detail show the peak for the range.
+// The latest request can have a different window. Use the same prompt
+// as the expanded card, never the window of the whole session (#3458).
+function sessCtxPeak(s) {
+  const fmtK = window.ctxFmt, fill = s.window > 0 ? s.peak / s.window : 0;
+  const [tone] = window.ctxHealth(fill);
+  const label = el("span", "ctx-sess-size", t("Peak:") + " ");
+  label.append(el("span", "ctx-sess-peak " + tone, s.window > 0 ? Math.round(fill * 100) + "%" : fmtK(s.peak)));
+  label.title = s.window > 0 ? t("Its largest prompt: {tokens} of {window}", { tokens: fmtK(s.peak), window: fmtK(s.window) })
+    : t("Peak:") + " " + fmtK(s.peak) + " " + t("tokens");
+  const p = s.latest;
+  if (p?.tokens > 0) label.title += "\n" + t("Latest request") + " · " + fmtK(p.tokens)
+    + (p.window > 0 ? " / " + fmtK(p.window) + " · " + Math.round(p.tokens / p.window * 100) + "%" : " " + t("tokens"));
+  return label;
+}
+
 // A session's line in its details, on the Sessions page and in the Usage
 // page's Sessions list (liang_yongxiang on Discord: Routing tells how full
 // one request's window was, the Sessions page told it of no turn): its
@@ -5384,13 +5400,9 @@ function sessCtxLine(s, shown) {
   const k = s.agent + "/" + s.id;
   const draw = (c) => {
     if (!c?.points?.length) { shown(false); return; }
-    const fmtK = window.ctxFmt, fill = c.window ? c.peak / c.window : 0;
-    const [tone] = window.ctxHealth(fill);
-    const peak = el("span", "ctx-sess-peak " + tone, c.window ? Math.round(fill * 100) + "%" : fmtK(c.peak));
-    peak.dataset.tt = t("Its largest prompt: {tokens} of {window}", { tokens: fmtK(c.peak), window: fmtK(c.window) });
     box.replaceChildren(window.ctxSpark(c.points, c.latestId, c.window, (pt) => {
       if (!featuresOff.has("routing")) window.openRoute(pt.id, pt.time, { context: true }).catch(statusErr);
-    }), peak);
+    }), sessCtxPeak(c));
     shown(true);
   };
   let got = sessCtxLines.get(k);

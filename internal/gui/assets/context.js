@@ -1167,12 +1167,8 @@
     // an untitled session goes by the head of its id, the way the footer names it
     name.append(s.title ? el("b", "", s.title) : el("b", "raw", s.key.slice(0, 8)));
     name.append(el("code", "", s.model));
-    const fill = s.window ? s.peak / s.window : 0;
-    const [tone] = health(fill);
-    const peak = el("span", "ctx-sess-peak " + tone, s.window ? pct(fill) : fmtK(s.peak));
-    peak.dataset.tt = t("Its largest prompt: {tokens} of {window}", { tokens: fmtK(s.peak), window: fmtK(s.window) });
     const meta = el("span", "ctx-sess-meta", count(s.requests, "1 request", "{n} requests") + (s.compacts ? " · " + count(s.compacts, "1 compaction", "{n} compactions") : ""));
-    row.append(agentIcon(s.agent), name, spark(s.points, s.latestId, s.window), peak, meta, el("span", "ctx-sess-when", ago(s.last)));
+    row.append(agentIcon(s.agent), name, spark(s.points, s.latestId, s.window), sessCtxPeak(s), meta, el("span", "ctx-sess-when", ago(s.last)));
     row.onclick = () => {
       ctxOpen = open ? "" : s.agent + "\x00" + s.key;
       renderContext();

@@ -78,7 +78,7 @@ const words = {
   de: { tab: "Kontext", excellent: "Ausgezeichnet", care: "Ausbaufähig", lean: "Schlanker Start", heavy: "Schwerer Start", one: "1 Sitzung", two: "2 Sitzungen", card: "Kontextfenster", tools: "Tools", free: "Frei" },
 };
 
-function serve(lang, asked) {
+function serve(lang, asked, read = context) {
   const state = { agents: [{ id: "claude", name: "Claude Code", path: "/test/claude", fields: [] }, { id: "codex", name: "Codex", path: "/test/codex", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
   return async (r) => {
     const url = new URL(r.request().url());
@@ -88,7 +88,7 @@ function serve(lang, asked) {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/context") {
       asked.push(url.searchParams.get("days"));
-      return json(context(+url.searchParams.get("days")));
+      return json(read(+url.searchParams.get("days")));
     }
     if (url.pathname === "/api/gateway/trace") {
       if (url.searchParams.get("wait")) return new Promise(() => {});
@@ -106,6 +106,41 @@ function serve(lang, asked) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width, peak, recent] of [["en", 1100, "Peak:", "Latest request"], ["zh", 420, "峰值：", "最新请求"]]) {
+    test(`${engine} ${lang} ${width}px: the session peak and latest request use different windows`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 1400 }, reducedMotion: "reduce" });
+      await page.route("**/*", serve(lang, [], (days) => {
+        const data = context(days);
+        const [s, other] = data.sessions;
+        s.peak = 170000;
+        s.window = 200000;
+        s.points[1].tokens = s.peak;
+        s.points[2].tokens = 62000;
+        s.latest = { ...latest, tokens: 62000, window: 100000 };
+        other.latest = null;
+        return data;
+      }));
+      await page.addInitScript(() => localStorage.setItem("magpie.usageTab", "context"));
+      await page.goto("http://magpie.test/?view=usage");
+      const row = page.locator(".ctx-sess-row", { hasText: "Port the parser" });
+      const value = row.locator(".ctx-sess-peak");
+      assert.equal(await value.innerText(), "85%");
+      assert((await row.innerText()).includes(peak), "label the 85% peak in the row");
+      assert.match(await value.getAttribute("class"), /\bwarn\b/);
+      const tip = await value.evaluate((e) => e.closest("[title]").title);
+      assert(tip.includes("170K") && tip.includes("200K"));
+      assert(tip.includes(recent) && tip.includes("62%") && tip.includes("100K"));
+      const other = page.locator(".ctx-sess-row", { hasText: "claude-sonnet-5" });
+      assert(!(await other.locator(".ctx-sess-peak").evaluate((e) => e.closest("[title]").title)).includes(recent));
+      await wheelTo(page, row);
+      await row.click();
+      assert.match(await page.locator(".ctx-sess.open .ctx-card .ctx-sub").first().innerText(), /62%/);
+      assert(await row.evaluate((e) => e.scrollWidth <= e.clientWidth));
+    });
+  }
+
   for (const lang of Object.keys(words)) {
     for (const width of [1100, 420]) {
       const w = words[lang];

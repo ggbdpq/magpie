@@ -84,7 +84,7 @@ function columnOf(w) {
 
 // a window's cell: its share and bar, and when it starts again; named
 // (name) when its column doesn't say what it is
-function windowCell(w, name) {
+function windowCell(sub, w, name) {
   const box = el("div", "qt-win");
   if (!w) return box;
   const top = el("div", "qt-fig");
@@ -97,9 +97,7 @@ function windowCell(w, name) {
     const track = el("div", "quota-track"), fill = el("i");
     fill.style.width = quotaFill(w) + "%";
     track.append(fill);
-    // how much of the window's time has gone by (fysly on X)
-    elapsedMark(track, w);
-    markerMark(track, w);
+    overviewMarks(track, sub, w);
     box.append(track);
   }
   const at = w.resetsAt ? new Date(w.resetsAt) : null;
@@ -310,12 +308,12 @@ function quotaTable(subs) {
           const c = el("td", "qt-w");
           const label = (w) => (n.startsWith("s:") ? labelOf(w) || (here.length > 1 ? w.name : "")
             : here.length > 1 || w.name !== headOf(n) ? w.name : "");
-          for (const w of here) c.append(windowCell(w, label(w)));
+          for (const w of here) c.append(windowCell(sub, w, label(w)));
           tr.append(c);
         }
         if (more && !lone) {
           const o = el("td", "qt-w qt-other");
-          for (const w of extra({ ws })) o.append(windowCell(w, w.name));
+          for (const w of extra({ ws })) o.append(windowCell(sub, w, w.name));
           if (sub.balance) o.append(el("div", "qt-fig", t("{n} left", { n: sub.balance })));
           tr.append(o);
         }

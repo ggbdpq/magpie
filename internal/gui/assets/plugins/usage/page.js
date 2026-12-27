@@ -834,6 +834,25 @@ function aqBalance(q) {
   balance.append(el("span", "aq-n", t("Balance")), el("b", "", q.balance));
   return [balance];
 }
+
+// The card and table mark the cap set on Providers (#6865). A past
+// cycle, another computer or a family of windows has no one local cap.
+function overviewMarks(track, sub, w, tip) {
+  if (!sub.history) elapsedMark(track, w, tip);
+  markerMark(track, w);
+  if (sub.history || sub.from || !w.capped || quotaNoShare(w) || w.tiers?.length > 1) return;
+  const mark = () => {
+    const p = provById(sub.provider);
+    const id = sub.key || sub.user;
+    if (!id || sub.key && !keyOf(p, sub.key)?.usageCap) return;
+    const cap = windowCapOf(p, id, w);
+    if (cap <= 100) capMark(track, w, cap); // an amount can lie beyond the meter
+  };
+  // The allowances can come in first. Use the same read, not a second one.
+  if (!provList() && providersEarly) providersEarly.read.then(mark, () => {});
+  else mark();
+}
+
 // keyCards (renderQuotas, the panel's and the table's) puts a key's balance on its plan's card (#1658); a failed one
 // keeps its own. balanceCard is its id, for the menu bar.
 function keyCards(list) {

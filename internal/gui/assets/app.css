@@ -4563,9 +4563,10 @@ body.web .wall-folder > .wf-top { overflow-y: scroll; }
 .acc .aq-track { width: 54px; height: var(--px4); border-radius: 2px; background: var(--pill); overflow: hidden; }
 .acc .aq-track i { display: block; height: 100%; border-radius: inherit; background: var(--fg-2); }
 /* the account's usage cap: a tick across the meter where it stands */
-.acc .aq-track.capped { position: relative; overflow: visible; }
+.quota-track.capped, .acc .aq-track.capped { position: relative; overflow: visible; }
 .acc .aq-track.capped i { overflow: hidden; }
-.acc .aq-cap { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
+.quota-track .aq-cap, .acc .aq-cap { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
+.quota-track .aq-cap { background: var(--amber); }
 /* a window's meter sets its own cap (willz on Discord): a button that
    looks as the meter does, and the window's own cap beside its figure */
 .acc .aq-win { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

@@ -54,6 +54,49 @@ function serve(lang, quotas) {
 const COUNT = { en: "3 accounts", zh: "3 个账号", "zh-TW": "3 個帳號", ja: "3 個のアカウント", de: "3 Konten" };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Overview marks each window's usage cap, not the mean", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const rows = accounts.slice(0, 2).map((q) => ({ ...q, windows: q.windows.map((v) => ({ ...v, capped: true, capId: v.name })) }));
+    rows[0].windows[0].marker = 35;
+    await page.route("**/*", serve("en", rows));
+    // The allowances can arrive before the Providers page's background read.
+    let ready;
+    const wait = new Promise((resolve) => { ready = resolve; });
+    await page.route("**/api/providers", async (route) => {
+      await wait;
+      await route.fulfill({ json: { providers: [{
+        id: "zcode", accountCaps: { "a@example.com": 70, "b@example.com": 80 },
+        accountWindowCaps: { "a@example.com": { "5 hours": 60.5 }, "b@example.com": { "7 days": 100 } },
+      }] } });
+    });
+    await page.goto("http://magpie.test/?view=usage");
+    await page.waitForSelector("#subscriptionUsage .quota-all-bar");
+    ready();
+    await page.waitForFunction(() => provById("zcode"));
+    const positions = () => page.locator("#subscriptionUsage .quota-track").evaluateAll((tracks) => tracks.map((tr) => {
+      const cap = tr.querySelector(".aq-cap");
+      if (!cap) return null;
+      const bar = tr.getBoundingClientRect(), line = cap.getBoundingClientRect();
+      return Math.round(1000 * (line.left + line.width / 2 - bar.left) / bar.width) / 10;
+    }));
+    const used = [60.5, 70, 80, null];
+    assert.deepEqual(await positions(), used, "account and window caps missing from the cards");
+    assert.equal(await page.locator("#subscriptionUsage .aq-cap").first().getAttribute("title"), "Usage cap 60.5%");
+    assert.equal(await page.locator(".quota-all .aq-cap").count(), 0);
+    assert.equal(await page.locator(".quota-track.capped .q-marker").count(), 1);
+    await page.locator("#quotaView .opt").last().click();
+    await page.locator(".qt-fold").click();
+    assert.deepEqual(await positions(), [null, null, ...used]);
+    await page.locator("#quotaMode .opt").last().click();
+    assert.deepEqual(await positions(), [null, null, 39.5, 30, 20, null]);
+    await page.locator("#quotaView .opt").first().click();
+    assert.deepEqual(await positions(), [39.5, 30, 20, null]);
+  });
+
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     for (const width of [1100, 420]) {
       test(`${engine} ${lang} ${width}px: a provider's accounts fold under its row`, async (t) => {

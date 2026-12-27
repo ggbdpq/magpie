@@ -18509,9 +18509,7 @@ function quotaWindows(sub) {
     if (w.tiers) quota.title = t("{family}: the most used of its models", { family: w.name }) + "\n" + tiersText(w);
     // a pool's: when it starts again, and the models it counts
     if (w.members) quota.title = tipLines(quota.title, poolTip(w));
-    // how much of the window's time has gone by (fysly on X)
-    if (!sub.history) elapsedMark(track, w, quota);
-    markerMark(track, w);
+    overviewMarks(track, sub, w, quota);
     // the plugin that serves it another way, linked on its line (quotafix.js)
     if (w.plugin && !sub.history) import("./quotafix.js").then(() => quotaPlugin(w, quota), () => {});
     windows.append(quota);

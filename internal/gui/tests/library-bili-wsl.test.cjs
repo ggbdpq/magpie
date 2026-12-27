@@ -111,6 +111,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         const row = (name) => v.locator(".lib-row").filter({ has: page.locator(".name", { hasText: name }) });
         const sw = (name) => row(name).getByRole("switch");
+        // #7149: before switching on, both Claude Code rows explain the host requirement.
+        for (const name of [/^Claude Code$/, "Claude Code · WSL Ubuntu"]) {
+          const text = await row(name).innerText();
+          for (const word of ["Remote Control", "ANTHROPIC_BASE_URL", "api.anthropic.com"]) assert(text.includes(word), text + " lacks " + word);
+          assert(await row(name).locator(".sub").evaluate((e) => e.scrollWidth <= e.clientWidth), text);
+        }
+        assert.doesNotMatch(await row("Pi · WSL Debian").innerText(), /Remote Control/);
         // Windows' bili is there for Windows' Claude Code, not the distro's
         assert.equal(await sw("Claude Code").first().isDisabled(), false);
         assert.equal(await sw("Claude Code · WSL Ubuntu").isDisabled(), true);

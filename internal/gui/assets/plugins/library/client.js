@@ -3170,6 +3170,7 @@ magpie.plugin("library", (ctx) => {
       const row = el("div", "row lib-row");
       const who = el("div", "who");
       who.append(el("div", "name", a.name));
+      if (a.id.split("@")[0] === "claude") who.append(el("div", "sub wraps", t("Remote Control is unavailable if Claude Code's ANTHROPIC_BASE_URL points to a host other than api.anthropic.com, such as a local proxy.")));
       row.append(icon(a.icon), who, el("span", "grow"));
       // an agent in WSL: its distro's billion-context, not this computer's
       const d = a.wsl ? (bili.wsl || []).find((x) => x.name === a.wsl) : null;

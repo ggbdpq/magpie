@@ -160,6 +160,9 @@ type pluginEntryJSON struct {
 	// the row's "Serves" chip names after Moved's (#3902): only when the
 	// two come to two or more, as one provider alone is the row's title
 	Serves []string `json:"serves,omitempty"`
+	// UpdatedAt is the retained auto-update to the installed version,
+	// even after the AutoUpdated chip has gone away.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 	// AutoUpdated is the update magpie made to it by itself lately
 	AutoUpdated *plugin.Updated `json:"autoUpdated,omitempty"`
 	// Looked is when npm or its repository was last asked for its newest
@@ -445,8 +448,17 @@ func pluginsState(ctx context.Context, w Windows) pluginsJSON {
 				j.Head = plugin.ShortCommit(head)
 			}
 		}
-		if u, ok := plugin.LastUpdated(plugin.Name(e.Spec), time.Now().Add(-autoUpdatedFor)); ok && !plugin.IsPath(e.Spec) {
-			j.AutoUpdated = &u
+		if u, ok := plugin.LastUpdated(plugin.Name(e.Spec), time.Time{}); ok && !plugin.IsPath(e.Spec) {
+			if u.At.After(time.Now().Add(-autoUpdatedFor)) {
+				j.AutoUpdated = &u
+			}
+			have := j.Version
+			if plugin.IsGit(e.Spec) {
+				have = j.Commit // a git update records the short commit, not the package version
+			}
+			if have != "" && u.To == have && !u.At.Before(e.AddedAt) {
+				j.UpdatedAt = u.At
+			}
 		}
 		if lk, ok := looks[e.Spec]; ok && !plugin.IsPath(e.Spec) {
 			j.Looked = &lk

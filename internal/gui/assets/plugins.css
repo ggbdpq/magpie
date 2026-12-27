@@ -129,7 +129,11 @@ body #view-plugins.pm-hold { scroll-padding-top: calc(var(--pm-pt, 0px) + var(--
 .pm-pop:hover { background: var(--pill); }
 .pm-pop:active { transform: scale(.97); }
 /* Installed's Check for updates, beside Origin and drawn as it is */
-.pm-check { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: none; box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: 12px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--fg); cursor: pointer; white-space: nowrap; transition: background .14s ease, color .14s ease; }
+.pm-check { display: inline-block; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: none; box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: 12px; font-weight: calc(500 + var(--ui-shift, 0)); color: var(--fg); cursor: pointer; white-space: nowrap; transition: background .14s ease, color .14s ease; }
+.pm-check > span { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.pm-check::before, .pm-check::after { display: block; height: 0; overflow: hidden; visibility: hidden; }
+.pm-check::before { content: attr(data-check); }
+.pm-check::after { content: attr(data-checking); padding-inline-start: 14px; } /* spinner and gap */
 .pm-check:not([aria-disabled="true"]):hover { background: var(--pill); }
 .pm-check:not([aria-disabled="true"]):active { transform: scale(.97); }
 .pm-check[aria-disabled="true"] { color: var(--muted); cursor: default; }

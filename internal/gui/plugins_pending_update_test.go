@@ -70,3 +70,49 @@ func TestPluginsStateKeepsPendingGitUpdateWhenHeadCacheIsCold(t *testing.T) {
 		t.Fatalf("pending git update = %s -> %s, want %s -> %s", got.Commit, got.Head, have, next)
 	}
 }
+
+// An auto-update can outlive its three-day chip, but belongs to neither
+// a different installed version nor a later installation of the same one.
+func TestPluginsStateInstalledDates(t *testing.T) {
+	cfg := pluginsSandbox(t)
+	t.Setenv("MAGPIE_BUN", "")
+	defer plugin.ListInBackground(plugin.ListInBackground(false))
+	write := func(dir, file, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cfg, "plugins.json", `{"plugins":[{"spec":"one"},{"spec":"two"},{"spec":"three","addedAt":"2025-04-01T00:00:00Z"}]}`)
+	write(cfg, "plugin-updates.json", `{"updated":[
+		{"package":"one","to":"2.0.0","at":"2025-02-01T00:00:00Z"},
+		{"package":"two","to":"1.0.0","at":"2025-02-01T00:00:00Z"},
+		{"package":"three","to":"2.0.0","at":"2025-02-01T00:00:00Z"}
+	]}`)
+	for _, spec := range []string{"one", "two", "three"} {
+		write(plugin.Target(spec), "package.json", `{"version":"2.0.0"}`)
+	}
+	b, err := json.Marshal(pluginsState(t.Context(), nil).Plugins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Spec, UpdatedAt string
+		AutoUpdated     *plugin.Updated
+	}
+	if err := json.Unmarshal(b, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("installed rows: %+v", rows)
+	}
+	want := map[string]string{"one": "2025-02-01T00:00:00Z"}
+	for _, r := range rows {
+		if r.UpdatedAt != want[r.Spec] || r.AutoUpdated != nil {
+			t.Errorf("%s: local update date %q, chip %+v; want %q and no chip", r.Spec, r.UpdatedAt, r.AutoUpdated, want[r.Spec])
+		}
+	}
+}

@@ -1466,6 +1466,12 @@
       c.title = e.pin ? t("Pinned to {commit}", { commit: e.pin }) : t("The commit of {repo} installed", { repo: e.spec });
       nm.append(c);
     }
+    for (const [at, label] of [[e.addedAt, "Added {when}"], [e.updatedAt, "Updated {when}"]]) {
+      if (!at) continue;
+      const date = el("time", "pm-ver", t(label, { when: new Date(at).toLocaleDateString(intlLang()) }));
+      date.dateTime = at;
+      nm.append(date);
+    }
     const ck = checked?.by[e.spec];
     if (gitBehind(e)) {
       const c = el("span", "pm-chip up", t("New commits"));

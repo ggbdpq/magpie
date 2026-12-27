@@ -1,7 +1,8 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // The installed lists are sorted as the reader picks (#481): the Library's
 // MCP servers and the installed plugins by name A→Z (the plugins no longer
-// in the order they were installed) or Z→A, and the Library's skills by
+// in the order they were installed) or Z→A, plugins also by local dates
+// (#5758), and the Library's skills by
 // where they came from, as before, or as one flat list by name, A→Z or
 // Z→A. Each list keeps its own pick through a reload, and a pick leaves
 // the control where it was on the screen. English and Chinese; the API is
@@ -31,9 +32,9 @@ const lib = () => ({
 });
 // installed in this order: the market names one, a folder and a package
 const plugins = [
-  { spec: "opencode-zz-sub@1.0.0", version: "1.0.0", providers: [] },
-  { spec: `${HOME}/plugins/opencode-mine`, version: "", providers: [] },
-  { spec: "opencode-aa@2.0.0", version: "2.0.0", providers: [] },
+  { spec: "opencode-zz-sub@1.0.0", version: "1.0.0", providers: [], addedAt: "2026-01-01T11:00:00Z", updatedAt: "2026-01-03T10:00:00Z" },
+  { spec: `${HOME}/plugins/opencode-mine`, version: "", providers: [], addedAt: "2026-01-02T11:00:00Z" },
+  { spec: "opencode-aa@2.0.0", version: "2.0.0", providers: [], updatedAt: "2026-01-03T11:00:00Z" },
 ];
 const listings = [{ package: "opencode-zz-sub", name: "Bee Plan", summary: { en: "s" } }];
 
@@ -147,6 +148,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await pluginNames(), ["opencode-mine", "opencode-aa", "Bee Plan"]);
         await openPlugins();
         assert.deepEqual(await pluginNames(), ["opencode-mine", "opencode-aa", "Bee Plan"]);
+
+        // Known local dates first, including updates on the same day.
+        const dates = page.locator('#view-plugins .pm-row[data-spec="opencode-zz-sub@1.0.0"] time');
+        assert.deepEqual(await dates.allInnerTexts(), await page.evaluate((e) => [
+          t("Added {when}", { when: new Date(e.addedAt).toLocaleDateString(intlLang()) }),
+          t("Updated {when}", { when: new Date(e.updatedAt).toLocaleDateString(intlLang()) }),
+        ], plugins[0]), "Installed shows the local dates");
+        const sorts = page.locator('.sortby[data-sort="plugins"] .opt');
+        assert.deepEqual((await sorts.allInnerTexts()).slice(2), await page.evaluate(() => [t("Added"), t("Updated")]));
+        await pick("plugins", 2);
+        assert.deepEqual(await pluginNames(), ["opencode-mine", "Bee Plan", "opencode-aa"]);
+        await pick("plugins", 3);
+        assert.deepEqual(await pluginNames(), ["opencode-aa", "Bee Plan", "opencode-mine"]);
+        await openPlugins();
+        assert.deepEqual(await pluginNames(), ["opencode-aa", "Bee Plan", "opencode-mine"]);
         await openLib();
         await page.locator("#view-library .lib-group").first().waitFor();
 

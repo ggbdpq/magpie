@@ -48,20 +48,20 @@ let instBar = null, instBarKey = "", instFill = () => {}, instAsk = null;
 // Check for updates, in that bar left of Origin, so it is in one place and
 // in sight however far the list is scrolled (chen on Discord). The bar stays
 // through a check, so what the button says changes in it (say): it isn't
-// disabled, which would take the keyboard off it, and never narrower than it
-// was, so the bar doesn't wrap another way for the word Checking…
+// disabled, which would take the keyboard off it. Reserve both labels:
+// the spinner can make Checking… wider and wrap the date picks (#5758).
 function instCheck() {
   const b = el("button", "pm-check"), word = el("span");
   b.type = "button";
+  b.dataset.check = t("Check for updates");
+  b.dataset.checking = t("Checking…");
   b.append(word);
   const say = ({ all, off, title, run }) => {
-    const spin = b.querySelector(".spin");
-    if (all !== !!spin) {
-      b.style.minWidth = all && b.offsetWidth ? Math.ceil(b.getBoundingClientRect().width) + "px" : "";
-      all ? b.prepend(el("span", "spin")) : spin.remove();
+    const says = all ? b.dataset.checking : b.dataset.check;
+    if (word.textContent !== says || all !== !!word.querySelector(".spin")) {
+      word.textContent = says;
+      if (all) word.prepend(el("span", "spin"));
     }
-    const says = all ? t("Checking…") : t("Check for updates");
-    if (word.textContent !== says) word.textContent = says;
     b.title = title;
     b.setAttribute("aria-disabled", String(off));
     b.onclick = () => { if (!off) run(); };
@@ -108,8 +108,12 @@ window.pmDrawInstalled = function (ctx) {
   const list = el("div", "list pm-list"), offList = el("div", "list pm-list pm-offlist");
   offList.id = "pmOffList";
   const head = pmOffHead(offList);
+  const sorts = [...NAME_SORTS, ["addedAt", t("Added")], ["updatedAt", t("Updated")]];
   const fill = () => {
-    const rows = [...f.shown].sort(byName(sortOf("plugins"), shownName));
+    const pick = sortOf("plugins", sorts), names = byName(pick, shownName);
+    const rows = [...f.shown].sort(pick === "addedAt" || pick === "updatedAt"
+      ? (a, b) => (Date.parse(b[pick]) || 0) - (Date.parse(a[pick]) || 0) || names(a, b)
+      : names);
     // one switched off as malware stays in sight, not folded away
     const on = rows.filter((e) => !e.off || e.malware), off = rows.filter((e) => e.off && !e.malware);
     const apart = on.length > 0 && off.length > 0;
@@ -120,7 +124,7 @@ window.pmDrawInstalled = function (ctx) {
   instFill = fill;
   const many = es.length > 1, asks = es.some((e) => onNPM(e.spec) || isGit(e.spec));
   if (many || asks) {
-    const barKey = JSON.stringify([lang(), f.sig || "", sortOf("plugins"), many, asks]);
+    const barKey = JSON.stringify([lang(), f.sig || "", sortOf("plugins", sorts), many, asks]);
     let h;
     if (instBar && instBar.isConnected && instBarKey === barKey) {
       h = instBar;
@@ -128,7 +132,7 @@ window.pmDrawInstalled = function (ctx) {
       h = el("div", "row-head pm-listhead");
       const strip = many && f.makeStrip(), pop = many && f.makePop();
       instAsk = asks ? instCheck() : null;
-      h.append(...[strip, el("span", "grow"), instAsk?.b, pop, many && sortBy("plugins", NAME_SORTS, () => instFill())].filter(Boolean));
+      h.append(...[strip, el("span", "grow"), instAsk?.b, pop, many && sortBy("plugins", sorts, () => instFill())].filter(Boolean));
       h.classList.toggle("pm-bar", !!(strip || pop || asks));
       instBar = h;
       instBarKey = barKey;

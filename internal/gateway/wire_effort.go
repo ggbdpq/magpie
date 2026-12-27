@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -32,9 +33,9 @@ type wireAt struct {
 	// tier: the service tier the try's request went out at, whichever
 	// path sent it (noteWireTier)
 	tier string
-	// model: the model id the plugin the try went to said it sent its
-	// vendor (noteWireModel)
-	model string
+	// What the plugin reported about its request (notePluginWire).
+	model            string
+	providerAttempts uint64
 	// gemini: the try asks a Gemini model, whose builder says the level in
 	// its own fields, read from the body as it goes out (noteWireLevel)
 	gemini bool
@@ -160,21 +161,29 @@ func wireEffort(to provider.Protocol, req *Request) (string, bool) {
 	return "", false
 }
 
-// noteWireModel leaves, where the request's context has a place for it, the
-// model id a plugin's answer res says it sent its vendor
-// (provider.SentModelHeader). Only a plugin is taken at its word: a vendor
-// or a relay naming one is not what magpie sent.
-func noteWireModel(ctx context.Context, p provider.Provider, res *http.Response) {
+// notePluginWire keeps the model a plugin said it sent and how many
+// attempts it reported at header time. Never take a relay's word for either.
+func notePluginWire(ctx context.Context, p provider.Provider, res *http.Response) {
 	if res == nil || !p.IsPlugin() {
 		return
 	}
 	m := strings.TrimSpace(res.Header.Get(provider.SentModelHeader))
 	res.Header.Del(provider.SentModelHeader)
 	w, _ := ctx.Value(wireAtKey{}).(*wireAt)
-	if w == nil || m == "" || len(m) > 200 {
+	if w == nil {
 		return
 	}
-	w.model = m
+	if m != "" && len(m) <= 200 {
+		w.model = m
+	}
+	// Only the reply at hand counts, and only a number the page can
+	// show exactly. Zero, like an absent or invalid count, says nothing.
+	w.providerAttempts = 0
+	if vs := res.Header.Values("X-Gemini-Provider-Attempts"); len(vs) == 1 {
+		if n, err := strconv.ParseUint(vs[0], 10, 53); err == nil {
+			w.providerAttempts = n
+		}
+	}
 }
 
 // wireName is the model id a try went out under, when it is another than

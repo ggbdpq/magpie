@@ -5633,6 +5633,7 @@ function routingPage(part) {
       // variant a plugin picked for the effort (Antigravity's …-high), a
       // name set for the model upstream
       if (tr.wire) items.push([t("Sent to the vendor as {model}", { model: tr.wire }), "aside wire-said"]);
+      if (tr.providerAttempts > 0) items.push([t("Provider attempts: {n}", { n: tr.providerAttempts }), "aside"]);
       // where its time went, once it is done: the first try's has the
       // request's masking and its classifiers' wait before it
       const dec = i === 0 ? deciding(r) : 0;

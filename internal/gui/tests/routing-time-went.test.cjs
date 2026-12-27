@@ -33,7 +33,7 @@ const routes = [
     done: true, status: 200, ms: 3000, ttft: 1200, tokens: 900, served: "claude-sonnet-4.5" },
 ];
 
-function serve(lang) {
+function serve(lang, history = routes) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/config.toml", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -47,7 +47,7 @@ function serve(lang) {
     }
     if (url.pathname === "/api/gateway/history") {
       const d = url.searchParams.get("day");
-      return json({ cut: false, days: [{ day, requests: routes.length }], routes: d ? routes : [] });
+      return json({ cut: false, days: [{ day, requests: history.length }], routes: d ? history : [] });
     }
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], excluded: [], gateway: { running: true, window: true } });
@@ -150,6 +150,34 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator(".rt-steps li.time .rt-time").waitFor();
       assert.equal(await page.locator(".rt-steps li.aside", { hasText: want[lang].plugin }).count(), 0);
       assert.deepEqual(errors, []);
+    });
+  }
+}
+
+const attempts = {
+  en: "Provider attempts: ", zh: "供应商尝试次数：", "zh-TW": "供應商嘗試次數：",
+  ja: "プロバイダの試行回数：", de: "Versuche des Anbieters: ", ko: "Provider 시도 횟수: ",
+};
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, label] of Object.entries(attempts)) {
+    test(`${engine} ${lang}: provider attempts belong to the try that reported them`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 440, height: 900 }, reducedMotion: "reduce" });
+      const tr = routes[1].tries[0];
+      const tries = [{ ...tr, status: 502, fail: "other", providerAttempts: 3 }, { ...tr, providerAttempts: 2 }];
+      await page.route("**/*", serve(lang, [{ ...routes[1], tries }, { ...routes[1], id: 99, seq: 99, time: at(2) }]));
+      await page.goto("http://magpie.test/?view=routing");
+      await page.locator(".rt-days .rt-day").nth(1).click();
+      const rows = page.locator(".rt-req");
+      await rows.nth(0).click();
+      const story = page.locator(".rt-steps");
+      await story.locator("li.ok").first().waitFor();
+      const counts = story.locator("li.aside", { hasText: label });
+      assert.deepEqual(await counts.allInnerTexts(), [label + "3", label + "2"]);
+      await rows.nth(1).click();
+      await rows.nth(1).and(page.locator('[aria-pressed="true"]')).waitFor();
+      assert.equal(await counts.count(), 0);
     });
   }
 }

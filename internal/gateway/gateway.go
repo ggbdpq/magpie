@@ -6655,6 +6655,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					s.trace.update(tr, func(t *Route) {
 						was := &t.Tries[len(t.Tries)-1]
 						next := *was
+						was.ProviderAttempts, at.providerAttempts = at.providerAttempts, 0
 						was.Done, was.Status, was.Error, was.Fail = true, http.StatusBadGateway, c.p.MaskError(msg), failRoom
 						was.Millis, was.Queued = now.Sub(began).Milliseconds(), queued
 						next.Start = now
@@ -7067,7 +7068,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		ended = time.Now()
 		try := Try{ID: c.rest, Model: c.model, Effort: wentAt, Picked: picked, Fixed: fixed, RuleEffort: ruled, MappedFrom: mappedFrom, Fast: fast, Start: began, Done: true, Status: call.Status, Millis: ended.Sub(began).Milliseconds(), Error: call.Error, Queued: queued,
 			Served: call.Usage.Served, Upstream: call.Usage.Upstream, Counted: call.Usage.Counted, Pin: c.p.ClinePassAsked(c.model), Tier: wentTier, TierServed: call.Usage.Tier, Auto: autoPicked(),
-			Net: nt.timing(began, queued), SentBy: sentBy(c.p)}
+			Net: nt.timing(began, queued), SentBy: sentBy(c.p), ProviderAttempts: at.providerAttempts}
 		if c.p.IsRemoteMagpie() {
 			// the member and route the remote magpie named (remote_route.go)
 			try.Remote = hw.remoteOf(c.p)
@@ -9446,7 +9447,7 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 			heardReplyFor(ctx, p, model, in, res)
 			// nor in the stream's events (served_events.go)
 			codexEventsOnlyMovedFor(ctx, model, in, res)
-			noteWireModel(ctx, p, res)
+			notePluginWire(ctx, p, res)
 			notePluginShape(p, res)
 			s.network.heardNet() // the network is up (offline.go)
 			// a Remote magpie on a LAN answered (lan_reach.go)

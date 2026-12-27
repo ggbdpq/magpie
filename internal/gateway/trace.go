@@ -666,6 +666,9 @@ type Try struct {
 	// client didn't, so it has no Net and the Routing page says why
 	// (sentBy)
 	SentBy string `json:"sentBy,omitempty"`
+	// ProviderAttempts: dispatches the plugin reported within this try,
+	// including the first (#11499). Informational only, not billable tries.
+	ProviderAttempts uint64 `json:"providerAttempts,omitempty"`
 	// Entry: how Claude Code ran a Claude subscription's request, "tui" for
 	// its interactive mode or "print" for claude -p, whose cost to the
 	// plan differs; EntryWhy is claudePrint's code for why it was -p

@@ -4175,6 +4175,8 @@ function codexSubSaid(a, f) {
     // (codexSubagentPick, the option's opens): one of another provider's
     // takes them only with the switch on, said where it is picked
     // (zhb10087 on X: nothing said how the two rows go together)
+    // Switching on doesn't change tasks from older threads (#6290).
+    : f.value && prefs?.codexAgentsV1 && opt && !opt.opens ? t("This model normally overrides the lead's choice. Select Lead's pick to undo that. With a GPT lead, start a new subagent in a new thread. Tasks encrypted by ChatGPT in older threads may stay on GPT. Check the request details in Routing.")
     : f.value ? t(SUB_MODEL_SET) + (prefs && !prefs.codexAgentsV1 && opt && !opt.opens ? " " + t("A GPT lead's subagents run on it only with “Codex subagents on any model” on.") : "")
     : (lead ? t(SUB_MODEL_UNSET, { model: lead }) : t(SUB_MODEL_UNSET_PLAIN)) + (old ? "\n" + t(SUB_MODEL_OLD, { model: optionFor(a.fields.find((x) => x.label === "subagents"), old)?.label || old }) : "");
   return { name, line, old, lead };

@@ -6,10 +6,11 @@
 // account's model, or any model for a lead whose tasks go as text. Only a
 // model of another provider's needs the switch for a GPT lead, whose task
 // is sealed with it off (the gateway's codexSubagentPick), and only then
-// does the row say so: switched on, or a ChatGPT account's model picked,
-// the line is the plain one again. Both engines, wide and narrow, five
-// languages and Korean; no backend, the API is faked here. MAGPIE_ASSETS
-// selects older assets to see it fail; BROWSER and LANGS narrow a run.
+// does the row say so. Switched on, the row points to a new thread and
+// Routing for tasks that stayed on GPT (#6290). A ChatGPT account's model
+// needs neither note. Both engines, wide and narrow, six languages; no
+// backend, the API is faked here. MAGPIE_ASSETS selects older assets to
+// see it fail; BROWSER and LANGS narrow a run.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -75,16 +76,22 @@ function server(lang, posts) {
 // the words as i18n.js has them
 const W = {
   en: { set: "Every subagent runs on this model, even when the lead names another. Lead's pick lets the lead choose again.",
+    fresh: "This model normally overrides the lead's choice. Select Lead's pick to undo that. With a GPT lead, start a new subagent in a new thread. Tasks encrypted by ChatGPT in older threads may stay on GPT. Check the request details in Routing.",
     needs: "A GPT lead's subagents run on it only with “Codex subagents on any model” on.", on: "On" },
   zh: { set: "所有子代理都使用此模型，主代理另行指定也不生效。选择「由主代理自选」可恢复由主代理选择。",
+    fresh: "通常优先使用此模型。选「由主代理自选」可恢复由主代理选择。主代理用 GPT 时，请在新会话中启动新子代理。旧会话中已由 ChatGPT 加密的任务可能仍由 GPT 处理，详情见「路由」中的请求记录。",
     needs: "主代理使用 GPT 模型时，需开启「Codex 子代理可用任意模型」，子代理才会使用此模型。", on: "开启" },
   "zh-TW": { set: "所有子代理都使用此模型，主代理另行指定也不生效。選擇「由主代理自選」可恢復由主代理選擇。",
+    fresh: "通常優先使用此模型。選「由主代理自選」可恢復由主代理選擇。主代理用 GPT 時，請在新會話中啟動新子代理。舊會話中已由 ChatGPT 加密的任務可能仍由 GPT 處理，詳情見「路由」中的請求記錄。",
     needs: "主代理使用 GPT 模型時，需開啟「Codex 子代理可用任意模型」，子代理才會使用此模型。", on: "開啟" },
   ja: { set: "リードが別のモデルを指定しても、すべてのサブエージェントがこのモデルで動きます。「リードが選ぶ」を選ぶと、選択をリードに戻します。",
+    fresh: "通常はこのモデルが優先されます。「リードが選ぶ」で元に戻せます。リードが GPT の場合は新しいスレッドで新しいサブエージェントを起動してください。以前のスレッドで ChatGPT が暗号化したタスクは、引き続き GPT が処理することがあります。「ルーティング」でリクエストの詳細を確認してください。",
     needs: "リードが GPT のときは、「Codex のサブエージェントで任意のモデル」をオンにしないと、サブエージェントはこのモデルを使いません。" },
   de: { set: "Alle Subagenten laufen auf diesem Modell, auch wenn der Haupt-Agent ein anderes nennt. „Wahl des Haupt-Agenten“ lässt ihn wieder wählen.",
+    fresh: "Dieses Modell hat in der Regel Vorrang. Mit „Wahl des Haupt-Agenten“ entscheidet wieder der Haupt-Agent. Bei einem GPT als Haupt-Agent starten Sie einen neuen Subagenten in einem neuen Thread. In älteren Threads bleiben von ChatGPT verschlüsselte Aufgaben möglicherweise bei GPT. Anfragedetails finden Sie unter „Weiterleitung“.",
     needs: "Bei einem GPT als Haupt-Agent laufen die Subagenten nur dann auf diesem Modell, wenn „Codex-Subagenten auf jedem Modell“ an ist." },
   ko: { set: "메인 에이전트가 다른 모델을 지정해도 모든 subagent가 이 모델로 실행돼요. '메인 에이전트가 선택'을 고르면 메인 에이전트가 다시 고를 수 있어요.",
+    fresh: "보통 이 모델을 우선 사용해요. '메인 에이전트가 선택'을 고르면 메인 에이전트가 다시 선택해요. 메인 에이전트가 GPT라면 새 스레드에서 새 subagent를 시작하세요. 이전 스레드에서 ChatGPT가 암호화한 작업은 GPT가 계속 처리할 수 있어요. 라우팅에서 request 세부 정보를 확인하세요.",
     needs: "메인 에이전트가 GPT면 '모든 모델로 Codex Subagent 실행'을 켜야 subagent가 이 모델로 실행돼요." },
 };
 
@@ -120,11 +127,21 @@ for (const engine of engines) {
         assert.equal(await line(page), w.set + " " + w.needs);
         assert.equal(await page.locator("#codexSubagentModelRow .who").getAttribute("title"), w.set + " " + w.needs);
 
-        // switched on: the plain line
-        await page.locator("#codexAgentsV1Segs .opt:not(.on)").click();
-        await page.waitForFunction(() => document.querySelector("#codexAgentsV1Segs .opt.on") === document.querySelectorAll("#codexAgentsV1Segs .opt")[1]);
+        // The switch lights up on click. Wait for the settings reply
+        // to redraw it before reading the line, even if the line stays.
+        async function switchOn() {
+          const on = await page.locator('#codexAgentsV1Segs [data-seg="on"]').elementHandle();
+          await on.click();
+          await page.waitForFunction((el) => !el.isConnected, on);
+          assert.equal(await page.locator("#codexAgentsV1Segs .opt.on").getAttribute("data-seg"), "on");
+        }
+        // switched on: not a promise about tasks in older threads (#6290)
+        await switchOn();
         assert.deepEqual(posts.at(-1), { on: true });
-        await page.waitForFunction((s) => document.querySelector("#codexSubagentModelRow .who .sub").textContent === s, w.set);
+        assert.equal(await line(page), w.fresh);
+        assert.equal(await page.locator("#codexSubagentModelRow .who").getAttribute("title"), w.fresh);
+        assert.equal(await page.locator("#codexSubagentModelRow button").getAttribute("title"), w.fresh);
+        assert(await page.locator("#codexSubagentModelRow .sub").evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), "the note fits");
 
         // off again, and a ChatGPT account's model: it needs no switch
         await page.locator("#codexAgentsV1Segs .opt:not(.on)").click();
@@ -135,6 +152,8 @@ for (const engine of engines) {
         await page.locator("#pop #list li", { hasText: "GPT-6 Astra" }).first().click();
         await page.locator("#codexSubagentModelRow button", { hasText: "GPT-6 Astra" }).waitFor();
         assert.deepEqual(posts.at(-1), { agent: "codex", field: "subagent_model", value: "codex/gpt-6-astra" });
+        assert.equal(await line(page), w.set);
+        await switchOn();
         assert.equal(await line(page), w.set);
 
         // the rows fit, in every language

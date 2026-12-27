@@ -6563,6 +6563,10 @@ body.panel .modal { padding: 16px 12px; }
   body.web #gatewayKeys .acc.with-limit > .plan { flex: 0 1 auto; }
   body.web #gatewayKeys .acc > :is(.key-limit, .key-spend) { flex-basis: 100%; margin-right: 0; }
 }
+/* All four request statuses on a small phone, even in German. */
+@media (max-width: 380px) {
+  body.web #ledStatus .opt { padding: 0 4px; }
+}
 /* An account's line is two on a phone: who it is, its plan and the refresh,
    then its caps, ticks, ⋯ and what ends it. On one, five controls left a
    name four letters and ran the last past the row (ErEbus on Discord). The

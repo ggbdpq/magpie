@@ -34,7 +34,7 @@ const periodHelp = "today, 7d, 30d, all, days picked as YYYY-MM-DD..YYYY-MM-DD (
 var (
 	// requestsParams are GET /v1/magpie/usage/requests': the page, the
 	// feed and its stream, and the Requests log's filters
-	requestsParams = []string{"period", "day", "offset", "limit", "cursor", "stream", "route", "model", "agent", "provider", "purpose", "account", "callerKey", "failed", "retried", "q", "via", "computer"}
+	requestsParams = []string{"period", "day", "offset", "limit", "cursor", "stream", "route", "model", "agent", "provider", "purpose", "account", "callerKey", "failed", "retried", "succeeded", "q", "via", "computer"}
 	// summaryParams are GET /v1/magpie/usage's: the period, and the
 	// filters a summary can be narrowed by, together (#10921)
 	summaryParams = []string{"period", "agent", "callerKey", "model", "provider", "account", "purpose", "computer"}
@@ -261,7 +261,7 @@ func ReadRequestsQuery(u *url.URL) (RequestsQuery, *ParamError) {
 	if v := q.Get("via"); v != "" && viaOf(v) == "" {
 		return out, &ParamError{Param: "via", Message: fmt.Sprintf("via %q is not %s, %s or %s", v, usage.SourceGateway, usage.SourceSession, usage.SourceReported)}
 	}
-	for _, name := range []string{"failed", "retried", "stream"} {
+	for _, name := range []string{"failed", "retried", "succeeded", "stream"} {
 		if _, err := flagParam(q, name); err != nil {
 			return out, err
 		}

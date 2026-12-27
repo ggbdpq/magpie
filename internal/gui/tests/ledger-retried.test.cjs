@@ -9,7 +9,8 @@
 // calls the Failed filter didn't), "N answered on a retry" its Retried one, and the button again turns it
 // off. A try handed on to the next says so in its row, and a request that
 // took more than one says how many. No click moves the page, nothing runs
-// past the window at 420 or 1100 wide, in every language; the API is faked.
+// past the window at 420 or 1100 wide, or 320 with the longer German
+// status names. The API is faked.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -52,6 +53,7 @@ function serve(lang, asked) {
       asked.push(q);
       const base = { period: q.get("period"), agents: [{ id: "codex", name: "Codex", icon: "codex" }] };
       if (q.get("failed") === "1") return json({ ...base, ...sum([RETRIED, HANDED, FAILED], 2, 1, 1) });
+      if (q.get("succeeded") === "1") return json({ ...base, ...sum([RETRIED, OK], 2, 0, 1) });
       if (q.get("retried") === "1") return json({ ...base, ...sum([RETRIED], 1, 0, 1) });
       return json({ ...base, ...sum([RETRIED, HANDED, FAILED, OK], 3, 1, 1) });
     }
@@ -68,12 +70,12 @@ function serve(lang, asked) {
   };
 }
 
-const STRINGS = ["{n} failed", "{n} answered on a retry", "Retried", "Failed", "Show the requests a try failed on, with those a later try answered", "Show only the requests answered on a retry",
+const STRINGS = ["{n} failed", "{n} answered on a retry", "Retried", "Failed", "Succeeded", "Show the requests a try failed on, with those a later try answered", "Show only the requests answered on a retry",
   "handed on", "{n} tries", "This try failed and the request was handed on to the next: the request is counted by how it ended, not by this try"];
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
-    for (const width of [420, 1100]) {
+    for (const width of lang === "de" ? [320, 420, 1100] : [420, 1100]) {
       test(`${engine} ${lang} ${width}: the Requests card's counts list their requests`, async (t) => {
         const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
         const context = await browser.newContext({ viewport: { width, height: 760 }, reducedMotion: "reduce" });
@@ -125,7 +127,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const r = s.getBoundingClientRect();
           return { opts: [...s.querySelectorAll(".opt")].map((o) => o.textContent), inside: r.right <= innerWidth + 0.5 && r.left >= -0.5 };
         });
-        assert.deepEqual(seg.opts, [await tr("All"), await tr("Failed"), await tr("Retried")]);
+        assert.deepEqual(seg.opts, [await tr("All"), await tr("Failed"), await tr("Retried"), await tr("Succeeded")], "the status filter must offer Succeeded");
         assert(seg.inside, "the status filter is cut off");
 
         // the rows: the try handed on, and the request that took three
@@ -170,8 +172,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(q.get("failed"), null);
         await page.waitForFunction(() => document.querySelectorAll(".led tbody tr.led-row").length === 1);
         assert.equal(await page.locator("#ledStatus .opt.on").textContent(), await tr("Retried"));
+        // Succeeded includes the retry and the first-try answer, neither
+        // the try handed on nor the request that failed outright.
+        q = await press(page.locator("#ledStatus").getByRole("button", { name: await tr("Succeeded"), exact: true }));
+        assert.equal(q.get("succeeded"), "1");
+        assert.equal(q.get("retried"), null);
+        assert.equal(q.get("failed"), null);
+        await page.waitForFunction(() => document.querySelectorAll(".led tbody tr.led-row").length === 2);
+        assert.equal(await status(0), "200 · " + (await tr("{n} tries", { n: 3 })));
+        assert.equal(await status(1), "200");
+        assert.equal(await page.locator("#ledStatus .opt.on").textContent(), await tr("Succeeded"));
         // and from the filter itself, straight to Failed
         q = await press(page.locator("#ledStatus .opt").nth(1));
+        assert.equal(q.get("succeeded"), null);
         assert.equal(q.get("failed"), "1");
         assert.equal(q.get("retried"), null);
         await page.locator("#ledStatus .opt.on", { hasText: await tr("Failed") }).waitFor();

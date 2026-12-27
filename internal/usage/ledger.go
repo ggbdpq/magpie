@@ -111,7 +111,10 @@ type Filter struct {
 	// card still counts each request once, by how it ended.
 	Failed  bool
 	Retried bool
-	Query   string
+	// Succeeded keeps final answers, including retries. Leave it out
+	// when off so existing feed cursors keep their filter fingerprint.
+	Succeeded bool `json:",omitempty"`
+	Query     string
 	// Computer narrows to the calls of one computer (#542): ThisComputer,
 	// OtherComputers, or another's id; "" is every computer's
 	Computer string
@@ -253,6 +256,17 @@ func (f Filter) keepsRecord(r *Record, codexIdentity bool, subagent, parentAgent
 	}
 	if f.Retried && !r.RetriedRequest() {
 		return false
+	}
+	if f.Succeeded {
+		// Answered excludes a recorded error even on a 200. Session
+		// files have no HTTP status; 204 and 205 promise no content.
+		// Missing token counts or a free call say nothing about that.
+		if r.HandedOn || !r.Answered() || r.IsRejected() {
+			return false
+		}
+		if r.Status != 0 && (r.Status < 200 || r.Status == 204 || r.Status == 205 || r.Status >= 300) {
+			return false
+		}
 	}
 	if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
 		if codexIdentity && (strings.Contains(strings.ToLower(subagent), q) || strings.Contains(strings.ToLower(parentAgent), q)) {

@@ -536,7 +536,12 @@ request failed when the agent got an error. One that a later try answered
 page, the Requests card, its rankings and group rows, and `magpie usage`
 count it as answered on a retry (`retried` in the JSON). On the Requests
 card each count is a button for its requests in the list below (the
-Failed and Retried filters, `failed=1` and `retried=1`). A try a vendor
+Failed and Retried filters, `failed=1` and `retried=1`). Succeeded
+(`succeeded=1`) lists final answers, including ones on a retry. It leaves
+out cancellations, errors (including an empty reply logged as an error
+on a 200), and HTTP statuses outside 2xx or with no content (204, 205).
+An answer read from a session file needs no HTTP status. Zero cost or
+missing token counts do not tell an empty reply. A try a vendor
 refused or turned away keeps its own row, for what it billed and why, marked
 handed on, and isn't counted as a request. The CSV's last columns are
 `tries` (on the final row, when the request took more than one),
@@ -4006,7 +4011,7 @@ including the session-file calls, while `rows` holds one row. Without
 `limit=1`, the same route returns the rows a page at a time (`offset`,
 `limit` up to 500), with the same filters as the Requests log:
 `period`, `day`, `agent`, `provider`, `model`, `account`, `callerKey`,
-`purpose`, `failed`, `retried`, `q`, `via`, `computer`. `callerKey=none`
+`purpose`, `failed`, `retried`, `succeeded`, `q`, `via`, `computer`. `callerKey=none`
 keeps the calls no gateway key made, and `by.callerKey` splits the page's
 calls by key, `none` among them (#2521). The summary takes `agent`,
 `callerKey`, `model`, `provider`, `account`, `purpose` and `computer` too,
@@ -4042,7 +4047,7 @@ doesn't take, or a value it can't read, is answered 400
 (`invalid_request_error`, `code` `invalid_parameter`) with the parameter in
 `param` and the way to write it in `message`, never as the 30-day default
 (#10921): `period=1d` says `period=last:24h`, and
-`failed`, `retried` and `stream` take `1`, `true`, `0` or `false`. Like `/v1/magpie/quotas`, they answer this machine, and another
+`failed`, `retried`, `succeeded` and `stream` take `1`, `true`, `0` or `false`. Like `/v1/magpie/quotas`, they answer this machine, and another
 only with a gateway key. A key held to a budget, to some models or to some
 accounts is told its own calls alone: `/v1/magpie/usage` refuses it with a
 403, and `/v1/magpie/usage/requests` keeps only its rows, filter lists and
@@ -4132,7 +4137,7 @@ curl -N 'http://127.0.0.1:3425/v1/magpie/usage/requests?cursor=now' \
   fail to come. The feed finds a change by reading the whole ledger again, a
   call an agent's file brings late with an old time included, so `period`
   and `day` have no say in it; `agent`, `provider`, `model`, `account`,
-  `callerKey`, `failed`, `retried`, `q`, `via` and `computer` narrow the rows
+  `callerKey`, `failed`, `retried`, `succeeded`, `q`, `via` and `computer` narrow the rows
   (the cursor still passes the rows they leave out). Deleted ids are kept 30
   days. A cursor magpie can't resume from is refused, never answered with a
   gap: `400 cursor_invalid`, `400 cursor_filter_changed` (read again with

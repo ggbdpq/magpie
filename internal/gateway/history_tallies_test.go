@@ -162,3 +162,50 @@ func TestTallyKeyTellsPlansApart(t *testing.T) {
 		t.Errorf("a plan: %s, want %s", got, want)
 	}
 }
+
+// A Kiro upgrade (#9730, chaofanx) changes the plan, not the account.
+// A slower request on the old plan can be written last.
+func TestKiroPlanTallies(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	now := historyNoon(t)
+	save := func(i int, id, plan string) {
+		w := Weighed{ID: id, Provider: "kiro", Kind: "account", Who: "me@example.com", Plan: plan, AccountID: "one"}
+		tr := Try{ID: id, Start: now.Add(time.Duration(i) * time.Second), Done: true, Status: 200}
+		if i == 2 {
+			tr.Status, tr.Fail = 429, "rate"
+		}
+		saveRoute(Route{ID: int64(i), Time: tr.Start, Done: true, Order: []Weighed{w}, Tries: []Try{tr}})
+	}
+	save(1, "kiro", "Kiro Pro Max")
+	DayTallies()
+	save(3, "kiro@me", "Kiro Power")
+	save(2, "kiro", "Kiro Pro Max")
+	got := DayTallies()
+	a := got[`["kiro",null,"one"]`]
+	if len(got) != 1 || a.Tried != 3 || a.OK != 2 || a.Fails["rate"] != 1 || a.Plan != "Kiro Power" || a.ID != "kiro@me" {
+		t.Fatalf("want one Kiro Power account with two answers and one rate limit, got %+v", got)
+	}
+}
+
+func TestKiroPlanIdentity(t *testing.T) {
+	seat := func(p, id, plan string) string {
+		return tallyKey(Weighed{ID: p, Provider: p, Kind: "account", Who: "same", Plan: plan, AccountID: id})
+	}
+	for _, p := range []string{"kiro", "kiro-plugin"} {
+		if seat(p, "one", "old") != seat(p, "one", "new") || seat(p, "one", "old") == seat(p, "two", "old") {
+			t.Errorf("%s: the account id, not the plan, must tell the accounts apart", p)
+		}
+		if seat(p, "", "old") == seat(p, "", "new") || seat(p, " ", "old") == seat(p, " ", "new") {
+			t.Errorf("%s: no id to say these are one account", p)
+		}
+	}
+	if seat("kiro", "one", "new") == seat("kiro-plugin", "one", "new") {
+		t.Error("folded accounts of two providers")
+	}
+	if seat("codex", "one", "team") == seat("codex", "one", "plus") {
+		t.Error("folded two Codex seats")
+	}
+	if k := tallyKey(Weighed{ID: "kiro#1", Provider: "kiro", Kind: "key", Who: "same", AccountID: "one"}); k != "kiro#1" {
+		t.Errorf("changed a key's id to %s", k)
+	}
+}

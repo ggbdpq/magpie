@@ -36,7 +36,7 @@ const words = {
   de: ["90 versucht", "88 beantwortet", "2 Rate-Limit", "über die heutigen Anfragen"],
 };
 
-function serve(lang) {
+function serve(lang, kept = routes, counts = tallies) {
   const state = { agents: [{ id: "prov", name: "Prov", path: "/test/prov", fields: [] }], profiles: [], settings: { lang, theme: "light", quotaLeft: false } };
   return async (r) => {
     const url = new URL(r.request().url());
@@ -46,9 +46,9 @@ function serve(lang) {
     if (url.pathname === "/api/state") return json(state);
     if (url.pathname === "/api/gateway/trace") {
       if (url.searchParams.get("wait")) return new Promise(() => {}); // nothing more comes
-      return json({ mine: true, now: new Date().toISOString(), seq: 110, totals: { requests: 102, rerouted: 0, errors: 2 }, routes });
+      return json({ mine: true, now: new Date().toISOString(), seq: 110, totals: { requests: 102, rerouted: 0, errors: 2 }, routes: kept });
     }
-    if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [{ day: new Date(now).toISOString().slice(0, 10), requests: 102 }], routes: [], tallies });
+    if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [{ day: new Date(now).toISOString().slice(0, 10), requests: 102 }], routes: url.searchParams.get("day") ? kept : [], tallies: counts });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/usage/quotas/history") return json([]);
     if (url.pathname === "/api/groups") return json({ models: [], groups: [], pools: [] });
@@ -61,6 +61,45 @@ function serve(lang) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a Kiro plan change keeps one row, live and on the day (#9730)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1100, height: 900 }, reducedMotion: "reduce" });
+    const old = { ...quiet, provider: "kiro", agent: "kiro", name: "Kiro", id: "kiro", accountId: "one", plan: "Kiro Pro Max" };
+    const newer = { ...old, id: "kiro@quiet", plan: "Kiro Power" };
+    const kept = [old, newer].map((w, i) => ({
+      ...routes[i], provider: "kiro", order: [w], tries: [{ ...routes[i].tries[0], id: w.id }],
+    }));
+    // An older gateway sends a tally for each plan, newest first here.
+    const counts = {
+      '["kiro","quiet@example.com","kiro power"]': { ...newer, tried: 4, ok: 4, last: now - 1000 },
+      '["kiro","quiet@example.com","kiro pro max"]': { ...old, tried: 3, ok: 2, fails: { rate: 1 }, last: now - 2000 },
+    };
+    await page.route("**/*", serve("en", kept, counts));
+    await page.goto("http://magpie.test/?view=routing");
+    const rows = page.locator(".rt-act", { hasText: old.who });
+    const check = async (...want) => {
+      await rows.first().waitFor({ timeout: 5000 });
+      assert.equal(await rows.count(), 1, (await rows.allInnerTexts()).join(" | "));
+      assert.match(await rows.innerText(), /Kiro Power/);
+      assert.deepEqual((await rows.locator(".tally span").allTextContents()).slice(0, want.length), want);
+    };
+    const today = page.locator(".row-head:has(+ .rt-acts) .note").filter({ hasText: "over today's requests" });
+    await today.waitFor({ timeout: 5000 });
+    await check("tried 7", "answered 6", "1 rate limited");
+    await page.locator(".rt-days button").nth(1).click();
+    await page.locator(".row-head:has(+ .rt-acts) .note").filter({ hasText: "over those requests" }).waitFor({ timeout: 5000 });
+    await check("tried 2", "answered 2");
+
+    // A day's tally can be newer than the kept window of requests.
+    kept.pop();
+    for (const k of Object.keys(counts)) delete counts[k];
+    counts['["kiro",null,"one"]'] = { ...newer, tried: 9, ok: 9, planAt: now };
+    await page.reload();
+    await today.waitFor({ timeout: 5000 });
+    await check("tried 9", "answered 9");
+  });
+
   test(`${engine}: Accounts and keys says an account's day, not the kept window's`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());

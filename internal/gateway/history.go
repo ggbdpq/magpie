@@ -703,6 +703,9 @@ type Tally struct {
 	RestAt   int64          `json:"restAt,omitempty"` // ms, of when it did
 	seen     int64          // ms, of the latest request that weighed it
 
+	// A Kiro plan may be newer than the requests the page still has.
+	PlanAt int64 `json:"planAt,omitempty"` // ms, when this plan was weighed
+
 	// AccountID is Weighed.AccountID: what tells an account or key the
 	// provider still has from one removed since (#5895)
 	AccountID string `json:"accountId,omitempty"`
@@ -716,11 +719,22 @@ type tallied struct {
 	Tries []Try     `json:"tries"`
 }
 
-// tallyKey is what the page groups an account by: its provider, its user
-// and its plan (two seats of one email on different plans are two
-// accounts, not one), however it is weighed into a request (its sign-in may move); a
-// key or a provider by its own id.
+// A Kiro account can change plans without changing seats (#9730).
+// Keep the old grouping where the route didn't say which account.
+func kiroSeat(w *Weighed) bool {
+	return (w.Provider == "kiro" || w.Provider == "kiro-plugin") && w.Kind == "account" &&
+		strings.TrimSpace(w.Who) != "" && strings.TrimSpace(w.AccountID) != ""
+}
+
+// tallyKey matches the Routing page. Apart from Kiro's stable accounts,
+// a provider, user and plan tell two seats of one email apart even as the
+// sign-in moves. A key or a provider keeps its own id.
 func tallyKey(w Weighed) string {
+	if kiroSeat(&w) {
+		// A null name keeps an id distinct from any user/plan pair.
+		b, _ := json.Marshal([]any{w.Provider, nil, w.AccountID})
+		return string(b)
+	}
 	if w.Kind == "account" && w.Who != "" {
 		k := []string{w.Provider, strings.ToLower(strings.TrimSpace(w.Who))}
 		if plan := strings.ToLower(strings.TrimSpace(w.Plan)); plan != "" {
@@ -840,6 +854,9 @@ func foldTally(tallies map[string]*Tally, line []byte) {
 			a.Who, a.User, a.Kind, a.Agent, a.Plan, a.Model, a.Routing, a.Rank = w.Who, w.User, w.Kind, w.Agent, w.Plan, w.Model, w.Routing, w.Rank
 			a.AccountID = w.AccountID
 			a.seen = ms
+			if kiroSeat(&w) {
+				a.PlanAt = ms
+			}
 		}
 		// a rest on one model alone says nothing of the account (#1960),
 		// which answers its others; the page keeps that one from the trace

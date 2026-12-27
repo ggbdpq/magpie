@@ -1905,7 +1905,12 @@ come with the history read the page already polls (`/api/gateway/history`
 with no day, its `tallies`), counted by `DayTallies` in
 [`internal/gateway/history.go`](../../internal/gateway/history.go) from
 the same files the Usage page reads, keyed as the page groups accounts
-(provider and user, a key or provider by its id). Each look folds in only
+(provider, user and plan; a key or provider by its id). Kiro's plan can
+change on one account (#9730): where the route names the account and
+carries its stable `accountId`, the provider and that id group it instead,
+live and on a day looked at. The tally dates the plan by the request that
+weighed it (`planAt`), so an older trace doesn't replace it. Codex seats
+of the same name on different plans stay separate. Each look folds in only
 the whole lines added to today's files since the last one: a busy day's
 file is hundreds of MB (#3383), and the page asks every 15 seconds. A
 request done since the last look is counted at the next one. The note

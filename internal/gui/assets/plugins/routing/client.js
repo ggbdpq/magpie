@@ -7573,9 +7573,15 @@ function routingPage(part) {
     // The agent's current sign-in uses its provider's ID; after switching,
     // that same account uses provider@user and the base ID names another.
     // Group accounts by their identity, resolving each try in its own route.
-    const keyOf = (w) => w.kind === "account" && w.who
-      ? JSON.stringify(w.plan && String(w.plan).trim()
-        ? [w.provider, w.who.trim().toLowerCase(), String(w.plan).trim().toLowerCase()] : [w.provider, w.who.trim().toLowerCase()]) : w.id;
+    // Kiro's plan can change on the same account (#9730). Match tallyKey:
+    // a null name tells an account id apart from a name and a plan.
+    const kiroSeat = (w) => (w.provider === "kiro" || w.provider === "kiro-plugin") && w.kind === "account" && w.who?.trim() && w.accountId?.trim();
+    const keyOf = (w) => {
+      if (kiroSeat(w)) return JSON.stringify([w.provider, null, w.accountId]);
+      if (w.kind !== "account" || !w.who) return w.id;
+      const name = w.who.trim().toLowerCase(), plan = String(w.plan || "").trim().toLowerCase();
+      return JSON.stringify(plan ? [w.provider, name, plan] : [w.provider, name]);
+    };
     // Live: the day's counts come with the history read the page already
     // asks for (#3351) — the Usage page's own reading of the day, not the
     // last few requests the gateway keeps. What that read cannot say (the
@@ -7587,14 +7593,21 @@ function routingPage(part) {
       const w = asNow(x);
       if (!w) continue;
       // its provider renamed today, its counts under both ids are its own
-      const key = w === x ? k : keyOf(w), a = by.get(key);
+      // An older gateway can still send a Kiro tally per plan.
+      const key = w === x && !kiroSeat(w) ? k : keyOf(w), a = by.get(key);
       if (a) {
         a.tried += x.tried; a.ok += x.ok;
         for (const [f, n] of Object.entries(x.fails || {})) a.fails[f] = (a.fails[f] || 0) + n;
         for (const m of x.models || []) a.models.add(m);
         a.last = Math.max(a.last, x.last || 0); a.authAt = Math.max(a.authAt, x.authAt || 0);
         if ((x.restAt || 0) > a.restAt) { a.rest = x.rest || null; a.restAt = x.restAt; }
-        if (w === x) a.w = w;
+        if (kiroSeat(w)) {
+          // Only the last answer dates a plan on older gateways. On a tie
+          // don't pick a plan by the order its tally happened to arrive in.
+          const was = a.w.planAt || a.w.last || 0, next = w.planAt || w.last || 0;
+          if (next > was) a.w = w;
+          else if (next === was && w.plan !== a.w.plan) a.w = { ...a.w, plan: "" };
+        } else if (w === x) a.w = w;
         continue;
       }
       by.set(key, { w, tried: x.tried, ok: x.ok, fails: { ...x.fails }, last: x.last || 0, authAt: x.authAt || 0,
@@ -7607,11 +7620,14 @@ function routingPage(part) {
         if (!w) return;
         const key = keyOf(w);
         const a = by.get(key) || { w, tried: 0, ok: 0, fails: {}, last: 0, authAt: 0, rest: null, restAt: 0, seen: 0, pos: 0, models: new Set(), mrests: new Map() };
-        a.w = w; a.seen++; a.pos = i; a.at = r.time;
+        // Keep the trace's readings, but not an older Kiro plan.
+        const T = at(r.time), planAt = kiroSeat(w) && (a.w.planAt || at(a.at));
+        a.w = planAt > T ? { ...w, plan: a.w.plan, planAt } : w;
+        a.seen++; a.pos = i; a.at = r.time;
         // a later request found it resting, or not: the account as a
         // whole, or one of its models alone (#1960), which leaves the
         // account and its other models as they are
-        const rm = w.rest ? restModel(w.rest, w.model) : "", T = at(r.time);
+        const rm = w.rest ? restModel(w.rest, w.model) : "";
         if (rm) modelRest(a, rm, w.rest, T);
         else if (T >= a.restAt) { a.rest = w.rest || null; a.restAt = T; }
         if (!w.rest && w.model && (a.mrests.get(w.model)?.at || 0) <= T) a.mrests.delete(w.model);

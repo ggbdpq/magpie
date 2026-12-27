@@ -5970,7 +5970,9 @@ input.words.remote-key { width: 160px; }
    rest and what it has used on a line under it */
 .row.pref.search-keys .val { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .row.pref.search-keys .who { min-width: 0; }
-.search-key-list { margin-top: 8px; }
+.search-key-list, .search-key-scroll { margin-top: 8px; }
+.search-key-scroll { max-height: 192px; overflow-y: auto; }
+.search-key-scroll > .search-key-list { margin-top: 0; }
 .search-key-list > .acc { position: relative; flex-wrap: wrap; row-gap: 2px; cursor: default; }
 .search-key-list > .acc code.n { font-family: var(--code-font, var(--code)); font-weight: calc(400 + var(--code-shift, 0)); color: var(--fg-2); }
 .search-key-list > .acc code.revealed { white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }

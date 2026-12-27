@@ -31,10 +31,10 @@ const restUntil = new Date(Date.now() + 40 * 60 * 1000).toISOString();
 const mask = (k) => "tvly-…" + k.slice(-4);
 const refOf = (k) => "ref-" + k.slice(-4);
 
-function serve(lang, posted) {
+function serve(lang, posted, initial) {
   // as the real list: keys in order, each on or off; the rest is the
   // gateway's, for a key on
-  let list = [
+  let list = initial || [
     { key: "tvly-dev-first-1111" },
     { key: "tvly-dev-limit-2222", rest: "rate limited" },
     { key: "tvly-dev-spare-3333", off: true },
@@ -187,6 +187,75 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), "nothing wider than the window");
       assert.equal(await page.evaluate(() => document.body.innerHTML.includes("tvly-dev-")), false, "no key left in the page");
       assert.deepEqual(errors, []);
+    });
+  }
+}
+
+// #6754: ten keys shouldn't put the next setting ten rows away.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width] of [["en", 1100], ["zh", 420]]) {
+    test(`${engine} ${lang} ${width}px: a long search key list scrolls without losing the row being edited`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 1300 }, reducedMotion: "reduce" });
+      const posted = [];
+      await page.route("**/*", serve(lang, posted, Array.from({ length: 10 }, (_, i) => ({ key: "sample-" + (1000 + i) }))));
+      await watchSettingsReads(page);
+      await page.goto("http://magpie.test/?view=settings&tab=models");
+      await settingsDrawn(page);
+      const keys = page.locator(".search-keys[data-vendor=tavily]");
+      const rows = keys.locator(".acc[data-ref]");
+      await rows.nth(9).waitFor();
+      const box = keys.locator(".who > :last-child");
+      const size = await box.evaluate((e) => [e.clientHeight, e.scrollHeight]);
+      assert(size[0] <= 220 && size[0] < size[1], "long key list took " + size[0] + " of " + size[1] + "px");
+      await reach(page, box);
+      const view = page.locator("#view-settings");
+      const top = await view.evaluate((v) => v.scrollTop);
+      const b = await box.boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.wheel(0, size[1]);
+      await page.waitForFunction(() => {
+        const list = document.querySelector(".search-keys .who > :last-child");
+        return list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+      });
+      const visible = (loc) => loc.evaluate((e) => {
+        const r = e.getBoundingClientRect(), v = e.closest(".who").lastElementChild.getBoundingClientRect();
+        return r.top >= v.top - 1 && r.bottom <= v.bottom + 1;
+      });
+      await keys.locator(".acc.add").click();
+      const field = keys.locator(".search-key-new");
+      await field.waitFor();
+      assert(await visible(field), "the focused add field is visible");
+      await field.press("Escape");
+      await keys.locator(".acc.add").waitFor();
+      assert(await visible(rows.last()), "cancel keeps the end of the list");
+      const before = await rows.last().elementHandle();
+      await rows.last().focus();
+      await page.keyboard.press("Alt+ArrowUp");
+      await page.waitForFunction((r) => !r.isConnected && document.activeElement?.dataset.ref === "ref-1009", before);
+      assert.equal(await rows.nth(8).getAttribute("data-ref"), "ref-1009");
+      assert.equal(posted.at(-1).arrange[8], "ref-1009");
+      assert(await visible(rows.nth(8)), "the reordered key is visible");
+      assert.equal(await view.evaluate((v) => v.scrollTop), top);
+
+      // WebKit focuses the row when a button is pressed. That must not
+      // move the button out from under the pointer before it is released.
+      const remove = rows.last().locator("button.search-key-remove");
+      const [x, y] = await remove.evaluate((e) => {
+        const list = e.closest(".who").lastElementChild;
+        list.scrollTop += e.getBoundingClientRect().top + 10 - list.getBoundingClientRect().bottom;
+        const r = e.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + 5];
+      });
+      const under = () => remove.evaluate((e, [x, y]) => e.contains(document.elementFromPoint(x, y)), [x, y]);
+      assert(await under(), "the button is partly visible");
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      assert(await under(), "a press keeps the button under the pointer");
+      await page.mouse.up();
+      await rows.nth(9).waitFor({ state: "detached" });
+      assert.deepEqual(posted.at(-1), { vendor: "tavily", ref: "ref-1008", remove: true });
     });
   }
 }

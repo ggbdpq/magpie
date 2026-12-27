@@ -5108,6 +5108,11 @@ field replaces the list, every key on. Backup and sync carry the keys
 switched off with the rest, or drop them with the rest when keys are left
 out.
 
+In Settings a search API with more than five keys scrolls its list
+separately. Redrawing keeps each API's place and brings the add field or
+a key moved with Alt+↑/↓ into view inside the list (#6754). The scroll
+container wraps the rows so dragging a key to the edge scrolls its list.
+
 Covered by `TestReadTavilyUsage`, `TestSearchKeysTakeTurnsRoundRobin`,
 `TestSearchKeyRefusedRests`, `TestSearchRestFor`, `TestSearchQuotas`,
 `TestSearchKeyNeverInFull`, `TestSearchAPIKeysTakeTurns`,

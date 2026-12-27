@@ -29,6 +29,8 @@ function searchAPIName(s, a) {
 }
 function renderSearch(s, keep) {
   const box = $("#searchList");
+  const keyTops = new Map();
+  for (const view of box.querySelectorAll(".search-key-scroll")) keyTops.set(view.closest(".search-keys").dataset.vendor, view.scrollTop);
   box.replaceChildren();
   const off = s.builtins?.find((f) => f.id === "search")?.on === false;
   featOff(box, s, "search", t("magpie searches for no model until it is on. Adding a search API or naming a provider below turns it on"));
@@ -190,7 +192,7 @@ function renderSearch(s, keep) {
     if (a.gone || (auth && !a.off && !(auth.signedIn && auth.on))) r.querySelector(".sub").classList.add("err");
     // with-keys, not :has(), which Safari before 15.4 can't parse; one
     // whose plugin is gone has a keys row only for keys it kept
-    if (!auth && (a.keyList?.length || (!a.gone && !vendors.find((v) => v.id === a.vendor)?.needURL))) { unit.classList.add("with-keys"); searchKeysRow(s, { ...a, name: nameOf(a) }, row, set); }
+    if (!auth && (a.keyList?.length || (!a.gone && !vendors.find((v) => v.id === a.vendor)?.needURL))) { unit.classList.add("with-keys"); searchKeysRow(s, { ...a, name: nameOf(a) }, row, set, keyTops.get(a.vendor)); }
     into = box;
     searchTestFill(a.vendor);
   });
@@ -421,7 +423,7 @@ function searchTestFill(vendor) {
 // why, never 0.
 const searchQuotaSeen = {};
 let searchKeyAdding = null, searchKeyShown = {};
-function searchKeysRow(s, a, row, set) {
+function searchKeysRow(s, a, row, set, top) {
   const list0 = a.keyList || [], on = list0.filter((k) => !k.off).length;
   const tools = [];
   if (on > 1) tools.push(segs([["", t("In turn")], ["order", t("In order")]], a.pick || "",
@@ -446,6 +448,8 @@ function searchKeysRow(s, a, row, set) {
   const draw = () => {
     const box = document.querySelector(`.search-keys[data-vendor="${CSS.escape(a.vendor)}"] .search-key-list`) || list;
     const seen = searchQuotaSeen[a.vendor];
+    // Replacing the quota text can briefly shrink the list in WebKit.
+    const view = box.closest(".search-key-scroll"), top = view?.scrollTop;
     for (const line of box.querySelectorAll(".acc[data-ref]")) {
       const at = line.querySelector(".key-quota");
       if (!at) continue;
@@ -464,6 +468,7 @@ function searchKeysRow(s, a, row, set) {
       if (q.usedUp) at.append(el("span", "warn", t("used up")));
       if (notes.length) at.append(el("span", "faint", notes.join(" · ")));
     }
+    if (view && top) view.scrollTop = top;
   };
   const rows = [];
   for (const k of list0) {
@@ -529,7 +534,7 @@ function searchKeysRow(s, a, row, set) {
     i.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") go(); else if (e.key === "Escape") no.onclick(); };
     box.append(i, no, add);
     list.append(box);
-    queueMicrotask(() => i.focus(NO_SCROLL));
+    queueMicrotask(() => focusSearchKey(i));
   } else list.append(addRow(list0.length ? t("Add another key") : t("Add a key"), () => { searchKeyAdding = a.vendor; renderSettings(); }));
   searchKeyArrange(a, list, rows, keys);
   if (a.quota && on) {
@@ -542,11 +547,28 @@ function searchKeysRow(s, a, row, set) {
     ...tools);
   r.classList.add("search-keys");
   r.dataset.vendor = a.vendor;
-  r.querySelector(".who").append(list);
+  const who = r.querySelector(".who");
+  // dragRows scrolls the list's nearest scrolling parent, not the list.
+  const view = rows.length > 5 ? el("div", "search-key-scroll") : null;
+  who.append(view || list);
+  if (view) view.append(list);
   if (a.quota && on) {
     if (searchQuotaSeen[a.vendor]?.as !== seenAs) ask(false);
     else draw();
   }
+  if (view && top) view.scrollTop = top;
+}
+
+// Only bring back focus we set ourselves. WebKit also focuses a key
+// when a button on it is pressed: moving it then loses the click.
+function focusSearchKey(e) {
+  if (!e) return;
+  e.focus(NO_SCROLL);
+  const view = e.closest(".search-key-scroll");
+  if (!view) return;
+  const b = e.getBoundingClientRect(), v = view.getBoundingClientRect();
+  if (b.top < v.top) view.scrollTop += Math.floor(b.top - v.top);
+  else if (b.bottom > v.bottom) view.scrollTop += Math.ceil(b.bottom - v.bottom);
 }
 
 // searchKeyArrange: a search API's keys are asked in their list's order
@@ -565,11 +587,14 @@ function searchKeyArrange(a, list, rows, keys) {
     const order = rows.map((x) => x.dataset.ref);
     order.splice(to, 0, ...order.splice(from, 1));
     const focus = document.activeElement === r;
+    // WebKit clamps the scroll while insertBefore takes the key out.
+    const view = list.closest(".search-key-scroll"), top = view?.scrollTop;
     list.insertBefore(r, to > from ? rows[to].nextSibling : rows[to]);
+    if (view) view.scrollTop = top;
     rows.splice(to, 0, ...rows.splice(from, 1));
-    if (focus) r.focus(NO_SCROLL);
+    if (focus) focusSearchKey(r);
     keys({ arrange: order }).then(() => {
-      if (focus) document.querySelector(`.search-keys[data-vendor="${CSS.escape(a.vendor)}"] .acc[data-ref="${CSS.escape(r.dataset.ref)}"]`)?.focus(NO_SCROLL);
+      if (focus) focusSearchKey(document.querySelector(`.search-keys[data-vendor="${CSS.escape(a.vendor)}"] .acc[data-ref="${CSS.escape(r.dataset.ref)}"]`));
     });
   };
   for (const r of rows) {

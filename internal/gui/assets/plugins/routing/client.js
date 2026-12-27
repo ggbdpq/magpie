@@ -13965,6 +13965,7 @@ function routingPage(part) {
     if (g.auto) { if (!foundApart()) nm.append(el("small", "auto", t("found by magpie"))); }
     else if (g.template) nm.append(pickedTag());
     main.append(nm, memberLine(g, shownMembers(g)));
+    appendGroupWindow(main, g);
     row.append(cb, ics, main);
     const said = stateTag(g);
     if (said) {
@@ -14162,6 +14163,16 @@ function routingPage(part) {
     if (!g.ready) return el("span", "tag bad", t("no member ready"));
     return null;
   }
+  // Only a choice other than the largest needs saying (#6694). The
+  // gateway already sends the windows it reaches, smallest first; a
+  // member may be off, a manual pick, or itself a group.
+  function appendGroupWindow(main, g) {
+    const n = g.context === -1 ? g.windows?.[0] : g.context;
+    if (!g.ready || g.disabled || g.decides || !Number.isSafeInteger(n) || n <= 0) return;
+    const line = el("div", "mem rt-gwindow", t("{n} context", { n: n < 1000 ? n : ctxShort(n) }));
+    line.title = t("Context: {n} tokens", { n: n.toLocaleString(intlLang()) });
+    main.append(line);
+  }
   function groupRow(g) {
     const row = el("div", "rt-group" + groupLook(g));
     row.dataset.id = row.dataset.gslot = g.id;
@@ -14189,6 +14200,7 @@ function routingPage(part) {
     const bars = g.decides ? [] : groupQuota(g);
     const mem = manual ? pickRow(g) : memberLine(g, shownMembers(g), true, true);
     main.append(mem);
+    appendGroupWindow(main, g);
     // with the plans shown, the members a bar of their provider's already
     // stands for are not said again (chen on Discord): the line lists the
     // rest (planRest), and none when every member has its bar; with the

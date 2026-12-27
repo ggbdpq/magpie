@@ -510,6 +510,13 @@ rebuilds them from current data. This changes no saved configuration or
 routing behavior. `group-index.test.cjs` checks lookup work, member semantics,
 data replacement and expiry with a controlled clock.
 
+The group card, also in Select, shows a nondefault context window for
+a ready, enabled chat group (`appendGroupWindow`, #6694). A custom length
+is the group's `context`; for the smallest, `windows` from
+[`groupsState`](../../internal/gui/groups.go) already lists the windows
+the gateway reaches, smallest first. If the list is missing, the card
+doesn't guess a smallest window. Hover for the exact token count.
+
 `hayMatches` caches each group's lower-case search text in that same cache.
 Queries retain AND and substring matching over group names, IDs, refs,
 patterns and member labels (including accounts, reasoning and fast/free).

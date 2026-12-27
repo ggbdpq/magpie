@@ -30,7 +30,7 @@ const saved = { context: 0 };
 const groups = () => ({
   models, pools: [],
   groups: [{ id: "sol", name: "Sol", members, routing: "order", ready: true, context: saved.context,
-    memberInfo: members.map((id) => ({ id, ready: true })) }],
+    windows: [128000, 200000, 1000000], memberInfo: members.map((id) => ({ id, ready: true })) }],
 });
 
 const words = {
@@ -89,6 +89,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/?view=groups");
       const card = page.locator(".rt-group", { hasText: "Sol" });
       await card.waitFor();
+      const shown = () => card.locator(".rt-gwindow").allTextContents();
+      assert.deepEqual(await shown(), [], "no extra line for the default window");
 
       const ed = page.locator(".rt-gedit");
       const row = ed.locator("label", { hasText: new RegExp(`^${w.label}$`) }).locator("xpath=following-sibling::div[1]");
@@ -111,6 +113,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await row.locator(".opt", { hasText: w.smallest }).click();
       assert((await hint()).includes(w.n128), await hint());
       assert.equal((await save()).context, -1);
+      assert.deepEqual(await shown(), [lang === "zh" ? "128K 上下文" : "128K context"], "card shows the smallest window after saving");
 
       await open();
       assert.equal(await row.locator(".opt.on").textContent(), w.smallest, "the editor opens at what was saved");
@@ -131,12 +134,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await box.getAttribute("aria-describedby"), await row.locator(".hint").getAttribute("id"));
       assert((await hint()).includes(w.n300), await hint());
       assert.equal((await save()).context, 300000);
+      assert.deepEqual(await shown(), [lang === "zh" ? "300K 上下文" : "300K context"], "card shows the custom window");
 
       await open();
       assert.equal(await row.locator(".opt.on").textContent(), w.custom);
       assert.equal(await row.locator("input").inputValue(), "300k");
       await row.locator(".opt", { hasText: w.largest }).click();
       assert.equal((await save()).context, 0);
+      assert.deepEqual(await shown(), [], "returning to the default clears the window");
 
       const missing = await page.evaluate(() => [
         "Largest model's", "Smallest model's", "Custom", "e.g. 200k",

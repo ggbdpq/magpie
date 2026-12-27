@@ -214,6 +214,10 @@ with the browser in the run's own zone (run it under a few `TZ`s);
 `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS` and
 `WIDTHS` narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each.
 
+`group-context.test.cjs` saves a group's smallest, custom and default
+windows in turn. The card shows the first two and drops the line when
+the default returns (#6694), in English and Chinese on both engines.
+
 `group-context-off.test.cjs` checks that a routing group's Context window
 hint counts the models the gateway sends to (GokoShiki on Discord): with
 its 128K member switched off and 256K the smallest one on it says 256,000,

@@ -250,6 +250,43 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #3067: a remote gateway can have the folder but no local session title.
+  test(`${engine}: untitled sessions sharing a folder are distinguishable without hovering`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    const feed = {};
+    t.after(async () => { feed.next?.([]); await browser.close(); });
+    const page = await browser.newPage({ viewport: { width: 420, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const folder = "workspace/project", a = "019a7c2e-aaaa-7000-8000-000000000001", b = "019a7c2e-bbbb-7000-8000-000000000001";
+    const ids = [a, b, "019a7c2e-aaaa-7000-8000-000000000002"];
+    const routes = ids.map((id, i) => ({ ...req(i + 1, "codex", id, 0), folder }));
+    routes.push({ ...req(4, "claude", "other-agent", 0), folder });
+    await page.route("**/*", serve("en", feed, routes));
+    await page.goto("http://magpie.test/?view=routing");
+    await page.locator(".rt-group-by button").nth(1).click();
+    const group = (id) => page.locator(`button.rt-session:has(.nm[title$="${id}"])`);
+    await group(b).waitFor();
+    const tag = (id) => group(id).locator(".dir").innerText();
+    const labels = await Promise.all(ids.map(tag));
+    assert.equal(new Set(labels).size, ids.length, "same folder and no title hid both session ids");
+    for (const id of ids) {
+      const dir = group(id).locator(".dir");
+      assert.equal(await group(id).locator(".nm").textContent(), "Codex · " + folder);
+      assert.equal(await dir.isVisible(), true);
+      assert.ok(await dir.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), "short id fits");
+      const part = (await tag(id)).replaceAll("…", "");
+      assert.ok(part.length && part.length < id.length && id.includes(part));
+    }
+    assert.equal(await group("other-agent").locator(".dir").isVisible(), false);
+    // Once the other titles arrive the folder alone tells the other apart again.
+    await page.route("**/api/gateway/session-titles", (r) => r.fulfill({ json: { names: { [b]: "Named", [ids[2]]: "Another" } } }));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await group(b).getByText("Codex · Named", { exact: true }).waitFor();
+    assert.equal(await tag(b), folder);
+    assert.equal(await group(a).locator(".dir").isVisible(), false);
+  });
+
   test(`${engine}: title helpers belong to the named parent, including totals and title-first delivery`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     const page = await browser.newPage();

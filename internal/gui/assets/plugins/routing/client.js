@@ -6384,7 +6384,7 @@ function routingPage(part) {
       const g = groups.get(key);
       g.rows.push(r); g.els.push(rowEls[i]);
     });
-    const els = [];
+    const els = [], untitled = new Map();
     for (const g of groups.values()) {
       let x = sessionRows.get(g.key);
       if (!x) {
@@ -6428,7 +6428,7 @@ function routingPage(part) {
       // (#1068): it tells two runs of one agent apart before their titles
       const folder = g.key ? g.rows.find((r) => r.folder)?.folder || "" : "";
       // the title first; the folder after it, quieter, or in its place
-      // when there is no title; the id only when there is neither
+      // when there is no title; an id if the folder doesn't tell them apart
       // a key's name is the user's own label (own-name), not an account
       // Hide accounts hides (0xBCD18E on X)
       if (x.name.classList.contains("own-name") !== (byKey && !!g.r.callerKey)) x.name.classList.toggle("own-name");
@@ -6442,8 +6442,14 @@ function routingPage(part) {
           : t("These requests came with no gateway key: from this computer, or from before magpie noted the key.") + "\n" + ags;
       } else {
       setText(x.name, g.key ? [agentName(g.r.agent), name || folder || groupSession(g.r)].filter(Boolean).join(" · ") : t("No session ID"));
-      setText(x.dir, name && folder ? folder : "");
-      if (x.dir.hidden !== !(name && folder)) x.dir.hidden = !(name && folder);
+      if (!name && folder && g.rows.some((r) => !r.parentSession && !r.parentMatched && !r.sub && !tagKind(r))) {
+        const key = JSON.stringify([g.r.agent, folder]);
+        if (!untitled.has(key)) untitled.set(key, new Map());
+        untitled.get(key).set(groupSession(g.r), x.dir);
+      } else {
+        setText(x.dir, name && folder ? folder : "");
+        if (x.dir.hidden !== !(name && folder)) x.dir.hidden = !(name && folder);
+      }
       const purpose = memory ? t("Codex is organizing memories from earlier chats in the background. This can continue after a chat finishes.") + "\n"
         : suggestions ? kindWhy(g.r) + "\n"
         : g.rows.some((r) => r.parentMatched) ? t("Title requests were automatically matched using the prompt and the applied chat title.") + "\n" : "";
@@ -6475,6 +6481,33 @@ function routingPage(part) {
       x.b.setAttribute("aria-expanded", String(open));
       els.push(x.b);
       if (open) els.push(...g.els);
+    }
+    // A remote gateway may know only the folder (#3067). When several
+    // sessions share it, try the first eight characters, then the last
+    // (Codex ids often start alike). Keep the full id under the pointer.
+    for (const peers of untitled.values()) {
+      let labels;
+      if (peers.size > 1) {
+        const ids = [...peers.keys()];
+        labels = ids.map((id) => id.length > 8 ? id.slice(0, 8) + "…" : id);
+        // Move back a block only for ids still alike. Keeping the others
+        // short lets a third session differ at either end on a phone.
+        for (let n = 8; ; n += 8) {
+          const counts = new Map();
+          for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+          if (counts.size === ids.length) break;
+          labels = labels.map((label, i) => {
+            if (counts.get(label) === 1) return label;
+            const id = ids[i];
+            return id.length <= n ? id : "…" + id.slice(-n).slice(0, 8) + (n > 8 ? "…" : "");
+          });
+        }
+      }
+      let i = 0;
+      for (const dir of peers.values()) {
+        setText(dir, labels ? labels[i++] : "");
+        if (dir.hidden !== !labels) dir.hidden = !labels;
+      }
     }
     for (const key of sessionRows.keys()) if (!groups.has(key)) { sessionRows.delete(key); closedSessions.delete(key); }
     return els;

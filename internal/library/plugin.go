@@ -1656,7 +1656,11 @@ func installPlugin(l *Library, pl *plLoaded, dir, input, pick, entry string, age
 		groups = l.skillGroups()
 		removePluginParts(l, old)
 	}
-	os.RemoveAll(pluginDir(pl.name))
+	// what the folder had before is kept with the backups (keepPluginFolder)
+	if err := keepPluginFolder(pl.name); err != nil {
+		os.RemoveAll(stage)
+		return nil, err
+	}
 	if err := os.Rename(stage, pluginDir(pl.name)); err != nil {
 		os.RemoveAll(stage)
 		return nil, err
@@ -1820,6 +1824,26 @@ func installPlugin(l *Library, pl *plLoaded, dir, input, pick, entry string, age
 	sort.Slice(l.Plugins, func(i, j int) bool { return l.Plugins[i].Name < l.Plugins[j].Name })
 	l.givePlugin(b)
 	return skipped, nil
+}
+
+// keepPluginFolder puts a plugin's folder in the library with the backups
+// before another takes its place: what it had that no part of the library
+// keeps (a monitor's file, a script a hook runs) is found there again once
+// where it came from is gone (#7986). A folder that isn't there has
+// nothing to keep; one that can't be told for, or put aside, is an error,
+// and nothing is written over it.
+func keepPluginFolder(name string) error {
+	p := pluginDir(name)
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	aside := filepath.Join(BackupDir(), time.Now().Format("2006-01-02_15-04-05.000"), "plugins", name)
+	if err := os.MkdirAll(filepath.Dir(aside), 0o700); err != nil {
+		return err
+	}
+	return move(p, aside)
 }
 
 func pluginSkillKey(root string, s plSkill) string {

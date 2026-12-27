@@ -49,6 +49,8 @@ const libraryUsage = `magpie library                     what the library gives 
   magpie library mcp router on|off   give each agent one MCP server, magpie, in place of the library's (magpie runs them, once for every agent)
   magpie library mcp router <name> shared|direct   with the router on, share the server through it (the default) or keep it each
                                      agent's own entry, as with the router off: for one that reads its project from the folder it starts in
+  magpie library skill show <name>   the agents picked for this skill, including those not installed here
+  magpie library skill compare <a> <b>   the agents picked for both skills and for each alone
   magpie library skill agents <name> <a,b…|none>
   magpie library skill router on|off   give each agent one skill, magpie-skills, that lists the library's: it reads the one a task needs
   magpie library skill router-name <name>|--default   call that skill <name> in place of magpie-skills (lowercase letters,
@@ -255,6 +257,8 @@ func libraryCmd(args []string) error {
 		}
 	case "skill", "skills":
 		switch {
+		case len(rest) == 2 && rest[0] == "show", len(rest) == 3 && rest[0] == "compare":
+			return printSkillRecipients(rest[1:])
 		case len(rest) == 3 && rest[0] == "agents":
 			var as []string
 			if as, err = libraryAgents(rest[2], "skills"); err == nil {
@@ -1122,6 +1126,42 @@ func printSkillDiff(name, path string) error {
 			fmt.Println(muted.Render("  … (too long to show whole)"))
 		}
 	}
+	return nil
+}
+
+func printSkillRecipients(names []string) error {
+	lists, err := library.SkillRecipients(names)
+	if err != nil {
+		return err
+	}
+	row := func(label string, ids []string) {
+		text := "none"
+		if len(ids) > 0 {
+			text = termsafe.Line(strings.Join(ids, ", "))
+		}
+		fmt.Printf("%s: %s\n", label, text)
+	}
+	if len(names) == 1 {
+		row(names[0], lists[0])
+		return nil
+	}
+	a, b := lists[0], lists[1]
+	var both, onlyA, onlyB []string
+	for _, id := range a {
+		if _, ok := slices.BinarySearch(b, id); ok {
+			both = append(both, id)
+		} else {
+			onlyA = append(onlyA, id)
+		}
+	}
+	for _, id := range b {
+		if _, ok := slices.BinarySearch(a, id); !ok {
+			onlyB = append(onlyB, id)
+		}
+	}
+	row("both", both)
+	row("only "+names[0], onlyA)
+	row("only "+names[1], onlyB)
 	return nil
 }
 

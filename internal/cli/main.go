@@ -592,6 +592,11 @@ func run(args []string) error {
 		// the running magpie's goroutines: asks it, and moves nothing here
 		return goroutinesCmd(args[1:])
 	}
+	// A saved skill's recipients need no start-up moves or agent discovery.
+	if len(args) >= 3 && (args[0] == "library" || args[0] == "lib") &&
+		(args[1] == "skill" || args[1] == "skills") && (args[2] == "show" || args[2] == "compare") {
+		return libraryCmd(args)
+	}
 	if len(args) > 0 && args[0] == "doctor" {
 		// what the running magpie finds of its own setup: asks it, and
 		// changes no file

@@ -2862,6 +2862,30 @@ func (up *skillUpdate) apply(l *Library, targets []*Target) error {
 	return os.RemoveAll(old)
 }
 
+// SkillRecipients returns the saved agent IDs for each name, in one read.
+// Unlike Read it neither looks for local agents nor repairs the library.
+func SkillRecipients(names []string) ([][]string, error) {
+	l, err := readSaved()
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(l.Skills, nil) {
+		return nil, fmt.Errorf("%s: invalid skill entry", l.file())
+	}
+	lists := make([][]string, len(names))
+	for i, name := range names {
+		if err := checkName("skill", name); err != nil {
+			return nil, err
+		}
+		s := l.skill(name)
+		if s == nil {
+			return nil, fmt.Errorf("no skill called %s", name)
+		}
+		lists[i] = slices.Compact(slices.Sorted(slices.Values(s.Agents)))
+	}
+	return lists, nil
+}
+
 // SkillAgents sets which agents get a skill.
 func SkillAgents(name string, agents []string) (*Result, error) {
 	return change(func(l *Library) error {

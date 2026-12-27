@@ -69,6 +69,12 @@ func openCodeGateway(base string) string {
 	return "zen"
 }
 
+// OpenCodeRejectsClientMetadata reports whether the Responses endpoint at
+// u refuses Codex's client_metadata for model (#11678, zhuabaobao123).
+func OpenCodeRejectsClientMetadata(u, model string) bool {
+	return (model == "iceman-free" || model == "iceman-contributor-free") && openCodeGateway(u) == "go"
+}
+
 // openCodeGemini is the base of Gemini's generateContent at the gateway
 // root is: models/{model}:streamGenerateContent is asked under it. Zen's
 // /zen/v1 relays it to the inference API's Google route, reading the key

@@ -9876,7 +9876,8 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	}
 	base := p.Base(to)
 	// Go's own free models too (provider.OpenCodeShaped), at Go
-	zenFree := p.OpenCodeShaped(topGet(body, "model").String())
+	model := topGet(body, "model").String()
+	zenFree := p.OpenCodeShaped(model)
 	if zenFree {
 		// Zen's free tier answers at OpenCode 2's paths alone (zenfree.go)
 		base = provider.OpenCodeFreeURL(base, to)
@@ -9894,7 +9895,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	// one of Zen's free models an OpenCode Go key lists is asked at Zen's
 	// free tier, signed with the user's key, as OpenCode holding the key
 	// asks it, never at Go, which doesn't serve it (opencode_go_zen.go)
-	if zenFree && to != provider.Gemini && p.ZenFreeOnGo(topGet(body, "model").String()) {
+	if zenFree && to != provider.Gemini && p.ZenFreeOnGo(model) {
 		if u := provider.ZenFreeOnGoURL(target, to); u != "" {
 			target = u
 		}
@@ -9904,9 +9905,6 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	if err != nil {
 		return nil, err
 	}
-	// the body goes once it is answered, not when a stream ends (#3383)
-	provider.SetBody(req, body)
-	defer provider.LetGo(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if whole {
@@ -10050,7 +10048,14 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 			// OpenCode's own, asking through magpie
 			req.Header.Set("x-opencode-project", v)
 		}
+		// Only after openCodeLineage has read the subagent's parent.
+		if to == provider.Responses && provider.OpenCodeRejectsClientMetadata(target, model) {
+			body = withoutFields(body, "client_metadata")
+		}
 	}
+	// the body goes once it is answered, not when a stream ends (#3383)
+	provider.SetBody(req, body)
+	defer provider.LetGo(req)
 	if p.IsCline() {
 		// as Cline's desktop app sends it: its free models are 403'd
 		// ("only available via Cline product surfaces") without

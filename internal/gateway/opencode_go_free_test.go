@@ -211,3 +211,60 @@ func systemOf(t *testing.T, b string) string {
 	}
 	return systemText(m)
 }
+
+// #11678 (zhuabaobao123): offering web_search puts a Codex turn on
+// Responses, where OpenCode Go refuses client_metadata for Iceman.
+func TestOpenCodeGoIcemanClientMetadata(t *testing.T) {
+	const search = `,"tools":[{"type":"web_search"}]`
+	const meta = `,"client_metadata":{"thread_source":"subagent","parent_thread_id":"main"}`
+	for _, c := range []struct {
+		name, model, base, fields, path string
+		keep                            bool
+	}{
+		{"contributor", "iceman-contributor-free", provider.OpenCodeGoChat, search + meta, "/responses", false},
+		{"free", "iceman-free", provider.OpenCodeGoChat, search + meta, "/responses", false},
+		{"without metadata", "iceman-free", provider.OpenCodeGoChat, search, "/responses", false},
+		{"without search", "iceman-free", provider.OpenCodeGoChat, meta, "/chat/completions", false},
+		{"another model", "beam-free", provider.OpenCodeGoChat, search + meta, "/responses", true},
+		{"at Zen", "iceman-free", "https://opencode.ai/inference/openai/v1", search + meta, "/responses", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fresh(t)
+			if err := provider.Save(provider.Provider{ID: "oc", Name: "OpenCode", Key: "fixture",
+				Chat: c.base, Responses: c.base, Models: []string{c.model}}); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					return nil, err
+				}
+				b = provider.OpenCodePlain(r.Header, b)
+				if r.URL.String() != c.base+c.path || topGet(b, "model").String() != c.model {
+					t.Errorf("asked %s for %s", r.URL, topGet(b, "model"))
+				}
+				answer := responsesSSE("served")
+				if c.path == "/chat/completions" {
+					answer = chatSSE("served", "", "")
+				} else if !c.keep && topGet(b, "client_metadata").Exists() {
+					const refusal = `{"error":{"type":"invalid_request_error","message":"Unsupported request field(s): client_metadata"}}`
+					return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}},
+						Body: io.NopCloser(strings.NewReader(refusal))}, nil
+				} else if c.keep && topGet(b, "client_metadata").Get("parent_thread_id").String() != "main" {
+					t.Error("lost client_metadata")
+				}
+				if c.fields == search+meta && r.Header.Get("x-opencode-parent-session-id") == "" {
+					t.Error("lost the parent session")
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}},
+					Body: io.NopCloser(strings.NewReader(answer))}, nil
+			})}
+			status, got := postResponses(t, s, `{"model":"oc/`+c.model+`","input":"hello","stream":true`+c.fields+`}`)
+			if status != 200 || !strings.Contains(got, "served") {
+				t.Fatalf("%d %s", status, got)
+			}
+		})
+	}
+}

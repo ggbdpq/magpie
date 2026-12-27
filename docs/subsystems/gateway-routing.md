@@ -4418,6 +4418,14 @@ the automated tests use a fake server.
 
 ## Search results in translated Responses replies
 
+For a Zen free model asked on OpenCode Go (`ZenFreeOnGo`), offering
+`web_search` on Responses does not pin the translation to Responses
+(`attempt`, #11679). [Big Pickle](https://opencode.ai/docs/console/models/)
+keeps Chat and gets the assistant's earlier words as a string, not a
+Responses `output_text` array. A model served on Responses stays there.
+With a searcher configured, magpie still offers its search function
+(`TestOpenCodeGoSearchHistory`).
+
 When a search is done for a model (`searchReply`), or a Responses or
 Anthropic provider's search is decoded for translation, its `KSearch` event and collected
 `Search` part hold the query and pages found. [`responses.go`](../../internal/gateway/responses.go)'s

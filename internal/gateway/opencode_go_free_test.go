@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tidwall/gjson"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -25,6 +26,9 @@ type goAsk struct{ url, auth, apiKey, body string }
 func streamFor(path, text string) string {
 	if strings.HasSuffix(path, "/chat/completions") {
 		return chatSSE(text, "", "")
+	}
+	if strings.HasSuffix(path, "/responses") {
+		return responsesSSE(text)
 	}
 	return anthropicSSE(text)
 }
@@ -108,6 +112,56 @@ func TestOpenCodeGoFreeModelAskedAtZen(t *testing.T) {
 	z := a[1]
 	if z.auth != "Bearer sk-go-users-own" || z.apiKey != "" && z.apiKey != "sk-go-users-own" {
 		t.Fatalf("Zen asked with %+v", z)
+	}
+}
+
+// #11679: Codex offering web_search must not switch Big Pickle from
+// Chat to Responses. Answer either API successfully and check what left
+// the gateway, including the assistant turn that OpenCode refused.
+func TestOpenCodeGoSearchHistory(t *testing.T) {
+	s, asked := goFreeServer(t, []string{"big-pickle", "muse-ember-1.1-free", "beam-free"}, []string{"beam-free"}, 200, "")
+	writeCatalog(t, `{"opencode":{"id":"opencode","npm":"@ai-sdk/openai-compatible","models":{
+ "big-pickle":{"id":"big-pickle","cost":{"input":0,"output":0},"provider":{"api":"https://opencode.ai/inference/openai/v1"}},
+ "muse-ember-1.1-free":{"id":"muse-ember-1.1-free","cost":{"input":0,"output":0},"provider":{"npm":"@ai-sdk/openai"}}}}}`)
+	if err := provider.SetSearchAPI(provider.SearchAPI{Vendor: "brave", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	const search = `[{"type":"web_search"}]`
+	for _, tc := range []struct{ name, model, tools string }{
+		{"none", "big-pickle", `[]`},
+		{"function", "big-pickle", `[{"type":"function","name":"web_search","description":"d","parameters":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}}]`},
+		{"builtin", "big-pickle", search},
+		{"native Responses", "muse-ember-1.1-free", search},
+		{"served by Go", "beam-free", search},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := len(asked())
+			rec := zenSend(t, s, "/v1/responses", `{"model":"go/`+tc.model+`","stream":false,"instructions":"You are a test.","reasoning":{"effort":"none"},
+ "input":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"bye"}],"tools":`+tc.tools+`}`)
+			a := asked()[n:]
+			if len(a) != 1 || !strings.Contains(rec.Body.String(), "from ") {
+				t.Fatalf("sent %d requests, reply %s", len(a), rec.Body)
+			}
+			const base = "opencode.ai/inference/openai/v1/"
+			if tc.model != "big-pickle" {
+				want := base + "responses"
+				if tc.model == "beam-free" {
+					want = "opencode.ai/inference/go/openai/v1/responses"
+				}
+				if a[0].url != want {
+					t.Fatalf("asked %s, want %s", a[0].url, want)
+				}
+				return
+			}
+			body := a[0].body
+			m := gjson.Get(body, "messages.2")
+			if a[0].url != base+"chat/completions" || m.Get("role").String() != "assistant" || m.Get("content").Raw != `"hello"` {
+				t.Fatalf("asked %s, messages[2]=%s input[1]=%s; want Chat with assistant text hello", a[0].url, m.Raw, gjson.Get(body, "input.1").Raw)
+			}
+			if tc.tools == search && !gjson.Get(body, `tools.#(function.name=="web_search")`).Exists() {
+				t.Error("gateway search tool missing")
+			}
+		})
 	}
 }
 

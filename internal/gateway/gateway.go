@@ -9236,6 +9236,12 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// (zenfree.go)
 	if p.OpenCodeShaped(model) {
 		relay = false
+		// Offering web_search on Go must not pin a Zen free model to
+		// Responses. Keep its usual API: Big Pickle's earlier answers
+		// go as Chat text rather than output_text parts (#11679).
+		if ownAPI && from == provider.Responses && p.ZenFreeOnGo(model) {
+			ownAPI = false
+		}
 	}
 	// Factory's generate route always answers SSE, and droid sends no stream
 	// field; a Gemini API is always asked streamGenerateContent

@@ -10722,7 +10722,7 @@ function outputField(p, at = el("span")) {
   ox.classList.add("outputs");
   at.hidden = 1;
   import("./maximages.js").then(() => at.isConnected && at.replaceWith(...maxImagesField(p)), () => {});
-  return [...field(t("Max output"), sizePicks(ox, "outputs", [8e3, 16e3, 32e3, 64e3, 128e3], null, limitsSaid), t("The most a reply may hold, told to the agents as their max tokens and sent as max_tokens on Anthropic's API when the agent names none; empty leaves it to the vendor and models.dev")), at];
+  return [...field(t("Max output"), sizePicks(ox, "outputs", [8e3, 16e3, 32e3, 64e3, 128e3, 256e3, 384e3], null, limitsSaid), t("The most a reply may hold, told to the agents as their max tokens and sent as max_tokens on Anthropic's API when the agent names none; empty leaves it to the vendor and models.dev")), at];
 }
 
 // nativeCompactionField: Codex's own compaction on the provider (#1099),

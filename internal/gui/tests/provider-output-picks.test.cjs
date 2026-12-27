@@ -1,6 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // #875: a provider's Max output has the usual sizes under it, one click
-// each, as its Context window has (8K … 128K): a click fills the box and
+// each, as its Context window has (8K … 384K): a click fills the box and
 // lights, a size typed lights its pick, and the Save sends it. Under More
 // endpoints, Anthropic URL and Responses URL stand on one line rather than
 // wrap their last character (Anthropic 地址's 址) under them. English and
@@ -61,7 +61,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const box = page.locator("input.outputs");
       await box.waitFor();
       const picks = box.locator("xpath=following-sibling::div[contains(@class,'cxpicks')]").locator(".cxpick");
-      assert.deepEqual(await picks.allInnerTexts(), ["8K", "16K", "32K", "64K", "128K"]);
+      assert.deepEqual(await picks.allInnerTexts(), ["8K", "16K", "32K", "64K", "128K", "256K", "384K"]);
       assert.equal(await page.locator(".cxpicks .cxpick.on").count(), 0, "nothing lit while empty");
 
       // a click fills the box and lights; a size typed lights its pick
@@ -72,7 +72,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").allInnerTexts(), ["64K"]);
       await box.fill("64k, model-1=8k");
       assert.equal(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").count(), 0, "a per-model value lights no pick");
-      await picks.nth(4).click();
+      // #10013: the two larger picks use the same decimal thousands.
+      await box.fill("256000");
+      assert.deepEqual(await box.locator("xpath=following-sibling::div").locator(".cxpick.on").allInnerTexts(), ["256K"]);
+      await picks.nth(6).click();
+      assert.equal(await box.inputValue(), "384k");
 
       // More endpoints: each label on one line
       await page.locator(".editor .more:not(.advanced) > summary").click();
@@ -87,7 +91,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.getByRole("button", { name: zh ? "保存" : "Save", exact: true }).click();
       await page.waitForFunction(() => !document.querySelector("input.outputs"));
       assert.deepEqual(posts.map((p) => p.path), ["/api/provider/save"]);
-      assert.deepEqual(posts[0].body.outputs, { "*": 128000 });
+      assert.deepEqual(posts[0].body.outputs, { "*": 384000 });
       assert.deepEqual(errors, []);
     });
   }

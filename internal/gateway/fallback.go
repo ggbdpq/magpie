@@ -5350,6 +5350,13 @@ func (h *holdWriter) failed() bool {
 	if h.refused {
 		return true
 	}
+	// As for an empty reply, only while another member stands behind
+	// this one. SCNet Plus's 434 stops calls to this model (#11660);
+	// neither the status nor a mention of quota alone says so.
+	const spent = "SCNet Plus: The free quota for this model has been exhausted or expired, and calls have been stopped."
+	if h.emptyFails && h.code() == 434 && strings.HasPrefix(provider.VendorWords(errScanBytes(h.errBody())), spent) {
+		return true
+	}
 	return h.code() >= 400 && (retryableOn(h.p, h.code(), h.errBody()) || h.modelState || wbModelState(h.p, h.code(), h.errBody()) || h.sessionRequired || h.listedOnly())
 }
 

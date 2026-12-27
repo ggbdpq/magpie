@@ -111,6 +111,57 @@ func TestGroupFailsOverAnUnservedModel(t *testing.T) {
 	}
 }
 
+// SCNet Plus's 434 stops calls to this model, not the group (#11660).
+func TestGroupSCNetQuota(t *testing.T) {
+	const exhausted = "The free quota for this model has been exhausted or expired, and calls have been stopped."
+	for _, tc := range []struct {
+		name, vendor string
+		status       int
+		message      string
+		pass         bool
+	}{
+		{"spent", "SCNet Plus", 434, exhausted + " (request_id: local)", false},
+		{"already named", "SCNet Plus", 434, "SCNet Plus: " + exhausted, false},
+		{"other refusal", "SCNet Plus", 434, "quota parameter missing", true},
+		{"other provider", "Relay", 434, exhausted, true},
+		{"other status", "SCNet Plus", 409, exhausted, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			a := &scripted{replies: []reply{{tc.status, "", fmt.Sprintf(`{"error":{"message":%q}}`, tc.message)}}}
+			up := httptest.NewServer(a)
+			t.Cleanup(up.Close)
+			p := provider.Provider{ID: "new-provider", Name: tc.vendor, Key: "k", Chat: up.URL + "/v1", Models: []string{"m", "other"}}
+			if err := provider.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			b := &scripted{replies: []reply{{200, "", chatOK}}}
+			scriptedOn(t, "b", provider.Chat, b)
+			if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"new-provider/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+			tries := lastRoute(s).Tries
+			if tc.pass {
+				if code != tc.status || a.n != 1 || b.n != 0 || len(tries) != 1 || tries[0].Rest != nil {
+					t.Fatalf("want refusal passed on, got %d %s (a %d, b %d): %+v", code, body, a.n, b.n, tries)
+				}
+				return
+			}
+			if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 {
+				t.Fatalf("want next member, got %d %s (a %d, b %d)", code, body, a.n, b.n)
+			}
+			if len(tries) != 2 || tries[0].Status != 434 || tries[0].Fail != failQuota || tries[1].Status != 200 {
+				t.Fatalf("tries: %+v", tries)
+			}
+			if r := tries[0].Rest; r == nil || r.Key != "new-provider/m" || r.Why != failQuota || !r.Until.After(time.Now()) {
+				t.Fatalf("want only the spent model resting, got %+v", r)
+			}
+		})
+	}
+}
+
 // An error a stream begins with, before any of its content, is a failure
 // the next one answers, as an error status is; one that comes after
 // content has begun reaches the agent as it came.

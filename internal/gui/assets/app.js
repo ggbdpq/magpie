@@ -4567,6 +4567,7 @@ async function load(again) {
     tintPanel();
     tintTitleBar();
     renderAgents();
+    if (loadProviders.first) providerWait();
     // Routing savings as this state says: a focus marks it before the
     // state read on it lands, so a change from another window came a
     // focus late (OnurBennm on X: the tray panel's line, On, stayed away)
@@ -4605,6 +4606,7 @@ async function load(again) {
     statusErr(e);
   }
   load.at = performance.now(); // when the agents were last read (show)
+  if (!load.done && loadProviders.first) providerWait();
   renderUpdateBadge();
   cliBehindOnce();
   if (state?.configBlocked && !configBlockedAsked && $("#modal").hidden) configBlockedAsk(state.configBlocked);
@@ -6278,7 +6280,12 @@ function loadProviders() {
   const first = !providers, p = loadProvidersNow();
   if (first) {
     loadProviders.first = p;
-    p.finally(() => { if (loadProviders.first === p) loadProviders.first = null; }).catch(() => {});
+    providerWait();
+    p.finally(() => {
+      if (loadProviders.first !== p) return;
+      loadProviders.first = null;
+      providerWait();
+    }).catch(() => {});
   }
   return p;
 }
@@ -6310,6 +6317,7 @@ async function loadProvidersNow() {
   fresh ||= api("providers");
   if (kept) {
     providers = kept;
+    providerWait();
     renderSideGw(providers.gateway);
     if (typeof editing === "string" && !providers.providers.some((p) => p.id === editing)) editing = null;
     if (providersPage(view)) magpie.call(view, "render", null);
@@ -6433,12 +6441,27 @@ function markUpstream() {
   }
 }
 
+// show and load can ask together (#11683). The first state read ends
+// with load.done, or load.at on failure. A kept list ends the wait too.
+// Only the list is busy: the status beside it can speak while it waits.
+function providerWait() {
+  const line = $("#pvWait"), list = $("#providers");
+  line.hidden = !!providers || !loadProviders.first;
+  if (line.hidden) {
+    line.textContent = "";
+    list.removeAttribute("aria-busy");
+    if (!providers) { list.replaceChildren(); $("#view-providers").classList.remove("loading"); }
+  } else {
+    list.setAttribute("aria-busy", "true");
+    line.textContent = load.done || load.at ? t("Loading providers…") : t("Loading app state and providers…");
+  }
+}
+
 // Rows in the shape of the list while it is first asked for; a reload keeps
 // the list it has until the new one is in.
 function renderProvidersLoading() {
   const page = $("#view-providers");
   page.classList.add("loading");
-  page.setAttribute("aria-busy", "true");
   const list = $("#providers");
   list.hidden = false;
   list.replaceChildren();
@@ -6512,7 +6535,6 @@ function renderProviders(quiet) {
   // with groups, the list of the ones in none is in #pvGroups: once, or two rows share a logo
   keepIcons($("#pvGroups") || $("#providers"), $("#offProviders"), $("#addSheet"), $("#pvBelow"), $("#excluded"));
   view.classList.remove("loading");
-  view.removeAttribute("aria-busy");
   // a menu on a row or in the editor goes with it. One on another page, or
   // in an ask open over it, stays: this list may only now have come in
   if (protoMenu?.anchor.closest("#view-providers, #modal") && !confirmAsk?.contains(protoMenu.anchor)) closeProtoMenu();

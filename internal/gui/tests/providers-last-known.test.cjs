@@ -28,18 +28,20 @@ const list = (p) => ({ providers: [p], presets: [], excluded: [], gateway: { run
 const keptList = list(provider("Kept Relay"));
 const freshList = list(provider("Fresh Relay", { headers: { "X-Team": "t1" }, proxy: "" }));
 
-function serve(lang, kept, reads) {
+function serve(lang, kept, reads, hold) {
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
+    const gate = hold?.[url.pathname + url.search];
+    if (gate && await gate.promise === "fail") return route.fulfill({ status: 503, json: { error: "Read failed" } });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json(url.searchParams.get("last") === "1" ? null : state);
     if (url.pathname === "/api/providers") {
       if (url.searchParams.get("last") === "1") return json(kept ? keptList : null);
       reads.asked++;
-      await new Promise((r) => setTimeout(r, SLOW));
+      if (!gate) await new Promise((r) => setTimeout(r, SLOW));
       reads.done++;
       return json(freshList);
     }
@@ -51,7 +53,7 @@ function serve(lang, kept, reads) {
   };
 }
 
-async function open(engine, t, lang, kept, view, width = 900) {
+async function open(engine, t, lang, kept, view, width = 900, hold) {
   const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
   t.after(() => browser.close());
   const page = await (await browser.newContext({ viewport: { width, height: 700 }, reducedMotion: "reduce" })).newPage();
@@ -60,7 +62,7 @@ async function open(engine, t, lang, kept, view, width = 900) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const reads = { asked: 0, done: 0 };
-  await page.route("**/*", serve(lang, kept, reads));
+  await page.route("**/*", serve(lang, kept, reads, hold));
   await page.goto("http://magpie.test/?view=" + view);
   return { page, errors, reads };
 }
@@ -70,6 +72,52 @@ const skeletons = (page) => page.locator("#providers .pv-sk-row");
 const name = (page) => row(page).first().locator(".name").evaluate((e) => e.firstChild.textContent);
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  // #11683: show and load ask in parallel. Don't make the reader guess
+  // which is left, or keep saying a list is on its way over a kept one.
+  for (const [lang, both, list] of [
+    ["en", "Loading app state and providers…", "Loading providers…"],
+    ["zh", "正在读取应用状态和供应商列表…", "正在读取供应商列表…"],
+  ]) {
+    test(`${engine} ${lang}: the first wait names the pending reads`, async (t) => {
+      const state = Promise.withResolvers(), providers = Promise.withResolvers();
+      const { page, errors, reads } = await open(engine, t, lang, false, "providers", 420, {
+        "/api/state": state, "/api/providers": providers,
+      });
+      await skeletons(page).first().waitFor();
+      const status = page.locator("#view-providers [role=status]:visible");
+      const first = await status.allTextContents();
+      state.resolve();
+      await page.waitForFunction(() => load.done);
+      const next = await status.allTextContents();
+      const busy = await page.locator("#providers").getAttribute("aria-busy");
+      providers.resolve();
+      await row(page).first().waitFor();
+      assert.deepEqual([first, next], [[both], [list]]);
+      assert.equal(busy, "true");
+      assert.equal(await status.count(), 0);
+      assert.equal(await page.locator("#providers[aria-busy]").count(), 0);
+      assert.equal(await name(page), "Fresh Relay");
+      assert.equal(reads.asked, 1);
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test(`${engine}: a failed first read ends the wait; reopening can show the list`, async (t) => {
+    const providers = Promise.withResolvers();
+    const { page, errors } = await open(engine, t, "en", false, "providers", 900, { "/api/providers": providers });
+    await skeletons(page).first().waitFor();
+    await page.waitForFunction(() => load.done);
+    providers.resolve("fail");
+    await page.locator("#status.err").waitFor();
+    assert.equal(await page.locator("#view-providers [role=status]:visible, #providers[aria-busy], #view-providers[aria-busy]").count(), 0);
+    await page.locator('#nav button[data-view="agents"]').click();
+    await page.route("**/api/providers", (r) => r.fulfill({ json: freshList }));
+    await page.locator('#nav button[data-view="providers"]').click();
+    await row(page).first().waitFor();
+    assert.equal(await name(page), "Fresh Relay");
+    assert.deepEqual(errors, []);
+  });
+
   for (const lang of LANGS) {
     test(`${engine} ${lang}: the Providers page draws the kept list at once, then the fresh one`, async (t) => {
       const { page, errors, reads } = await open(engine, t, lang, true, "providers", 420);
@@ -77,6 +125,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(reads.done, 0, "the rows came only with the fresh read");
       assert.equal(await name(page), "Kept Relay");
       assert.equal(await page.evaluate(() => document.querySelector("#view-providers").classList.contains("loading")), false);
+      assert.equal(await page.locator("#view-providers [role=status]:visible").count(), 0);
       await page.waitForFunction(() => document.querySelector("#providers .row.provider .name")?.firstChild.textContent === "Fresh Relay", null, { timeout: SLOW + 4000 });
       assert.equal(reads.asked, 1, "one fresh read");
       assert.equal(await row(page).count(), 1);

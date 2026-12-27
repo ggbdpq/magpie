@@ -2238,6 +2238,12 @@ covers it in both engines, every language and a narrow window.
 
 ### Shared UI rules
 
+- At first opening, Providers names the reads in progress (`providerWait`,
+  #11683). `show` can ask for the providers while `load` asks for the app
+  state. Once the state read ends, the line names just the providers.
+  A kept list replaces the wait without waiting for the fresh one. The
+  status sits outside the busy list (`providers-last-known.test.cjs`).
+
 - Windows desktop windows and tray panels keep the modal's dimming veil without backdrop blur or saturation: full-window filtering can stall WebView2 while a provider test or sign-in dialog is open. The existing `win` marker from [`layout.js`](../../internal/gui/assets/layout.js) scopes the rule in [`app.css`](../../internal/gui/assets/app.css) to the desktop app; browser pages and other platforms keep their existing effect. `modal-backdrop.test.cjs` checks the computed filter and veil in both engines and modes.
 - A compound selector never puts `:has()` on an `:is()`, `:where()` or `:not()`
   that itself holds a `:has()` (`:is(.a, .b:has(…)):has(…)`). Such a rule makes

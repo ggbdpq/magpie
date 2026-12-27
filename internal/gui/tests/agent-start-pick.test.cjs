@@ -15,7 +15,11 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-const options = [{ value: "gpt-5.4", label: "GPT-5.4" }, { value: "relay/m1", label: "m1", ref: "relay/m1", note: "Relay · via magpie" }, { value: "relay/m2", label: "m2", ref: "relay/m2", note: "Relay · via magpie" }];
+const options = [
+  { value: "gpt-5.4", label: "GPT-5.4" },
+  { value: "relay/m1", label: "m1", ref: "relay/m1", note: "Relay · via magpie", rate: 0, free: true, rateWas: 1 },
+  { value: "relay/m2", label: "m2 with a long name", ref: "relay/m2", note: "Relay · via magpie", icon: "generic", fast: true, tag: "Available", rate: 0.2, rateWas: 0.5 },
+];
 const fresh = () => ({
   agents: [
     { id: "codex", name: "Codex", icon: "generic", path: "/fixture/codex", fields: [{ key: "model", label: "model", value: "gpt-5.4", options }] },
@@ -42,6 +46,7 @@ function server(lang, posts) {
       if (body.value.startsWith("relay/")) a.wired = true;
       return reply(route);
     }
+    if (url.pathname === "/api/model-loads") return json({ "relay/m2": [18, 99] });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
@@ -103,15 +108,23 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const gl = await listed();
       assert.ok(gl.some((s) => s.includes("m1")), gl.join(" | "));
       await page.keyboard.press("Escape");
+      assert.equal(await start.locator(".badge.rate").count(), 0);
       await start.click();
       const off = await listed();
       assert.ok(off.some((s) => s.includes("m1")) && off.some((s) => s.includes("m2")), off.join(" | "));
       assert.ok(off.some((s) => s.includes("GPT-5.4")) && off.some((s) => s.includes(w.def === "默认" ? "默认" : "Default")), "its own and Default too: " + off.join(" | "));
-      await page.locator("#pop #list li", { hasText: "m2" }).first().click();
+      const m2 = page.locator("#pop #list li", { hasText: "m2" }).first();
+      assert.equal(await m2.locator(".badge.rate span").textContent(), "0.2×");
+      await m2.click();
       await page.waitForFunction((r) => document.querySelector(r + " .ag-conn")?.getAttribute("aria-checked") === "true", row);
       assert.deepEqual(posts, [{ agent: "codex", field: "model", value: "relay/m2" }]);
       assert.equal(await page.locator(`${row} .ag-st`).textContent(), w.on);
       assert.match(await start.textContent(), /m2/);
+
+      // The selected model keeps its current rate after the picker closes (#8905).
+      const rate = start.locator(".badge.rate");
+      assert.deepEqual(await rate.locator("span").allTextContents(), ["0.2×"], "selected m2: want 0.2× after the picker closes");
+      assert.match(await rate.getAttribute("title"), /0\.5×/);
 
       // connected: every choice
       await start.click();
@@ -119,6 +132,22 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.ok(on.some((s) => s.includes("GPT-5.4")) && on.some((s) => s.includes("m1")), on.join(" | "));
       await page.keyboard.press("Escape");
       assert.deepEqual(await tops(), top, "no click moved the page");
+      // At the narrowest fixed width, leave the name and chevron room even
+      // beside Fast, the plugin's tag and its load. Only the current rate shows.
+      await page.setViewportSize({ width: 630, height: 520 });
+      await start.locator(".badge.load").waitFor();
+      assert.equal(await rate.innerText(), "0.2×");
+      assert(await start.evaluate((b) => {
+        const rect = (s) => b.querySelector(s).getBoundingClientRect();
+        const v = rect(".v"), r = rect(".badge.rate"), c = rect(".chev");
+        return v.width > 0 && v.right <= r.left && r.width > 0 && r.right <= c.left && c.right <= b.getBoundingClientRect().right + 0.5;
+      }), "model, current rate and chevron fit");
+
+      // A free pick has no current rate; its old price isn't what it costs.
+      await start.click();
+      await page.locator("#pop #list li", { hasText: "m1" }).first().click();
+      await start.locator(".v", { hasText: "m1" }).waitFor();
+      assert.equal(await rate.count(), 0);
       assert.deepEqual(dialogs, [], "no native dialog");
       assert.deepEqual(errors, []);
     });

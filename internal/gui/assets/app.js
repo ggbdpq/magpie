@@ -635,6 +635,11 @@ function renderAgents() {
       if (f.menu) b.title = f.options.map((o) => `${o.label}: ${o.note}`).join("\n");
       b.append(el("span", "v" + (f.value || f.custom ? "" : " empty"), shown));
       if (f.value && opt?.fast) b.append(fastTag(opt.ultra));
+      // The model's current credit rate, not a free one's former price (#8905).
+      if (f.value && opt?.ref && opt.rate > 0) {
+        b.classList.add("rated");
+        b.append(rateTag(opt.rate, opt.rateWas));
+      }
       if (f.value && opt?.ref) { b.dataset.ref = opt.ref; b.dataset.agent = a.id || ""; b.listedTag = opt.tag; const mt = modelTag(tagFor(opt.ref, opt.tag)); if (mt) b.append(mt); const g = loadTag(...loadOf(opt.ref, a.id)); if (g) b.append(g); }
       const c = el("span", "chev");
       c.append(svg(CHEV, 11, 1.7));

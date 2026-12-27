@@ -3271,6 +3271,15 @@ body .foot .status.lift { white-space: normal; overflow-wrap: anywhere; text-ove
 /* the model's name keeps its room: the tag is what gives way first */
 .field .badge.mtag { flex: 0 100 auto; min-width: 2em; max-width: 10em; padding: 0 4px; font-size: 9px; line-height: 14px; }
 .ag-open .field .badge.mtag { order: 1; }
+/* Keep room for the model, even with its rate, tag, load and Fast.
+   The previous rate stays in the title and the full picker. */
+.field.rated { gap: 2px; }
+.field.rated .v { min-width: 2em; }
+.field.ag-start.rated .badge.mtag { min-width: 0; }
+.field.rated .badge { padding: 0 1px; }
+.field.rated .badge.rate { padding: 0; }
+.field .badge.rate s { display: none; }
+.ag-open .field .badge.rate { order: 1; }
 /* Ultrafast (#1954): two bolts, overlapped to fit the bolt's place */
 .bolts { display: inline-flex; align-items: center; }
 .bolts svg + svg { margin-left: -8px; }

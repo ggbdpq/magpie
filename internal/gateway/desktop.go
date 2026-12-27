@@ -735,16 +735,25 @@ var desktopPicked struct {
 func desktopPickedPath() string { return filepath.Join(settings.Dir(), "claude-desktop.model") }
 
 // loadPicked reads desktopPicked from its file when it was read from
-// another (a new settings.Dir) or not yet. The caller holds its lock.
+// another (a new settings.Dir) or not yet. The caller holds its lock,
+// which is let go for the read alone: a slow disk's read held every other
+// Desktop request behind it (#5430).
 func loadPicked() {
 	path := desktopPickedPath()
 	if desktopPicked.from == path {
 		return
 	}
+	before := desktopPicked.at
+	desktopPicked.Unlock()
 	b, _ := os.ReadFile(path)
-	desktopPicked.model, desktopPicked.from, desktopPicked.at = strings.TrimSpace(string(b)), path, time.Time{}
+	at := time.Time{}
 	if fi, err := os.Stat(path); err == nil {
-		desktopPicked.at = fi.ModTime()
+		at = fi.ModTime()
+	}
+	desktopPicked.Lock()
+	// a turn noted while the file was read is newer than the file
+	if desktopPicked.at.Equal(before) {
+		desktopPicked.model, desktopPicked.from, desktopPicked.at = strings.TrimSpace(string(b)), path, at
 	}
 }
 
@@ -829,7 +838,6 @@ func desktopMoveTo(asked string, body []byte, byClaudeCode, bySubagent bool) (st
 	tools := hasTools(body)
 	suggestion := byClaudeCode && desktopSuggestion(body)
 	desktopPicked.Lock()
-	defer desktopPicked.Unlock()
 	loadPicked()
 	picked := desktopPicked.model
 	if asked == picked {
@@ -837,8 +845,15 @@ func desktopMoveTo(asked string, body []byte, byClaudeCode, bySubagent bool) (st
 			// the session goes on on it: newer than a menu changed meanwhile
 			desktopPicked.at = time.Now()
 		}
+		desktopPicked.Unlock()
 		return asked, ""
 	}
+	desktopPicked.Unlock()
+	// The picked fields are all the lock keeps: the verdict below reads
+	// the catalog (the tiers' picks, unserved, servedBeside,
+	// desktopDefault), which on a slow disk held every other Desktop
+	// request behind it (#5430). A turn's write takes the lock briefly,
+	// to keep the fields and the file one.
 	aside := small(body)
 	if byClaudeCode {
 		aside = desktopTitle(body)
@@ -904,10 +919,12 @@ func desktopMoveTo(asked string, body []byte, byClaudeCode, bySubagent bool) (st
 	// a turn on a model magpie doesn't serve is refused: the session's
 	// model stays the one its turns last ran on
 	if tools && !bySubagent && !suggestion && !unserved(asked) {
+		desktopPicked.Lock()
 		desktopPicked.model, desktopPicked.at = asked, time.Now()
 		if os.MkdirAll(settings.Dir(), 0o755) == nil {
 			os.WriteFile(desktopPickedPath(), []byte(asked+"\n"), 0o600)
 		}
+		desktopPicked.Unlock()
 	}
 	return asked, ""
 }

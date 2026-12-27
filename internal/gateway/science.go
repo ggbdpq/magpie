@@ -108,12 +108,23 @@ func sciencePickedPath() string { return filepath.Join(settings.Dir(), "claude-s
 // last, else the first one listed to it.
 func scienceTurn(asked string, body []byte) string {
 	sciencePicked.Lock()
-	defer sciencePicked.Unlock()
 	if path := sciencePickedPath(); sciencePicked.from != path {
+		// let go for the read alone: a slow disk's read held every other
+		// Science request behind it (#5430)
+		before := sciencePicked.model
+		sciencePicked.Unlock()
 		b, _ := os.ReadFile(path)
-		sciencePicked.model, sciencePicked.from = strings.TrimSpace(string(b)), path
+		sciencePicked.Lock()
+		// a turn noted while the file was read is newer than the file
+		if sciencePicked.model == before {
+			sciencePicked.model, sciencePicked.from = strings.TrimSpace(string(b)), path
+		}
 	}
 	picked := sciencePicked.model
+	sciencePicked.Unlock()
+	// the verdict reads the catalog beside the lock, as desktopMoveTo's
+	// (#5430); a turn's write takes it briefly, to keep the field and the
+	// file one
 	// only a Claude id of its own: an alias from its picker that names no
 	// model now is refused with why (desktopOwnName, menuStale)
 	if unserved(asked) && desktopOwnName(asked) {
@@ -127,10 +138,12 @@ func scienceTurn(asked string, body []byte) string {
 	}
 	// one refused (it serves no model) is no turn's model
 	if asked != picked && hasTools(body) && !unserved(asked) {
+		sciencePicked.Lock()
 		sciencePicked.model = asked
 		if os.MkdirAll(settings.Dir(), 0o755) == nil {
 			os.WriteFile(sciencePickedPath(), []byte(asked+"\n"), 0o600)
 		}
+		sciencePicked.Unlock()
 	}
 	return asked
 }

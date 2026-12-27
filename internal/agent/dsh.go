@@ -87,6 +87,10 @@ const (
 	dshPiPlugin = "@deepseek-ai/dsh-llm-pi-ai"
 )
 
+// The Harness clients use the whale as a mask in the text colour
+// (dsh.svg), so only the model beside one has the blue whale (#11456).
+const dshIcon = "dsh"
+
 // dshModels are the models dsh reaches on its own, as it ships them — under
 // its own name, not DeepSeek: magpie's DeepSeek provider is a group of that
 // name too, and two would read as one listed twice (#115).
@@ -153,7 +157,7 @@ func dshAt(at place) *Agent {
 		return ""
 	}
 	a := dshOn(at, dir, at.list("dsh"), fresh, lead)
-	a.ID, a.Name, a.Icon, a.Aliases = "dsh", "DeepSeek Harness", "deepseek-color", []string{"deepseek-harness"}
+	a.ID, a.Name, a.Icon, a.Aliases = "dsh", "DeepSeek Harness", dshIcon, []string{"deepseek-harness"}
 	a.UA = []string{"deepseek-harness"}
 	a.Bin = "dsh"
 	// the desktop app installed and not opened yet has no ~/.dsh (#2279)

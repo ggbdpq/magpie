@@ -64,11 +64,11 @@ func dshDesktop(home string) *Agent {
 	dir := dshDesktopDataDir()
 	app := func() bool { return (&Agent{ID: dshDesktopID}).HasApp() }
 	if dir == "" {
-		return &Agent{ID: dshDesktopID, Name: "DSH Desktop", Icon: "deepseek-color", detect: app}
+		return &Agent{ID: dshDesktopID, Name: "DSH Desktop", Icon: dshIcon, detect: app}
 	}
 	fresh := func() string { return dshDesktopFile(dir) }
 	a := dshOn(here(home), dir, dshDesktopID, fresh, func() string { return dshDesktopProfile })
-	a.ID, a.Name, a.Icon = dshDesktopID, "DSH Desktop", "deepseek-color"
+	a.ID, a.Name, a.Icon = dshDesktopID, "DSH Desktop", dshIcon
 	a.Aliases = []string{"dshdesktop"}
 	// no Bin: its Linux executable (dsh-desktop) is the Electron app itself
 	// installed and not opened yet, it has no harness folder

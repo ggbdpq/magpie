@@ -112,11 +112,11 @@ func dsbot(home string) *Agent {
 	app := func() bool { return (&Agent{ID: dsbotID}).HasApp() }
 	if dir == "" {
 		// its data folder can't be told: nothing to read or write
-		return &Agent{ID: dsbotID, Name: "DS Bot", Icon: "deepseek-color", detect: app}
+		return &Agent{ID: dsbotID, Name: "DS Bot", Icon: dshIcon, detect: app}
 	}
 	fresh := func() string { return dsbotFile(dir) }
 	a := dshOn(here(home), dir, dsbotID, fresh, func() string { return dsbotProfile })
-	a.ID, a.Name, a.Icon = dsbotID, "DS Bot", "deepseek-color"
+	a.ID, a.Name, a.Icon = dsbotID, "DS Bot", dshIcon
 	a.Aliases = []string{"dsbot", "deepseek-bot"}
 	// no Bin: its command (dsbot, on Linux) is the app itself, which a
 	// version check would open

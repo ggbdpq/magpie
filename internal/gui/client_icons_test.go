@@ -84,3 +84,21 @@ func TestEveryClientHasNameAndIcon(t *testing.T) {
 		}
 	}
 }
+
+// When a request names DeepSeek Harness beside a DeepSeek model, only
+// the model keeps the blue whale. The client takes the text colour (#11456).
+func TestHarnessClientMarks(t *testing.T) {
+	clients := agent.Clients()
+	for _, id := range []string{"dsh", "dsh-desktop", "ds-bot"} {
+		a, err := agent.FindIn(clients, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mark, ok := pageIconOf(a.Icon); !ok || !mark.Mono {
+			t.Errorf("%s: %q is not a foreground mark", id, a.Icon)
+		}
+	}
+	if mark, ok := pageIconOf(agent.ModelIcon("deepseek-v4-pro")); !ok || mark.Mono {
+		t.Error("the DeepSeek model lost its colour")
+	}
+}

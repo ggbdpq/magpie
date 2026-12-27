@@ -12362,9 +12362,11 @@ Each is a named export or a member of `export default { … }`. Bodies and event
 
 `export const events = ["content_block_delta"]` calls `onEvent` only for events of those names (Anthropic Messages and Responses name theirs). Chat Completions and Gemini events have no name, so leave `events` out for them. An event holds a piece of the reply, so a word can be split over two events. A `data: [DONE]` line and comments pass by unseen. A compressed reply passes as it is.
 
-`ctx` has `protocol` (`anthropic`, `chat`, `responses` or `gemini`), `model` and `stream` as the agent asked, `path`, `agent` when magpie knows it, `caller`, `options` (the plugin’s options) and `state`, an object of the request’s own.
+`ctx` has `protocol` (`anthropic`, `chat`, `responses` or `gemini`), `model` and `stream` as the agent asked, `path`, `agent` when magpie knows it, `caller`, `key`, `options` (the plugin’s options) and `state`, an object of the request’s own.
 
 `ctx.caller` is the agent the request came from, `{agent, name, via}`, the same as a provider plugin’s `chat.headers` gets as `input.caller`: for a request another magpie passed on with a Remote magpie provider it names the agent on the first computer, and `via` the computers it came through, the agent’s first (empty for an agent on this computer). `ctx.agent` is the client that sent this request, which for a request passed on is `magpie`. To refuse an agent before any provider is asked, turn it away in `onRequest`:
+
+`ctx.key` is `{id, name}`, the gateway key the request came with, as Gateway keys lists it: the same value the async request hooks get, so `onRequest` can route by the key. It is absent with no key and never holds the secret.
 
 ```
 export function onRequest(body, ctx) {

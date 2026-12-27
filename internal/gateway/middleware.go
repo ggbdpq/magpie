@@ -64,7 +64,7 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request, from provide
 		s.serve(w, r, from, body)
 		return
 	}
-	info := gwmw.Info{Protocol: string(from), Model: modelOf(body), Stream: streamOf(body), Path: r.URL.Path, Agent: agentOf(r), Caller: pluginCaller(r.Context())}
+	info := gwmw.Info{Protocol: string(from), Model: modelOf(body), Stream: streamOf(body), Path: r.URL.Path, Agent: agentOf(r), Caller: pluginCaller(r.Context()), Key: hookKey(r)}
 	var runs mwRuns
 	for _, a := range agents {
 		// the user's middleware runs before a route is begun: a wait

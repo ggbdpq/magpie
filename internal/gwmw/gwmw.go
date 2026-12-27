@@ -37,6 +37,10 @@ type Info struct {
 	// the magpies that passed it on: what a plugin's chat.headers is told
 	// as input.caller. nil when no agent is known.
 	Caller *Caller `json:"caller,omitempty"`
+	// Key is the gateway key the request came with: its id and its name,
+	// never its secret. nil, and absent from ctx, with no key. The same
+	// value as the async request hooks' ctx.key (plugin.GatewayKey).
+	Key *Key `json:"key,omitempty"`
 }
 
 // Caller is the agent a request came from, as the gateway records it:
@@ -49,6 +53,13 @@ type Caller struct {
 	Agent string   `json:"agent"`
 	Name  string   `json:"name"`
 	Via   []string `json:"via"`
+}
+
+// Key names a gateway key to a middleware: its id and its name, never its
+// secret.
+type Key struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Reject is a request a middleware turned away: the agent gets Status with

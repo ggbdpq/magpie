@@ -121,11 +121,8 @@ type GatewayContext struct {
 }
 
 // GatewayKey names a gateway key to a hook: its id and its name, never its
-// secret.
-type GatewayKey struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+// secret. The same value the JS middleware's ctx.key gets.
+type GatewayKey = gwmw.Key
 
 // GatewayState is aggregate diagnostics for this host's lifetime. Outcomes
 // are fixed codes; no request text, credentials or private context is kept.

@@ -2015,7 +2015,9 @@ leave it; `onEvent` returns `null` to drop an event, and
 the agent the request came from, `{agent, name, via}`, through any magpies
 that passed it on (as a plugin's `chat.headers` gets `input.caller`), so
 `onRequest` can refuse an agent before any provider is asked; the async
-request hooks get it too. Declare it with
+request hooks get it too. `ctx.key` is `{id, name}`, the gateway key the
+request came with, never its secret, absent with no key; the async request
+hooks get the same, so `onRequest` can route by the key. Declare it with
 `"magpie": { "middleware": "./mw.js" }` in `package.json`, or add a single
 `*.middleware.js` file:
 

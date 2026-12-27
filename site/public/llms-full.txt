@@ -4975,7 +4975,7 @@ Each model magpie writes points at the magpie gateway on this computer and is as
 }, …]}
 ```
 
-`maxInputTokens` and `maxOutputTokens` come from magpie's catalog; without `maxOutputTokens` CodeBuddy caps every reply at its own default. A model that thinks carries its levels (`supportedEfforts`, `defaultEffort`) and `canDisableThinking` when thinking can be turned off; a model with a window over 200K offers two sizes in `contextWindow`. CodeBuddy picks up a change to the file without a restart.
+`maxInputTokens` and `maxOutputTokens` come from magpie's catalog; without `maxOutputTokens` CodeBuddy caps every reply at its own default. A model that thinks carries its levels (`supportedEfforts`, `defaultEffort`) and `canDisableThinking` when thinking can be turned off. For windows over 200K, `contextWindow` offers the whole window by default, plus whichever of 200K, 300K and 600K are smaller. CodeBuddy picks up a change to the file without a restart.
 
 ## CodeBuddy Code
 
@@ -8302,7 +8302,7 @@ WorkBuddy sends requests to url with reasoning_effort, under the apiKey as a Bea
 
 ## Context and reply length
 
-WorkBuddy offers a choice of context in its model menu only when contextWindow lists two sizes or more. magpie adds a smaller 200K beside the whole window, and defaultLength is the whole window. Without maxOutputTokens WorkBuddy caps every reply at its own default, so magpie writes it.
+WorkBuddy offers a choice of context in its model menu only when contextWindow lists two sizes or more. magpie offers 200K, 300K and 600K when smaller than the whole window. The whole window is always the default (defaultLength). Without maxOutputTokens WorkBuddy caps every reply at its own default, so magpie writes it.
 
 ## What stays yours
 

@@ -207,7 +207,7 @@
 }</pre></div>
     <p>WorkBuddy sends requests to url with reasoning_effort, under the apiKey as a Bearer token. Its requests say CLI/&lt;version&gt; WorkBuddy/&lt;version&gt;, so magpie tells them apart by their key. An entry you edited in WorkBuddy is saved under vendor Custom, and magpie still recognises it by its key.</p>
     <h2 id="context"><a class="anchor" href="#context">Context and reply length</a></h2>
-    <p>WorkBuddy offers a choice of context in its model menu only when contextWindow lists two sizes or more. magpie adds a smaller 200K beside the whole window, and defaultLength is the whole window. Without maxOutputTokens WorkBuddy caps every reply at its own default, so magpie writes it.</p>
+    <p>WorkBuddy offers a choice of context in its model menu only when contextWindow lists two sizes or more. magpie offers 200K, 300K and 600K when smaller than the whole window. The whole window is always the default (defaultLength). Without maxOutputTokens WorkBuddy caps every reply at its own default, so magpie writes it.</p>
     <h2 id="yours"><a class="anchor" href="#yours">What stays yours</a></h2>
     <p>WorkBuddy rewrites models.json itself a few seconds after every start: it purges local models this computer can't run, and may encrypt the apiKey. magpie doesn't take that rewrite as a change. The other entries and keys stay as WorkBuddy wrote them:</p>
     <ul>

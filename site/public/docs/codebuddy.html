@@ -199,7 +199,7 @@ magpie codebuddy            # show what it is set to</pre></div>
   "maxInputTokens": …, "maxOutputTokens": …,
   "supportsToolCall": true, "supportsImages": …, "reasoning": {…}
 }, …]}</pre></div>
-    <p><code>maxInputTokens</code> and <code>maxOutputTokens</code> come from magpie's catalog; without <code>maxOutputTokens</code> CodeBuddy caps every reply at its own default. A model that thinks carries its levels (<code>supportedEfforts</code>, <code>defaultEffort</code>) and <code>canDisableThinking</code> when thinking can be turned off; a model with a window over 200K offers two sizes in <code>contextWindow</code>. CodeBuddy picks up a change to the file without a restart.</p>
+    <p><code>maxInputTokens</code> and <code>maxOutputTokens</code> come from magpie's catalog; without <code>maxOutputTokens</code> CodeBuddy caps every reply at its own default. A model that thinks carries its levels (<code>supportedEfforts</code>, <code>defaultEffort</code>) and <code>canDisableThinking</code> when thinking can be turned off. For windows over 200K, <code>contextWindow</code> offers the whole window by default, plus whichever of 200K, 300K and 600K are smaller. CodeBuddy picks up a change to the file without a restart.</p>
     <h2 id="cli"><a class="anchor" href="#cli">CodeBuddy Code</a></h2>
     <p>In the CLI, the model a session starts on is <code>settings.json</code>'s <code>model</code>: one of magpie's ids from models.json, or one of CodeBuddy's own. magpie tells CodeBuddy's requests apart by their key, so Usage counts them under CodeBuddy.</p>
     <h2 id="ide"><a class="anchor" href="#ide">CodeBuddy IDE</a></h2>

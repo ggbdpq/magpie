@@ -484,8 +484,7 @@ func buddyIDs(agent string, models []catalog.Model, away bool) func(catalog.Mode
 	}
 }
 
-// buddySmallWindow is the smaller context WorkBuddy offers beside a
-// model's whole window, the size its own models offer.
+// buddySmallWindow is the smallest choice beside a model's whole window.
 const buddySmallWindow = 200000
 
 // buddyModel is one of magpie's models as a models.json entry, under
@@ -505,7 +504,13 @@ func buddyModel(agent, id, name string, context, output int, images bool, effort
 	// 200K and 1M); the session's budget is defaultLength, or the smallest
 	// size when it is missing, so it is set to the whole window as before
 	if context > buddySmallWindow {
-		e["contextWindow"] = map[string]any{"supportedLengths": []int{buddySmallWindow, context}, "defaultLength": context}
+		lengths := []int{buddySmallWindow}
+		for _, n := range []int{300000, 600000} {
+			if n < context {
+				lengths = append(lengths, n)
+			}
+		}
+		e["contextWindow"] = map[string]any{"supportedLengths": append(lengths, context), "defaultLength": context}
 	}
 	// without it WorkBuddy caps every reply at its own default; output
 	// comes already trimmed (zcodeOutput) unless the user set it (outputOr)

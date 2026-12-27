@@ -207,7 +207,7 @@
 }</pre></div>
     <p>WorkBuddy は url に reasoning_effort 付きでリクエストを送り、apiKey を Bearer トークンにします。リクエストには CLI/&lt;バージョン&gt; WorkBuddy/&lt;バージョン&gt; とあるので、magpie はキーで WorkBuddy のリクエストを見分けます。WorkBuddy で編集したエントリは vendor Custom で保存されますが、magpie はキーで認識します。</p>
     <h2 id="context"><a class="anchor" href="#context">コンテキストと返答の長さ</a></h2>
-    <p>WorkBuddy がモデルメニューでコンテキストを選ばせるのは、contextWindow にサイズが 2 つ以上あるときだけです。magpie はウィンドウ全体の横に小さい 200K を加え、defaultLength はウィンドウ全体です。maxOutputTokens がないと WorkBuddy はすべての返答を自分の既定の長さで切るので、magpie はこれを書き込みます。</p>
+    <p>WorkBuddy がモデルメニューでコンテキストを選ばせるのは、contextWindow にサイズが 2 つ以上あるときだけです。magpie はウィンドウ全体に加え、200K、300K、600K のうち全体より小さいサイズを選べるようにします。既定値（defaultLength）はウィンドウ全体です。maxOutputTokens がないと WorkBuddy はすべての返答を自分の既定の長さで切るので、magpie はこれを書き込みます。</p>
     <h2 id="yours"><a class="anchor" href="#yours">自分の設定はそのまま</a></h2>
     <p>WorkBuddy は起動するたびに数秒後、自分で models.json を書き換えます。このコンピューターで動かないローカルモデルを消し、apiKey を暗号化することもあります。magpie はこの書き換えを変更とはみなしません。ほかのエントリとキーは WorkBuddy が書いたままです：</p>
     <ul>

@@ -207,7 +207,7 @@
 }</pre></div>
     <p>WorkBuddy 按 url 发请求，带上 reasoning_effort，用 apiKey 作 Bearer。它的请求头写的是 CLI/&lt;版本&gt; WorkBuddy/&lt;版本&gt;，所以 magpie 靠 Key 认出 WorkBuddy 的请求。你在 WorkBuddy 里编辑过的条目会被存成 vendor Custom，magpie 仍然按 Key 认得它们。</p>
     <h2 id="context"><a class="anchor" href="#context">上下文和回复长度</a></h2>
-    <p>只有 contextWindow 列出两个或更多大小时，WorkBuddy 才在模型菜单里提供上下文选择。magpie 在完整窗口旁边加一个较小的 200K，defaultLength 是完整窗口。没有 maxOutputTokens 时 WorkBuddy 会把每次回复都限制在它自己的默认长度，所以 magpie 会写上它。</p>
+    <p>只有 contextWindow 列出两个或更多大小时，WorkBuddy 才在模型菜单里提供上下文选择。除完整窗口外，magpie 还列出 200K、300K、600K 中小于完整窗口的选项。默认值（defaultLength）仍是完整窗口。没有 maxOutputTokens 时 WorkBuddy 会把每次回复都限制在它自己的默认长度，所以 magpie 会写上它。</p>
     <h2 id="yours"><a class="anchor" href="#yours">你的设置保持不变</a></h2>
     <p>WorkBuddy 每次启动后几秒会自己重写 models.json：清掉这台电脑跑不了的本地模型，还可能加密 apiKey。magpie 不把这次重写当成改动。文件里其他条目和字段都保持 WorkBuddy 写下的样子：</p>
     <ul>

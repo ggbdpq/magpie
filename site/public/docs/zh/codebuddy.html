@@ -199,7 +199,7 @@ magpie codebuddy            # 查看当前设置</pre></div>
   "maxInputTokens": …, "maxOutputTokens": …,
   "supportsToolCall": true, "supportsImages": …, "reasoning": {…}
 }, …]}</pre></div>
-    <p><code>maxInputTokens</code> 和 <code>maxOutputTokens</code> 来自 magpie 的模型目录；没写 <code>maxOutputTokens</code> 时 CodeBuddy 会用自己的默认值截断回复。支持思考的模型带上它的推理强度（<code>supportedEfforts</code> 和 <code>defaultEffort</code>），能关闭思考的标上 <code>canDisableThinking</code>；上下文超过 200K 的模型在 <code>contextWindow</code> 里给出两个可选长度。CodeBuddy 发现文件改动会自动刷新列表，不用重启。</p>
+    <p><code>maxInputTokens</code> 和 <code>maxOutputTokens</code> 来自 magpie 的模型目录；没写 <code>maxOutputTokens</code> 时 CodeBuddy 会用自己的默认值截断回复。支持思考的模型带上它的推理强度（<code>supportedEfforts</code> 和 <code>defaultEffort</code>），能关闭思考的标上 <code>canDisableThinking</code>。窗口超过 200K 时，<code>contextWindow</code> 默认使用完整窗口，还列出 200K、300K、600K 中小于完整窗口的选项。CodeBuddy 发现文件改动会自动刷新列表，不用重启。</p>
     <h2 id="cli"><a class="anchor" href="#cli">CodeBuddy Code</a></h2>
     <p>命令行里，会话开始时用的模型是 <code>settings.json</code> 的 <code>model</code>：可以是 models.json 里 magpie 的一个模型 id，也可以是 CodeBuddy 自带的模型。CodeBuddy 的请求都带着它自己的 User-Agent，magpie 靠 Key 认出它，所以用量页里记在 CodeBuddy 名下。</p>
     <h2 id="ide"><a class="anchor" href="#ide">CodeBuddy IDE</a></h2>

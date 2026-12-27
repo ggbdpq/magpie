@@ -133,10 +133,22 @@ func TestWorkBuddyEfforts(t *testing.T) {
 // A model with more than 200K of context gets WorkBuddy's context menu,
 // set to its whole window (xiao9could on X: no context button for Opus).
 func TestWorkBuddyContextChoice(t *testing.T) {
-	e := buddyModel("workbuddy", "claude/claude-opus-5-5", "Opus", 1000000, 128000, true, nil)
-	cw, _ := e["contextWindow"].(map[string]any)
-	if l, _ := cw["supportedLengths"].([]int); len(l) != 2 || l[0] != 200000 || l[1] != 1000000 || cw["defaultLength"] != 1000000 || e["maxInputTokens"] != 1000000 {
-		t.Fatalf("%v", e)
+	for _, tc := range []struct {
+		window int
+		want   []int
+	}{
+		{232768, []int{200000, 232768}},
+		{300000, []int{200000, 300000}},
+		{400000, []int{200000, 300000, 400000}},
+		{600000, []int{200000, 300000, 600000}},
+		{1000000, []int{200000, 300000, 600000, 1000000}},
+	} {
+		e := buddyModel("workbuddy", "claude/claude-opus-5-5", "Opus", tc.window, 128000, true, nil)
+		cw, _ := e["contextWindow"].(map[string]any)
+		got, _ := cw["supportedLengths"].([]int)
+		if !slices.Equal(got, tc.want) || cw["defaultLength"] != tc.window || e["maxInputTokens"] != tc.window {
+			t.Errorf("%d: choices %v, want %v; default %v, max %v", tc.window, got, tc.want, cw["defaultLength"], e["maxInputTokens"])
+		}
 	}
 	for _, c := range []int{0, 128000, 200000} {
 		if e := buddyModel("workbuddy", "x/y", "Y", c, 0, false, nil); e["contextWindow"] != nil {

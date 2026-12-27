@@ -199,7 +199,7 @@ magpie codebuddy            # 現在の設定を表示</pre></div>
   "maxInputTokens": …, "maxOutputTokens": …,
   "supportsToolCall": true, "supportsImages": …, "reasoning": {…}
 }, …]}</pre></div>
-    <p><code>maxInputTokens</code> と <code>maxOutputTokens</code> は magpie のカタログから来ます。<code>maxOutputTokens</code> がないと CodeBuddy は自分の既定値で返答を切ります。思考するモデルにはレベル（<code>supportedEfforts</code>、<code>defaultEffort</code>）が、思考を切れるものには <code>canDisableThinking</code> が付き、200K を超えるコンテキストのモデルは <code>contextWindow</code> で二つのサイズを選べます。ファイルの変更は再起動なしで反映されます。</p>
+    <p><code>maxInputTokens</code> と <code>maxOutputTokens</code> は magpie のカタログから来ます。<code>maxOutputTokens</code> がないと CodeBuddy は自分の既定値で返答を切ります。思考するモデルにはレベル（<code>supportedEfforts</code>、<code>defaultEffort</code>）が、思考を切れるものには <code>canDisableThinking</code> が付きます。ウィンドウが 200K を超える場合、<code>contextWindow</code> ではウィンドウ全体（既定値）に加え、200K、300K、600K のうち全体より小さいサイズを選べます。ファイルの変更は再起動なしで反映されます。</p>
     <h2 id="cli"><a class="anchor" href="#cli">CodeBuddy Code</a></h2>
     <p>CLI では、セッション開始時のモデルは <code>settings.json</code> の <code>model</code> です。models.json の magpie のモデル id でも、CodeBuddy 自身のモデルでも構いません。magpie はキーで CodeBuddy のリクエストを見分けるので、使用量は CodeBuddy として記録されます。</p>
     <h2 id="ide"><a class="anchor" href="#ide">CodeBuddy IDE</a></h2>

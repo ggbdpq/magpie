@@ -289,6 +289,10 @@ func (e *Executor) do(ctx context.Context, c Command) error {
 	case "click":
 		return e.doClick(ctx, c)
 	case "drag":
+		if c.X == nil && c.Y == nil {
+			// The model sends the moves and the release separately.
+			return e.hold(ctx, Command{Button: c.Button})
+		}
 		x, y, err := e.point(c)
 		if err != nil {
 			return err

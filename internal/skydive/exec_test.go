@@ -134,6 +134,8 @@ func TestExecutor(t *testing.T) {
 		{"a point off the picture", `{"type":"click","x":5000,"y":1}`, "", "execution_failed"},
 		{"an unknown button", `{"type":"click","button":"sixth"}`, "", "execution_failed"},
 		{"drag", `{"type":"drag","x":0,"y":0}`, "left+1@100,100 left-1@0,0", ""},
+		{"drag along one axis", `{"type":"drag","x":0}`, "left+1@100,100 left-1@0,100", ""},
+		{"drag with an unknown button", `{"type":"drag","button":"sixth"}`, "", "execution_failed"},
 		{"a key", `{"type":"press","key":"return"}`, "36+ 36-", ""},
 		{"a character is text", `{"type":"press","character":"é"}`, "type(é)", ""},
 		{"a shortcut", `{"type":"hotkey","name":"cmd+shift+4"}`, "55+cmd 56+cmdshift 21+cmdshift 21-cmdshift 56-cmd 55-", ""},
@@ -476,7 +478,7 @@ func TestStoppedMidway(t *testing.T) {
 // A key or a button that goes down as everything is let go comes up again:
 // the letting go is wholly before it, and then it isn't pressed, or after.
 func TestLetGoAsItIsPressed(t *testing.T) {
-	for _, raw := range []string{`{"type":"hold","key":"cmd"}`, `{"type":"click"}`, `{"type":"drag","x":1000,"y":600}`, `{"type":"hotkey","name":"copy"}`} {
+	for _, raw := range []string{`{"type":"hold","key":"cmd"}`, `{"type":"click"}`, `{"type":"drag"}`, `{"type":"drag","x":1000,"y":600}`, `{"type":"hotkey","name":"copy"}`} {
 		d := &desk{x: 100, y: 100}
 		e := executor(d)
 		ctx, stop := context.WithCancel(context.Background())

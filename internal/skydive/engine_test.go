@@ -768,6 +768,33 @@ func TestComposersShadow(t *testing.T) {
 	p.state(Yielding)
 }
 
+// Waka-baka (#11687): the model starts a drag with a button but no
+// destination, then sends the moves and a release.
+func TestDragWithoutAPoint(t *testing.T) {
+	for _, c := range []struct{ drag, button string }{
+		{`{"type":"computer.drag","button":"left"}`, "left"},
+		{`{"type":"computer.drag","button":"secondary","key":"w"}`, "right"},
+		{`{"type":"computer.drag"}`, "left"},
+	} {
+		p := started(t, Config{Speed: Fast})
+		for _, id := range p.model(
+			`{"type":"computer.move","x":{"absolute":288},"y":164}`,
+			c.drag,
+			`{"type":"computer.move","x":{"absolute":432},"y":246}`,
+			`{"type":"computer.move","x":{"absolute":576},"y":328}`,
+			`{"type":"computer.release"}`,
+		) {
+			if got := p.result(id); got != "succeeded" {
+				t.Fatalf("%s: %s", c.drag, got)
+			}
+		}
+		want := c.button + "+1@480,270 " + c.button + "-1@960,540"
+		if got := p.box.take(); got != want || p.box.held() != 0 {
+			t.Errorf("%s: did %q, want %q", c.drag, got, want)
+		}
+	}
+}
+
 // The composer is over the other apps and not in the model's picture: what the
 // model does there gets to the app under it, and never to its buttons.
 func TestReachesUnderTheComposer(t *testing.T) {

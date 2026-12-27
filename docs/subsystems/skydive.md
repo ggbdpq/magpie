@@ -143,6 +143,10 @@ beside them, then `ended`.
   heard of either. When the move wasn't done, what was to be done where the
   pointer is fails with the same code: it would land wherever the pointer
   happens to be (`Executor.Run`; `TestClickAfterTheMoveThatFailed`).
+- A `drag` with neither `x` nor `y` holds the named mouse button (left by
+  default) where the pointer is. The moves and the `release` come separately
+  (`TestDragWithoutAPoint`). With a destination it drags there and lets go,
+  unless it was already holding a button, which it keeps down.
 - Every picture of the video says when it was taken, in an SEI message inside
   its H.264 that the bridge passes on unread (`timed`, `stime.go`;
   `TestVideoSaysWhen`, `TestPictureTimeIsSent`). The model's commands name the

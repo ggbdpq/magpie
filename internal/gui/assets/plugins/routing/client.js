@@ -15304,7 +15304,8 @@ function routingPage(part) {
       // conversations (provider.cleanDecisionGroup): one holding either
       // is offered more of the same, an empty one both. A group of
       // decision models is never in another: it holds no conversation
-      const decides = d.members.some((m) => !subOf(m) && deciderOf(m, g)), chats = d.members.some((m) => subOf(m) || !deciderOf(m, g));
+      const decision = (m) => !subOf(m) && !!deciderOf(m, g);
+      const decides = d.members.some(decision), chats = d.members.some((m) => !decision(m));
       const subs = decides ? [] : groups.groups.filter((x) => !x.hidden && !x.decides && x.id !== g?.id && !(g && x.holds?.includes(g.id)))
         .map((x) => ({ value: "group/" + x.id, label: x.name, note: noted("group/" + x.id, "group/" + x.id), icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
       // free: the vendor's word, zero: listed at $0 there (jiangguochao666 on X)
@@ -15321,9 +15322,21 @@ function routingPage(part) {
       const withHeld = (mk) => (x) => [...d.members.filter((m) => m !== x.id && !subOf(m) && splitMember(m)[0] === x.id)
         .map((m) => { const o = mk(x); return { ...o, value: m, note: [fixedOf(m) && fixedWords(fixedOf(m)), memberAccount(m)?.name, o.note].filter(Boolean).join(" · ") }; }), mk(x)];
       const options = [...subs, ...(decides ? [] : newestFirst(groups.models).flatMap(withHeld(ref))), ...(decides ? [] : newestFirst([...(groups.drawers || []), ...(groups.media || [])], (m) => Object.keys(KINDS).indexOf(makesOf(m.id) || servesOf(m.id))).flatMap(withHeld(ref))), ...(chats ? [] : newestFirst(groups.deciders || []).flatMap(withHeld(ref)))];
-      openPicker({ id: "", name: "", fields: [] }, { key: "member", label: "model", value: "", options, multi: true, picked: (id) => d.members.includes(id), onPick: (id) => {
+      const add = (ids) => d.members.splice(d.members.findLastIndex((x) => !d.matched.includes(x)) + 1, 0, ...ids); // after the last named
+      // #8953: one provider's filtered rows, never a typed value or a
+      // second copy of a member fixed to a level or an account. A name
+      // shared by two providers or a choice of kinds needs a hand pick.
+      const selectAll = (items, group) => {
+        const rows = items.filter((o) => o.group === group && o.ref && o.ref === o.value && !o.unserved && !subOf(o.ref));
+        if (new Set(rows.map((o) => modelOf(o.ref)?.provider || o.ref.split("/")[0])).size !== 1) return;
+        const have = new Set(d.members.map((m) => splitMember(m)[0]));
+        const ids = [...new Set(rows.map((o) => o.ref).filter((id) => !have.has(id)))];
+        if (!ids.length || new Set([...d.members, ...ids].map(decision)).size !== 1) return;
+        return () => { add(ids); draw(); drawRules(); };
+      };
+      openPicker({ id: "", name: "", fields: [] }, { key: "member", label: "model", value: "", options, multi: true, selectAll, picked: (id) => d.members.includes(id), onPick: (id) => {
         if (!id) return;
-        if (!d.members.includes(id)) d.members.splice(d.members.findLastIndex((x) => !d.matched.includes(x)) + 1, 0, id); // after the last named
+        if (!d.members.includes(id)) add([id]);
         else if (d.matched.includes(id)) return status(t("In the group by a pattern: switch it off to send it nothing"), "warn");
         else { d.members.splice(d.members.indexOf(id), 1); rematch(); }
         draw(); drawRules();

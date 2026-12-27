@@ -5075,6 +5075,12 @@ function openPicker(agent, field, anchor, ev, only) {
     return;
   }
   const q = $("#q");
+  // Keep the action beside the filter: drawing the list again for
+  // a pointer move or a late note must not take its keyboard focus.
+  if (field.selectAll) {
+    pick.all = el("button", "text", t("Select all"));
+    q.after(pick.all);
+  }
   q.value = "";
   q.placeholder = field.placeholder || (modelPicker && extra(field) ? t("{field} — filter, or type any model id…", { field: t(field.label) }) : modelPicker ? t("Filter, or type any model id…") : t("Filter {field}…", { field: t(field.label) }));
   filter();
@@ -5448,7 +5454,17 @@ function filter(keep) {
   pick.kept = pick.modelPicker && q;
   pick.cursor = typeof keep === "function" ? Math.max(0, pick.items.findIndex(keep)) : 0;
   renderPickerRail();
+  updatePickAll(pick.items);
   renderList();
+}
+
+function updatePickAll(items) {
+  const { all, groupFilter, field } = pick;
+  if (!all) return;
+  all.hidden = ["all", "favorites", ROUTING_GROUPS].includes(groupFilter);
+  const add = !all.hidden && items && field.selectAll(items, groupFilter);
+  all.disabled = !add;
+  all.onclick = add ? () => { add(); pickedMore(true); } : null;
 }
 
 function updatePickerRailSelection() {
@@ -5468,6 +5484,7 @@ function switchPickerGroup(id) {
   const from = railItems.findIndex((b) => b.dataset.group === pick.groupFilter);
   const to = railItems.findIndex((b) => b.dataset.group === id);
   pick.groupFilter = id;
+  updatePickAll(); // no action on the outgoing rows
   updatePickerRailSelection();
   $("#q").focus();
 
@@ -5955,6 +5972,13 @@ function move(d) {
   renderList();
 }
 
+function pickedMore(listed) {
+  if (listed) { updatePickAll(pick.items); renderList(); }
+  else { $("#q").value = ""; filter(); } // a model typed in is in now
+  // the filter keeps the keys, for the next one and Escape
+  if (!web || !matchMedia("(pointer: coarse)").matches) $("#q").focus(NO_SCROLL);
+}
+
 async function commit(value) {
   if (!pick || value == null) return;
   const { agent, field, anchor, levelNext } = pick;
@@ -5964,10 +5988,7 @@ async function commit(value) {
     // a picker that takes several (a group's models, PAMI on Discord)
     // stays open: each pick adds one, or takes it out again, and is ticked
     field.onPick(value, opt);
-    if (opt) renderList();
-    else { $("#q").value = ""; filter(); } // a model typed in is in now
-    // the filter keeps the keys, for the next one and Escape
-    if (!web || !matchMedia("(pointer: coarse)").matches) $("#q").focus(NO_SCROLL);
+    pickedMore(opt);
     return;
   }
   closePicker();
@@ -6140,6 +6161,7 @@ function closePicker() {
   $("#pop .picker-body").hidden = false;
   $("#effortControl").hidden = true;
   $("#pop > .check-foot")?.remove();
+  if (pick.all) { pick.all.onclick = null; pick.all.remove(); }
   pick = null;
 }
 

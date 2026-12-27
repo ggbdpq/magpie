@@ -24,6 +24,7 @@ const models = [
   { id: "a/two", name: "two", providerName: "A", icon: "generic" },
   { id: "b/three", name: "three", providerName: "B", icon: "generic" },
   { id: "b/four", name: "four", providerName: "B", icon: "generic" },
+  { id: "b/three-mini", name: "three-mini", providerName: "B", icon: "generic" },
 ];
 
 function serve(lang, web, posts) {
@@ -124,5 +125,48 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         });
       }
     }
+  });
+
+  // #8953: Select all means this provider's visible models, without
+  // unticking hand picks or adding a typed value from the filter.
+  test(engine + ": Select all on a provider in Add a model", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 900 }, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const posts = [];
+    await page.route("**/*", serve("en", true, posts));
+    await page.goto("http://magpie.test/?view=groups");
+    await page.locator('.rt-group[data-id="g"]').getByRole("button", { name: "Edit", exact: true }).click();
+    const ed = page.locator(".rt-gedit");
+    await ed.locator("button.rt-gadd", { hasText: "Add another model" }).click();
+    const all = page.locator("#pop").getByRole("button", { name: "Select all", exact: true });
+    assert.equal(await all.count(), 0, "not across providers");
+    await page.locator('#pickerRail [data-group="B"]').click();
+    await page.locator("#list .v", { hasText: /^three$/ }).click();
+    assert.equal(await all.count(), 1, "no Select all for provider B");
+    const q = page.locator("#q");
+    await q.fill("three");
+    // A pointer move or the filter's notes arriving draws the list
+    // again. It must not take Enter away from the focused button.
+    await all.focus();
+    await page.locator("#list li[data-i]:not(.sel)").first().dispatchEvent("mousemove");
+    assert(await all.evaluate((b) => b === document.activeElement), "Select all lost focus on redraw");
+    await page.keyboard.press("Enter");
+    assert.equal(await q.inputValue(), "three");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "q");
+    assert.deepEqual(await page.locator("#list li.cur .v").allTextContents(), ["three", "three-mini"]);
+    assert.equal(await all.isDisabled(), true);
+    await q.fill("");
+    await all.click();
+    assert.deepEqual(await page.locator("#list li.cur .v").allTextContents(), ["three", "four", "three-mini"]);
+    assert.deepEqual(posts.filter((p) => p.path === "/api/groups/save"), []);
+    await page.keyboard.press("Escape");
+    await page.locator("#pop").waitFor({ state: "hidden" });
+    await ed.getByRole("button", { name: "Save", exact: true }).click();
+    await ed.waitFor({ state: "hidden" });
+    assert.deepEqual(posts.find((p) => p.path === "/api/groups/save")?.body.members, ["a/one", "b/three", "b/three-mini", "b/four"]);
   });
 }

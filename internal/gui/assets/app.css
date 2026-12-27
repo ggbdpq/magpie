@@ -3212,6 +3212,7 @@ body .foot .status.lift { white-space: normal; overflow-wrap: anywhere; text-ove
 @media (prefers-reduced-motion: reduce) { .pop { animation: pop-fade .12s ease-out; } .pop.leaving { animation: none; } }
 .pop .search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line-2); color: var(--faint); }
 .pop input { flex: 1; background: none; border: 0; outline: none; height: 36px; font-size: 13px; }
+.pop .search #q { min-width: 0; } /* leave room for Select all */
 .pop input::placeholder { color: var(--faint); }
 .picker-body { display: flex; min-height: 0; flex: 1 1 auto; }
 #pickerRail[hidden] { display: none; }

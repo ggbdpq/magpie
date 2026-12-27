@@ -173,10 +173,10 @@ const keptPeriod = (id) => PERIODS.some(([p]) => p === id) || periodHours(id) > 
 // period is still the days it was read as (periodPinned); a period set
 // any other way (a route from Routing, the tray's link) leaves it.
 const PIN_TAB = "M6 2.5h4M7 2.5v4.2L5 9.5h6L9 6.7V2.5M8 9.5v4";
-const QUICKS = [["yesterday", "Yesterday"], ["month", "This month"], ["lastmonth", "Last month"], ["90d", "90 days"]];
+const QUICKS = [["yesterday", "Yesterday"], ["week", "This week"], ["lastweek", "Last week"], ["month", "This month"], ["lastmonth", "Last month"], ["90d", "90 days"]];
 let usagePins = [], periodPin = "", periodPinned = "";
 try { const v = JSON.parse(localStorage.getItem("magpie.usagePins") || "[]"); usagePins = QUICKS.map(([id]) => id).filter((id) => v.includes(id)); } catch {}
-const pinOn = () => !!periodPin && period === periodPinned;
+const pinOn = () => period === periodPinned && usagePins.includes(periodPin);
 const hoursName = (n) => (n === 1 ? t("Last hour") : t("Last {n} hours", { n }));
 try { const v = localStorage.getItem("magpie.usagePeriod"); if (keptPeriod(v)) period = v; } catch {}
 
@@ -343,7 +343,7 @@ function renderPeriod() {
       b.title = t("Days picked: {days}", { days: rangeName(picked) });
       b.setAttribute("aria-label", b.title);
       slide(seg, "period");
-      pickPeriod(from + ".." + to);
+      pickPeriod(from + ".." + to, id);
     }, (n) => {
       for (const x of seg.querySelectorAll(".opt")) x.classList.toggle("on", x === b);
       b.lastChild.textContent = hoursName(n);
@@ -388,8 +388,9 @@ function renderPeriod() {
   draw();
 }
 
-function pickPeriod(id) {
+function pickPeriod(id, span) {
   period = periodOf(id); ledDay = ""; ledOffset = 0;
+  if (span) periodPin = span; // remember the choice even before it is a tab
   if (keptPeriod(id)) try { localStorage.setItem("magpie.usagePeriod", id); } catch {}
   // the allowances aren't read again for a range (loadUsage), but their
   // credits a day are drawn for it: drawn again now (#8876)
@@ -413,13 +414,20 @@ function quickSpan(id) {
   const now = new Date();
   now.setHours(12, 0, 0, 0);
   const back = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return d; };
+  const sinceMonday = (now.getDay() + 6) % 7; // as in the picker
   const s = {
     yesterday: [back(1), back(1)],
+    week: [back(sinceMonday), now],
+    lastweek: [back(sinceMonday + 7), back(sinceMonday + 1)],
     month: [new Date(now.getFullYear(), now.getMonth(), 1, 12), now],
     lastmonth: [new Date(now.getFullYear(), now.getMonth() - 1, 1, 12), new Date(now.getFullYear(), now.getMonth(), 0, 12)],
     "90d": [back(89), now],
   }[id];
   return s ? { from: dayKeyOf(s[0]), to: dayKeyOf(s[1]) } : null;
+}
+function sameSpan(id) {
+  const r = id && quickSpan(id);
+  return r && period === r.from + ".." + r.to;
 }
 // periodOf: the period id stands for, a span shown as a tab as its days
 function periodOf(id) {
@@ -430,7 +438,7 @@ function periodOf(id) {
 // pinNow: a span shown as a tab read again has its days counted again,
 // a day or a month having turned over since
 function pinNow() {
-  if (!pinOn() || !usagePins.includes(periodPin)) return;
+  if (!pinOn()) return;
   const p = periodOf(periodPin);
   if (p !== period) { period = p; ledDay = ""; ledOffset = 0; }
 }
@@ -439,10 +447,13 @@ if (usagePins.includes(period)) period = periodOf(period);
 // span the page is on lights its tab.
 function openPins(anchor) {
   openProtoMenu(anchor, QUICKS.map(([v, name]) => ({ v, name, note: "" })), [...usagePins], (ids) => {
+    // This month and This week coincide when the month starts on Monday.
+    // Pin the span the reader picked, not the first with those days.
+    const pinned = pinOn() && ids.includes(periodPin);
+    if (!pinned && !sameSpan(periodPin)) periodPin = ""; // the days have moved on
+    const hit = !pinned && ids.find((id) => (!periodPin || id === periodPin) && sameSpan(id));
     usagePins = ids;
     try { localStorage.setItem("magpie.usagePins", JSON.stringify(ids)); } catch {}
-    if (!ids.includes(periodPin)) periodPin = "";
-    const hit = !pinOn() && ids.find((id) => { const r = quickSpan(id); return period === r.from + ".." + r.to; });
     if (hit) {
       periodOf(hit);
       try { localStorage.setItem("magpie.usagePeriod", hit); } catch {}
@@ -568,9 +579,11 @@ function openRangeMenu(anchor, current, hours, choose, chooseHours, pins) {
   box.setAttribute("aria-label", t("Pick days"));
   const head = el("div", "pm-head");
   const quick = el("div", "rm-quick");
+  const chosen = sameSpan(periodPin) ? periodPin : "";
   for (const [id, name] of QUICKS) {
     const r = quickSpan(id);
-    const b = el("button", "rm-span" + (current && !current.fromAt && !current.toAt && current.from === r.from && current.to === r.to ? " on" : ""), t(name));
+    const matches = current && !current.fromAt && !current.toAt && current.from === r.from && current.to === r.to;
+    const b = el("button", "rm-span" + (matches && (!chosen || id === chosen) ? " on" : ""), t(name));
     b.type = "button";
     b.title = rangeName(r);
     b.onclick = (e) => { e.stopPropagation(); closeProtoMenu(); choose(r.from, r.to, id); };

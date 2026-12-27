@@ -59,6 +59,69 @@ const dec1 = new Date(2026, 11, 1, 0, 20);
 const dec3 = new Date(2026, 11, 3, 9, 0);
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, week, last, seven] of [["en", "This week", "Last week", "7 days"], ["zh", "本周", "上周", "7 天"]]) {
+    test(`${engine} ${lang}: Usage calendar weeks start on Monday, including across New Year`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      await page.addInitScript(() => localStorage.setItem("magpie.usageEvery", "0"));
+      await page.clock.install({ time: new Date(2027, 0, 3, 23, 50) }); // Sunday
+      await page.route("**/*", serve(lang, []));
+      await page.goto("http://magpie.test/?view=usage");
+      const custom = page.locator("#period .range-opt");
+      const pick = async (button, period) => {
+        const read = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/usage");
+        await button.click();
+        assert.equal(new URL((await read).url()).searchParams.get("period"), period);
+      };
+      await custom.click();
+      const spans = page.locator(".rm-span");
+      assert.deepEqual((await spans.allTextContents()).filter((s) => s === week || s === last), [week, last], "both calendar weeks in Custom");
+      await pick(spans.filter({ hasText: week }), "2026-12-28..2027-01-03");
+
+      // Pin the chosen span, then refresh on Monday: just today so far.
+      await custom.click();
+      await page.locator(".rm-pin").click();
+      await page.locator(".pm-item", { hasText: week }).click();
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#period .opt.on").textContent(), week);
+      await page.clock.setSystemTime(new Date(2027, 0, 4, 0, 10));
+      await pick(page.locator("#usageReload"), "2027-01-04..2027-01-04");
+      await custom.click();
+      await pick(spans.filter({ hasText: last }), "2026-12-28..2027-01-03");
+      await pick(page.locator("#period .opt", { hasText: seven }), "7d");
+
+      // An unpinned January stays in January; it now matches Last month.
+      const month = words[lang].month;
+      await page.clock.setSystemTime(new Date(2027, 0, 31, 12));
+      await custom.click();
+      await pick(spans.filter({ hasText: month }), "2027-01-01..2027-01-31");
+      await page.clock.setSystemTime(new Date(2027, 1, 1, 12));
+      await custom.click();
+      assert.deepEqual(await page.locator(".rm-span.on").allTextContents(), [words[lang].last], "the old month is now Last month");
+      await page.keyboard.press("Escape");
+
+      // March began on Monday. Pinning This month must not select the
+      // earlier pin This week just because their days happen to match.
+      await page.clock.setSystemTime(new Date(2027, 2, 2, 12));
+      await custom.click();
+      await pick(spans.filter({ hasText: month }), "2027-03-01..2027-03-02");
+      const toggleMonth = async () => {
+        await custom.click();
+        await page.locator(".rm-pin").click();
+        await page.locator(".pm-item", { hasText: month }).click();
+        await page.keyboard.press("Escape");
+        return page.locator("#period .opt.on").textContent();
+      };
+      const pinned = await toggleMonth();
+      await toggleMonth();
+      assert.deepEqual([pinned, await custom.evaluate((b) => b.classList.contains("on"))], [month, true], "keep the chosen span, then return to Custom");
+      await toggleMonth();
+      await page.clock.setSystemTime(new Date(2027, 2, 8, 12));
+      await pick(page.locator("#usageReload"), "2027-03-01..2027-03-08");
+    });
+  }
+
   for (const lang of LANGS) {
     for (const width of WIDTHS) {
       const w = words[lang];
@@ -112,7 +175,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const menu = page.locator(".proto-menu:not(.range-menu)");
           await menu.waitFor();
           assert.equal((await menu.locator(".pm-head").textContent()).trim(), w.pins);
-          assert.equal(await menu.locator(".pm-item[role=menuitemcheckbox]").count(), 4);
+          assert.equal(await menu.locator(".pm-item[role=menuitemcheckbox]").count(), 6);
           assert.equal(await page.locator("select").count(), 0, "a native select");
           const box = await menu.boundingBox();
           assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 760, `the menu runs off the window: ${JSON.stringify(box)}`);

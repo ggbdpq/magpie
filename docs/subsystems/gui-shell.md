@@ -485,6 +485,16 @@ filter only when that request is excluded. Usage's purpose picker remains a
 single choice sent to the ledger API. See `purpose-filter.test.cjs` and
 `routing-purpose-state.test.cjs`.
 
+### Calendar weeks in Usage
+
+Custom counts This week from Monday through today and Last week
+from the preceding Monday through Sunday, in the reader's time zone.
+Pinned as tabs, they follow the calendar on each read (`quickSpan`,
+`pinNow` in [page.js](../../internal/gui/assets/plugins/usage/page.js)).
+If This week and This month cover the same days, the tab follows the
+chosen span. Neither changes 7 days or follows a provider's allowance window.
+See `usage-range-pins.test.cjs`.
+
 ### The request ledger's page list
 
 Usage › Requests shows 100 requests a page. Between Newer and Older, the

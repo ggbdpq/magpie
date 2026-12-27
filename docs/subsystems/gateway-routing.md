@@ -320,6 +320,12 @@ member in none of its lists from there (`keptOf`)
 (`TestGroupMemberOfAnotherAPIIsReady`,
 `TestGroupsMemberOfAnotherAPIIsServed`, `group-api-member.test.cjs`).
 
+The Routing card labels a group Image generation or Video generation
+when every member is ready and its own `makes` says that same kind
+(#9562, `group-media-member.test.cjs`). It leaves out switched-off groups
+and members, subgroups, patterns and rules. Taking images as input or
+appearing in the drawing picker does not establish this.
+
 Every picker of a group's members offers these models too (cheez_ai on X):
 `gateway.MediaModels`, kept until a list or the config changes
 (`provider.Kept`), reads each provider's image, video, embedding, rerank,

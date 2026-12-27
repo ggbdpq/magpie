@@ -35,8 +35,8 @@ const words = {
   de: { edit: "Bearbeiten", image: "Bildmodell", video: "Videomodell", skip: "Chats überspringen es", why: "beantwortet keinen Chat" },
 };
 
-function serve(lang) {
-  const groups = () => ({
+function serve(lang, snapshot) {
+  const groups = () => snapshot || ({
     models, drawers: [], pools: [],
     groups: [group("group-3", "order", [hy, img, video]), group("pick", "manual", [hy, img, video]), group("drawn", "order", [img, "tokenhub/Hy-Image-3"])],
   });
@@ -64,6 +64,42 @@ function serve(lang) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width, image, film] of [["en", 1100, "Image generation", "Video generation"], ["zh", 420, "生图模型", "视频生成"]]) {
+    test(`${engine} ${lang}: only a group entirely for image or video generation gets a badge`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 820 }, reducedMotion: "reduce" });
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const draw = (id, extra) => ({ ...group(id, "order", [img]), ...extra });
+      const cards = [
+        group("draw", "order", [img, "tokenhub/Hy-Image-3"]), group("film", "order", [video]),
+        group("mixed", "order", [img, video]), group("manual", "manual", [img, hy]),
+        // A model may take images and appear in the drawing picker but answer chats.
+        { ...group("vision", "order", [hy]), memberInfo: [{ ...info(hy), images: true }] },
+        draw("unknown", { memberInfo: [] }), draw("disabled", { disabled: true }),
+        draw("skipped", { off: [img] }), draw("reserved", { ruleOnly: [img] }),
+        draw("pattern", { match: ["tokenhub/*"] }),
+        draw("ruled", { rules: [{ use: img, images: true }] }),
+        draw("nested", { members: ["group/draw"], memberInfo: [{ id: "group/draw", ready: true, group: true }] }),
+        draw("unavailable", { ready: false, memberInfo: [{ ...info(img), ready: false }] }),
+        draw("partial", { members: [img, video], memberInfo: [info(img), { id: video, providerOff: true }] }),
+      ];
+      await page.route("**/*", serve(lang, { models, drawers: [models[0]], groups: cards }));
+      await page.addInitScript(() => localStorage.setItem("magpie.routingOffOpen", "1"));
+      await page.goto("http://magpie.test/?view=groups");
+      const rows = page.locator(".rt-group[data-id]");
+      await rows.first().waitFor();
+      assert.equal(await rows.count(), cards.length);
+      const badges = await rows.locator(".tags .tag:visible").evaluateAll((xs, labels) =>
+        Object.fromEntries(xs.filter((e) => labels.includes(e.textContent)).map((e) =>
+          [e.closest(".rt-group").dataset.id, e.textContent])), [image, film]);
+      assert.deepEqual(badges, { draw: image, film });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+    });
+  }
+
   for (const lang of Object.keys(words)) {
     const w = words[lang];
     test(`${engine} ${lang}: a group's image and video members say chats skip them`, async (t) => {

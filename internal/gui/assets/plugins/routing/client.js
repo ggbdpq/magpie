@@ -14159,6 +14159,18 @@ function routingPage(part) {
     if (!g.ready) return el("span", "tag bad", t("no member ready"));
     return null;
   }
+  // A saved group's own members say what they make and whether they
+  // answer chats. A model in the drawing picker may also chat (#9562).
+  function generationLabel(g) {
+    if (!g.ready || g.disabled || g.decides || g.off?.length || g.match?.length || g.rules?.length || g.ruleOnly?.length) return "";
+    let kind;
+    for (const id of g.members) {
+      const m = memberInfoOf(g, id);
+      if (!m?.ready || m.group || !m.makes || (kind && m.makes !== kind)) return "";
+      kind = m.makes;
+    }
+    return kind === "image" ? t("Image generation") : kind === "video" ? t("Video generation") : "";
+  }
   function groupRow(g) {
     const row = el("div", "rt-group" + groupLook(g));
     row.dataset.id = row.dataset.gslot = g.id;
@@ -14225,6 +14237,8 @@ function routingPage(part) {
     const m = withJS(GROUP_ROUTE_OPTS, g.routing).find(([id]) => id === (g.routing || "")) || ROUTE_OPTS[0];
     const tags = el("span", "tags");
     tags.append(routeTag(g, m));
+    const generation = generationLabel(g);
+    if (generation) tags.append(el("span", "tag", generation));
     if (g.affinity) tags.append(el("span", "tag", t(AFF_OPTS.find(([id]) => id === g.affinity)?.[1] || "")));
     if (g.sink && sinkable(g.routing || "")) {
       const k = el("span", "tag sink", t("Rate limited to the back"));

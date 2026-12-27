@@ -10690,7 +10690,7 @@ const limitsSaid = () => { for (const f of Object.values(draft?.onLimits || {}))
 // model instead, so several get one size at once (Yanzhongixuy on X).
 function sizePicks(box, key, ns, p, after = () => {}) {
   const row = el("div", "cxpicks"), now = () => parseContexts(box.value).map;
-  const picks = ns.map((n) => n.value ? n : { n, label: contextsText({ "*": n }).toUpperCase(), value: () => contextsText({ "*": n }) });
+  const picks = ns.map((n) => n.value ? n : { n, label: tokenSize(n), value: () => contextsText({ "*": n }) });
   const light = () => picks.forEach((pk, i) => row.children[i].classList.toggle("on", !!box.value.trim() && (p && Object.values(now() || {}).includes(pk.n) || sameContexts(box.value, pk.value()))));
   const put = (v) => { box.value = draft[key] = v; light(); after(); };
   for (const pk of picks) {
@@ -10723,7 +10723,7 @@ function outputField(p, at = el("span")) {
   ox.classList.add("outputs");
   at.hidden = 1;
   import("./maximages.js").then(() => at.isConnected && at.replaceWith(...maxImagesField(p)), () => {});
-  return [...field(t("Max output"), sizePicks(ox, "outputs", [8e3, 16e3, 32e3, 64e3, 128e3], null, limitsSaid), t("The most a reply may hold, told to the agents as their max tokens and sent as max_tokens on Anthropic's API when the agent names none; empty leaves it to the vendor and models.dev")), at];
+  return [...field(t("Max output"), sizePicks(ox, "outputs", [8e3, 16e3, 32e3, 64e3, 128e3, 256e3, 384e3], null, limitsSaid), t("The most a reply may hold, told to the agents as their max tokens and sent as max_tokens on Anthropic's API when the agent names none; empty leaves it to the vendor and models.dev")), at];
 }
 
 // nativeCompactionField: Codex's own compaction on the provider (#1099),

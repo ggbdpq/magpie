@@ -28,7 +28,7 @@ function req(id, extra = {}) {
 }
 const at = now.toISOString();
 const fixtures = [req(12), req(11, { ms: 9400, ttft: 9200, tries: [{ id: seat.id, start: at, done: true, status: 429, fail: "rate", ms: 200 },
-  { id: seat.id, model: seat.model, effort: "high", start: at, done: true, status: 200, ms: 9200, ttft: 9200 }] }), req(10), req(9), req(8)];
+  { id: seat.id, model: seat.model, effort: "high", start: at, done: true, status: 200, ms: 9200, ttft: 9200 }] }), req(10), req(9), req(8, { priced: false, cost: 0 })];
 
 function serve(lang) {
   return async (route) => {
@@ -52,7 +52,7 @@ function serve(lang) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
+  for (const lang of ["en", "zh", "zh-TW", "ja", "de", "ko"]) {
     test(`${engine} ${lang}: a request's row too narrow for one line keeps where it went whole and its metrics on one line under it`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       t.after(() => browser.close());
@@ -77,11 +77,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // narrower than its text with an ellipsis scrollWidth hides
           const inked = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
           const cut = (e) => !e || e.scrollWidth > e.clientWidth + 1 || inked(e) > box(e).width + 0.01;
-          const said = row.querySelector(".to .said");
+          const said = row.querySelector(".to .said"), cost = row.querySelector(".meta .cost");
           return { text: said.textContent, who: cut(said.querySelector(".who")), mdl: cut(said.querySelector(".mdl")),
-            to: box(row.querySelector(".to")), meta: box(row.querySelector(".meta")), row: box(row),
+            cost: cost && box(cost), to: box(row.querySelector(".to")), meta: box(row.querySelector(".meta")), row: box(row),
             metrics: [...row.querySelectorAll(".meta > *")].map((e) => ({ clipped: e.scrollWidth > e.clientWidth + 1, top: Math.round(box(e).top), l: box(e).left, r: box(e).right })) };
         }));
+        assert.equal(seen.filter((r) => !r.cost).length, 1, "no cost where the price is unknown");
         for (const [i, r] of seen.entries()) {
           for (const m of r.metrics) {
             assert(!m.clipped, `${width}px row ${i}: a metric is clipped`);
@@ -89,6 +90,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           }
           assert(r.meta.left >= r.to.right - 1 || r.meta.top >= r.to.bottom - 1, `${width}px row ${i}: the metrics overlap where it went`);
           if (list <= 760) continue; // three lines there, as before
+          // Cost keeps its right edge when the metrics move under the model (#3445).
+          if (r.cost) assert(Math.abs(r.meta.right - r.cost.right) <= 1, `${width}px row ${i}: cost ends ${r.meta.right - r.cost.right}px short`);
           assert.equal(r.text, "OpenCode Go · deepseek-v4.1-flash");
           assert(!r.who && !r.mdl, `${width}px (list ${Math.round(list)}px) row ${i}: where it went is cut`);
           const lines = new Set(r.metrics.map((m) => m.top)).size;

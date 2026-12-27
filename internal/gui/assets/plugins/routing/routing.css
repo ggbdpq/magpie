@@ -740,6 +740,8 @@ button.rt-session { cursor: pointer; }
 :where(.rt-col.meta-under:not(.max760)) .rt-reqs { --rt-tpl: auto fit-content(45%) minmax(0, 1fr); }
 :where(.rt-col.meta-under:not(.max760)) .rt-req { row-gap: 2px; }
 :where(.rt-col.meta-under:not(.max760)) :is(.rt-req, .rt-probe) .meta { grid-column: 2 / -1; grid-row: 2; justify-content: flex-start; }
+/* Cost keeps the right edge on the second line too, and its gap (#3445). */
+:where(.rt-col.meta-under:not(.max760)) :is(.rt-req, .rt-probe) .meta .cost-metric { margin-left: auto; padding-left: 10px; }
 :where(.rt-col.max760) .rt-reqs { --rt-tpl: auto minmax(0, 1fr); }
 :where(.rt-col.max760) .rt-req { row-gap: 2px; }
 :where(.rt-col.max760) :is(.rt-req, .rt-probe) .asked { grid-column: 2; grid-row: 1; }

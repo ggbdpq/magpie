@@ -37,8 +37,9 @@ func LogBackup() ([]byte, int, error) {
 	w, _ := gzip.NewWriterLevel(&z, gzip.BestCompression)
 	n := 0
 	rd := bufio.NewReaderSize(f, 64<<10)
+	var line, long []byte
 	for {
-		line, err := rd.ReadBytes('\n')
+		line, long, err = readLine(rd, long)
 		if err != nil {
 			if err != io.EOF {
 				return nil, 0, err
@@ -125,8 +126,9 @@ func MergeLog(gz []byte) (int, error) {
 	added := 0
 	rd := bufio.NewReaderSize(zr, 64<<10)
 	var werr error
+	var raw, long []byte
 	for werr == nil {
-		raw, err := rd.ReadBytes('\n')
+		raw, long, err = readLine(rd, long)
 		line := logLine(raw)
 		if len(line) > 0 && line[0] == '{' && json.Valid(line) {
 			k := maphash.Bytes(seed, line)
@@ -177,8 +179,9 @@ func countLines(path string, off int64, seed maphash.Seed, have map[uint64]int32
 	}
 	defer f.Close()
 	rd := bufio.NewReaderSize(f, 64<<10)
+	var raw, long []byte
 	for {
-		raw, err := rd.ReadBytes('\n')
+		raw, long, err = readLine(rd, long)
 		if err != nil {
 			if err != io.EOF {
 				return off, err

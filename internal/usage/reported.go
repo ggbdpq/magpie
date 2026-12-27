@@ -56,15 +56,19 @@ func catchUpReported(path string) error {
 	}
 	defer f.Close()
 	rd := bufio.NewReaderSize(f, 64<<10)
+	var line, long, last []byte
 	for {
-		line, err := rd.ReadBytes('\n')
+		line, long, err = readLine(rd, long)
 		if err != nil {
 			if err != io.EOF {
 				return err // what was read stands; the rest is read next time
 			}
 			break // an unfinished last line is read again once it ends
 		}
-		reported.mark.read(line)
+		// mark.at needs the last complete line even if a partial
+		// line overwrites the reader's buffer on the next read.
+		last = append(last[:0], line...)
+		reported.mark.read(last)
 		if !bytes.Contains(line, reportedMark) {
 			continue
 		}

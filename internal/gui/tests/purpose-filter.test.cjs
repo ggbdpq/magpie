@@ -44,7 +44,7 @@ const routes = routeKinds.map((kind, i) => ({ id: 100 - i, seq: 100 - i, time: n
 }));
 function ledger(q) {
   let filtered = rows;
-  if (q.get("purpose")) filtered = filtered.filter((r) => purpose(r) === q.get("purpose"));
+  if (q.get("purpose") && q.get("purpose") !== "model-calls") filtered = filtered.filter((r) => purpose(r) === q.get("purpose"));
   if (q.get("route")) filtered = filtered.filter((r) => r.route_id === +q.get("route"));
   if (q.get("failed") === "1") filtered = filtered.filter((r) => r.status >= 400);
   const offset = +q.get("offset") || 0, limit = +q.get("limit") || 100;
@@ -134,6 +134,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await waitRows(4);
       assert.equal(asked.at(-1).get("offset"), "100");
       assert.match(await page.locator("#ledSum").textContent(), /^104/);
+      await choose("#ledPurpose", "model-calls");
+      await waitRows(100);
+      assert.equal(asked.at(-1).get("purpose"), "model-calls");
+      assert.equal(asked.at(-1).get("offset"), "0");
+      assert.equal(await page.locator("#ledPurpose span").textContent(), lang === "zh" ? "仅显示模型调用" : "Model calls only");
       await choose("#ledPurpose", "kind:" + unknown);
       await waitRows(1);
       assert.equal(asked.at(-1).get("offset"), "0");

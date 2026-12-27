@@ -104,3 +104,40 @@ func TestPurposeRequestPages(t *testing.T) {
 		t.Fatalf("filter options lost other purposes: %v", first.Purposes)
 	}
 }
+
+// Tern's background requests interleaved with OMP's model calls (#7637).
+// The pick is not a price check and applies before counting and paging.
+func TestModelCallsOnly(t *testing.T) {
+	pageHome(t)
+	now := holdClock(t, time.Date(2026, 9, 30, 12, 0, 0, 0, time.Local))
+	for i, r := range []Record{
+		{Agent: "tern", Operation: "native"},
+		{Agent: "omp", Model: "free", OwnCost: new(float64)},
+		{Agent: "tern", Operation: "native"},
+		{Agent: "omp", CacheRead: 17, Kind: "review"},
+	} {
+		r.Time, r.Status = now.Add(-time.Duration(i+1)*time.Minute), 200
+		Append(r)
+	}
+	f := Filter{Purpose: "model-calls"}
+	if f.keepsRow(&Row{Source: SourceMCP, Record: Record{Requested: "tool", Kind: KindMCP}}) ||
+		f.keepsRow(&Row{Source: SourceSearch, Record: Record{Requested: "api", Kind: "web_search"}}) {
+		t.Error("a tool or search API name is not a model")
+	}
+	if !f.keeps(Record{Requested: "asked", Rejected: true}) {
+		t.Error("lost the requested model of a rejected call")
+	}
+	first, second := QueryPage(Today, f, 0, 1), QueryPage(Today, f, 1, 1)
+	if first.Total != 2 || first.Sum.Calls != 2 || first.Sum.CacheRead != 17 || second.Total != first.Total || second.Sum != first.Sum {
+		t.Fatalf("model calls: %d and %d rows, want 2 with 17 cache reads on both pages", first.Total, second.Total)
+	}
+	if len(first.Rows) != 1 || first.Rows[0].Model != "free" || len(second.Rows) != 1 || second.Rows[0].CacheRead != 17 {
+		t.Fatal("want the free model followed by the cache-only call")
+	}
+	if got := LedgerOf(Today, f).Rows; len(got) != 2 || got[0].Model != "free" || got[1].CacheRead != 17 {
+		t.Fatal("CSV ledger disagrees with the page")
+	}
+	if got := QueryPage(Today, Filter{}, 0, 10).Total; got != 4 {
+		t.Fatalf("clearing the pick left %d rows, want all 4", got)
+	}
+}

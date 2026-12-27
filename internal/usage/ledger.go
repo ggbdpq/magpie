@@ -99,7 +99,7 @@ type Filter struct {
 	Model    string // exact model selected in the ranking
 	Agent    string
 	Provider string // a provider's id, as the ledger's rows have it
-	Purpose  string // PurposeOf's key; empty keeps every purpose
+	Purpose  string // a PurposeOf key or "model-calls"; empty keeps every purpose
 	// Account narrows to the calls a subscription account answered, by its
 	// name as Record.Account gives it (#557)
 	Account string
@@ -239,7 +239,15 @@ func (f Filter) keepsRecord(r *Record, codexIdentity bool, subagent, parentAgent
 	if f.Provider != "" && !anyPicked(f.Provider, func(p string) bool { return r.Provider == p }) {
 		return false
 	}
-	if f.Purpose != "" && PurposeOf(r.Kind) != f.Purpose {
+	if f.Purpose == "model-calls" {
+		// A rejected call can name only the model requested. For a tool
+		// or search API, Requested names the tool or service instead.
+		asked := r.Requested != "" && r.Kind != KindMCP && r.Kind != "web_search" && r.Kind != "web_fetch"
+		if !asked && r.Model == "" && r.Served == "" && r.Wire == "" &&
+			r.Input == 0 && r.Output == 0 && r.CacheRead == 0 && r.CacheWrite == 0 && r.CacheWrite1h == 0 && r.Reasoning == 0 {
+			return false
+		}
+	} else if f.Purpose != "" && PurposeOf(r.Kind) != f.Purpose {
 		return false
 	}
 	if f.Account != "" && r.Account() != f.Account {

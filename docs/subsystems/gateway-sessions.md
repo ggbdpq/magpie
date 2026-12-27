@@ -2061,6 +2061,11 @@ dashboard summed 271,080 calls as a day's (#10921, jinpwng on X;
 `TestUsageParamsRefused`). The window's `/api/usage` reads stay lenient
 (`PeriodOf`, `FilterOf`): the GUI writes them. `magpie usage` names a
 period or flag it doesn't take too, and points a `1d` at `--last 1d`.
+Usage › Requests offers *Model calls only* (`purpose=model-calls`,
+#7637) alongside the recorded purposes. It keeps calls with a model name
+or tokens, including free calls and cache hits, before counting, paging
+and CSV export (`Filter.keepsRecord`, `TestModelCallsOnly`). It is not
+a kind on Routing. The log and the default view keep every request.
 The summary takes the ledger's `agent`, `callerKey`, `model`, `provider`,
 `account`, `purpose` and `computer`, all kept together
 (`usage.SummarizeWhere`, `usageapi.StateWhere`): a narrowed summary is

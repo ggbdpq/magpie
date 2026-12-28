@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -190,5 +191,37 @@ func TestPluginPassthroughStillMasked(t *testing.T) {
 	}
 	if strings.Contains(got[0].body, routeWord) || !strings.Contains(got[0].body, "{{TERM_") {
 		t.Fatalf("vendor got %s", got[0].body)
+	}
+}
+
+// The Go writer sends a fetch in pieces. Check what the vendor receives
+// after Bun reads and decodes them, not just what went into the pipe (#7596).
+func TestPluginFetchBodyThroughHost(t *testing.T) {
+	pid, seen := asSentFake(t, true, "application/json", asSentWhole)
+	p, err := provider.Find(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	text := `{"model":"fake-claude","messages":[{"role":"user","content":"` + strings.Repeat("风🌱", 20000) + `"}]}`
+	for i, tc := range []struct{ kind, body, contentType, bodyType string }{
+		{"UTF-8", text, "application/json", "string"},
+		{"binary", text + "\x00\xff\x80", "application/octet-stream", "object"},
+	} {
+		res, err := s.forwardAsSent(t.Context(), *p, provider.Anthropic, "/v1/messages", []byte(tc.body), http.Header{"Content-Type": {tc.contentType}})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.kind, err)
+		}
+		res.Body.Close()
+		got := seen()
+		if res.StatusCode != http.StatusOK || len(got) != i+1 {
+			t.Fatalf("%s: status %d, vendor got %d requests, want %d", tc.kind, res.StatusCode, len(got), i+1)
+		}
+		if typ := got[i].head.Get("X-Body-Type"); typ != tc.bodyType {
+			t.Errorf("%s: plugin received %s, want %s", tc.kind, typ, tc.bodyType)
+		}
+		if got[i].body != tc.body {
+			t.Errorf("%s: body changed in transit (got %d bytes, sent %d)", tc.kind, len(got[i].body), len(tc.body))
+		}
 	}
 }

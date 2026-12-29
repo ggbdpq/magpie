@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -332,6 +335,128 @@ func TestRemoteMagpieLostDictionaryResendsWhole(t *testing.T) {
 	if hop.header(3).Get("Content-Encoding") != "dcz" {
 		t.Fatalf("turn 2 went %q", hop.header(3).Get("Content-Encoding"))
 	}
+}
+
+// A large dcz request can lose the dictionary-miss reply to a reset
+// (#11850). The remote might instead have run it. Don't replay the
+// request; the next one can go without a dictionary, and be kept again.
+func TestRemoteMagpieDictReset(t *testing.T) {
+	p := provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Key: "rk", Responses: "https://office.invalid/v1"}
+	body := dictResetBody()
+	for _, c := range []struct {
+		op  string
+		err syscall.Errno
+	}{
+		{"read", syscall.ECONNRESET},
+		{"write", syscall.EPIPE},
+		{"wsasend", syscall.Errno(10054)}, // WSAECONNRESET
+	} {
+		t.Run(c.op, func(t *testing.T) {
+			freshDicts(t)
+			s := New()
+			var sent []string
+			var kept string
+			s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				sent = append(sent, r.Header.Get("Content-Encoding"))
+				if len(sent) == 2 {
+					return nil, os.NewSyscallError(c.op, c.err)
+				}
+				if len(sent) == 1 {
+					b, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					kept = sfBinary(sha256.Sum256(b))
+				}
+				h := http.Header{}
+				h.Set("Content-Type", "application/json")
+				h.Set(KeptBodyHeader, kept)
+				return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			})}
+			for i, want := range []string{"", "dcz", "zstd", "dcz"} {
+				res, err := s.forwardOnce(t.Context(), p, provider.Responses, "/responses", body, http.Header{})
+				if res != nil {
+					res.Body.Close()
+				}
+				if i == 1 {
+					if res != nil || !errors.Is(err, c.err) {
+						t.Fatalf("reset: response %v, error %v", res, err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if len(sent) != i+1 || sent[i] != want {
+					t.Fatalf("request %d: sends %q, want one send as %q", i+1, sent, want)
+				}
+			}
+		})
+	}
+}
+
+// A late reset is about just the entry used, not another turn on this
+// route, a fresh acknowledgement of the same body, or another key.
+func TestRemoteMagpieDictResetScope(t *testing.T) {
+	p := provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Key: "rk"}
+	route, body := prevRoute(p), dictResetBody()
+	for _, c := range []struct {
+		name     string
+		err      error
+		cancel   bool
+		replaced bool
+		drop     bool
+	}{
+		{"reset", syscall.ECONNRESET, false, false, true},
+		{"acknowledged again", syscall.EPIPE, false, true, false},
+		{"canceled during write", syscall.EPIPE, true, false, false},
+		{"unrelated error", syscall.ECONNREFUSED, false, false, false},
+		{"text only", errors.New("broken pipe"), false, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			freshDicts(t)
+			now := time.Now()
+			put := func(route string, b []byte) *sentDict {
+				v := &sentDict{sum: sha256.Sum256(b), body: b, at: anchorsOf(b), when: now}
+				sentDicts.put(route, v)
+				return v
+			}
+			old := put(route, body)
+			other := put("other", body)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, "POST", "/responses", nil)
+			d, _ := sendDict(p, req, body)
+			if d == nil || d.enc != "dcz" {
+				t.Fatal("not sent against the kept body")
+			}
+			if c.replaced {
+				old = put(route, body) // even the timestamp is the same
+			}
+			newer := put(route, append(bytes.Clone(body), ' '))
+			if c.cancel {
+				cancel()
+			}
+			if res, err := d.after(req, nil, c.err, nil); res != nil || err != c.err {
+				t.Fatalf("response %v, error %v; want original error", res, err)
+			}
+			want := []*sentDict{newer}
+			if !c.drop {
+				want = append(want, old)
+			}
+			if !slices.Equal(sentDicts.routes[route], want) || !slices.Equal(sentDicts.routes["other"], []*sentDict{other}) ||
+				sentDicts.size != len(newer.body)+len(want)*len(body) {
+				t.Fatalf("kept %d on route, %d elsewhere, %d bytes", len(sentDicts.routes[route]), len(sentDicts.routes["other"]), sentDicts.size)
+			}
+		})
+	}
+}
+
+func dictResetBody() []byte {
+	var b strings.Builder
+	for i := range 4096 {
+		fmt.Fprintf(&b, "message %d ", i)
+	}
+	return fmt.Appendf(nil, `{"model":"m1","input":"%s"}`, b.String())
 }
 
 // A magpie from before this never says it keeps a body: it is sent every

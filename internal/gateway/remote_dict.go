@@ -12,9 +12,12 @@ import (
 	"io"
 	"math/bits"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"weak"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/yetone/magpie/internal/access"
@@ -485,6 +488,24 @@ func (s *sentBodies) put(route string, d *sentDict) {
 	}
 }
 
+// discard drops just the dictionary used on a broken connection. A
+// later reply may already have confirmed another, even the same body.
+func (s *sentBodies) discard(route string, used *sentDict) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ds := s.routes[route]
+	i := slices.Index(ds, used)
+	if i < 0 {
+		return
+	}
+	s.size -= len(used.body)
+	if ds = slices.Delete(ds, i, i+1); len(ds) == 0 {
+		delete(s.routes, route)
+	} else {
+		s.routes[route] = ds
+	}
+}
+
 // forget lets go of a route's kept bodies, after its magpie didn't hold
 // one; it still speaks.
 func (s *sentBodies) forget(route string) {
@@ -512,7 +533,8 @@ type dictSend struct {
 	body  []byte
 	sum   bodySum
 	at    anchors
-	enc   string // "", "zstd" or "dcz"
+	enc   string                 // "", "zstd" or "dcz"
+	base  weak.Pointer[sentDict] // don't hold an evicted body until the reply
 }
 
 // sendDict puts body on req as it goes to remote magpie p: offered kept,
@@ -539,6 +561,7 @@ func sendDict(p provider.Provider, req *http.Request, body []byte) (*dictSend, i
 			req.Header.Set(availableDictHeader, sfBinary(base.sum))
 			req.Header.Set(BodyDigestHeader, sfBinary(d.sum))
 			d.enc = "dcz"
+			d.base = weak.Make(base)
 			return d, len(z)
 		}
 	}
@@ -568,6 +591,14 @@ func zstdEncode(b []byte) []byte { return plainZstd.EncodeAll(b, make([]byte, 0,
 // here too.
 func (d *dictSend) after(req *http.Request, res *http.Response, err error, again func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	if err != nil || res == nil {
+		// A reset can overtake a dictionary miss (#11850), but it can
+		// also follow a request the remote ran. Don't send it twice:
+		// let the next request go without this dictionary. 10054 is
+		// Windows' WSAECONNRESET.
+		if d.enc == "dcz" && res == nil && req.Context().Err() == nil &&
+			(errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.Errno(10054))) {
+			sentDicts.discard(d.route, d.base.Value())
+		}
 		return res, err
 	}
 	if d.enc != "" && (res.Header.Get(DictMissHeader) != "" || res.StatusCode == http.StatusUnsupportedMediaType) {

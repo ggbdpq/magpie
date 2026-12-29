@@ -1432,15 +1432,16 @@ func forgetWarmListing() {
 // listCodexFiles is codexFiles listed now.
 func listCodexFiles() []file {
 	dirs := CodexDirs()
+	var roots codexRoots
 	lists := make([][]file, len(dirs))
 	for i, dir := range dirs {
-		lists[i] = codexFilesIn(dir)
+		lists[i] = roots.filesIn(dir)
 	}
 	// one folder's listing is the whole of it: copied, it was ~65 MB of
 	// what eight Sessions polls allocated
-	cindy := cindyCodexFiles()
+	cindy := cindyCodexFiles(&roots)
 	// Orca's own homes' after the user's own, and Cindy's
-	orca := orcaCodexFiles(dirs, lists)
+	orca := orcaCodexFiles(dirs, lists, &roots)
 	cindy = append(cindy, orca...)
 	if len(cindy) == 0 {
 		return distinctPaths(concatKept("codex", lists...))
@@ -1485,6 +1486,17 @@ func walkLinked(root string, fn fs.WalkDirFunc) error {
 
 // codexFilesIn are the rollouts in a Codex folder.
 func codexFilesIn(dir string) []file {
+	var roots codexRoots
+	return roots.filesIn(dir)
+}
+
+// codexRoots remembers the folders read in one listing, not the accounts.
+// Homes can share sessions but not archived_sessions, or the reverse
+// (#11893). The first home (CodexDir first) names the files, so the
+// session, its calls and their read positions all use the same paths.
+type codexRoots [2][]os.FileInfo
+
+func (roots *codexRoots) filesIn(dir string) []file {
 	if !Reads("codex") {
 		return nil
 	}
@@ -1494,23 +1506,15 @@ func codexFilesIn(dir string) []file {
 	var lists [2][]file
 	for i, folder := range []string{"sessions", "archived_sessions"} {
 		root := filepath.Join(dir, folder)
-		if listed, ok := listedRollouts(root); ok {
-			lists[i] = listed
+		info, err := os.Stat(root)
+		if err == nil && slices.ContainsFunc(roots[i], func(seen os.FileInfo) bool { return os.SameFile(info, seen) }) {
 			continue
 		}
-		var found []file
-		walkLinked(root, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			m := rolloutName.FindStringSubmatch(d.Name())
-			if m == nil {
-				return nil
-			}
-			found = append(found, file{agent: "codex", key: "codex:" + m[1], path: p, main: true})
-			return nil
-		})
-		lists[i] = statFiles(found, false)
+		listed, ok := rolloutFiles(root)
+		lists[i] = listed
+		if ok && err == nil && info.IsDir() {
+			roots[i] = append(roots[i], info)
+		}
 	}
 	out := concatKept("codex\x00"+dir, lists[:]...)
 	// During compression, prefer the readable plain twin in the same
@@ -1534,6 +1538,33 @@ func codexFilesIn(dir string) []file {
 		out = slices.DeleteFunc(slices.Clone(out), twin)
 	}
 	return distinctCodexFiles(out)
+}
+
+// rolloutFiles reports whether the whole folder could be listed. A
+// failed read must not rule out trying another path to the same folder.
+func rolloutFiles(root string) ([]file, bool) {
+	if listed, ok := listedRollouts(root); ok {
+		return listed, true
+	}
+	ok := true
+	var found []file
+	walkLinked(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == root && !d.IsDir() {
+			ok = false
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		m := rolloutName.FindStringSubmatch(d.Name())
+		if m == nil {
+			return nil
+		}
+		found = append(found, file{agent: "codex", key: "codex:" + m[1], path: p, main: true})
+		return nil
+	})
+	files := statFiles(found, false)
+	return files, ok && len(files) == len(found)
 }
 
 // rolloutsListed is how many rollouts each root's last listing found.

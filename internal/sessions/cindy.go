@@ -150,7 +150,7 @@ func cindyCodexDirs() []string {
 // Cindy keeps each thread's state with its rollout and recovers a moved
 // one, so magpie neither deletes nor resumes them. With Cindy's sessions
 // not to be read, none is listed.
-func cindyCodexFiles() [][]file {
+func cindyCodexFiles(roots *codexRoots) [][]file {
 	if !Reads("cindy") {
 		return nil
 	}
@@ -159,7 +159,7 @@ func cindyCodexFiles() [][]file {
 		if !dirOK(filepath.Join(dir, "sessions")) && !dirOK(filepath.Join(dir, "archived_sessions")) {
 			continue
 		}
-		fs := codexFilesIn(dir)
+		fs := roots.filesIn(dir)
 		key := "cindy-codex\x00" + dir
 		s := sameFiles{last: keptFiles(key)}
 		for _, f := range fs {

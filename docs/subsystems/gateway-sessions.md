@@ -3125,6 +3125,14 @@ walk root that is a link is walked where it leads, its files still named
 under the agent's folder (`walkLinked`, #2233). `TestIsFolder` and the
 `*BehindALink` tests make real links, junctions on Windows (#2268).
 
+Several Codex homes can link to one rollout folder (#11893). In one
+listing, `listCodexFiles` reads each `sessions` folder once and each
+`archived_sessions` folder once, by `os.SameFile`. The first home to
+read it (the primary home first) gives its rollouts their paths, so
+Sessions and Usage keep one read position each, not one per link.
+Accounts remain separate. A failed listing doesn't hide another path.
+See `TestCodexSharedRolloutRoots` and `TestCodexSharedRolloutAppend`.
+
 Codex session identity is read from native thread metadata, rather than inferred
 from a shared session header or `Kind` (`x-openai-subagent`). The sessions API
 adds `role` (`main`, `subagent` or `unknown`), and when native metadata

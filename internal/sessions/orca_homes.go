@@ -102,7 +102,7 @@ func orcaOwnFolder(dir, sub string, theirs []string) bool {
 // orcaCodexFiles are the rollouts in Orca's Codex homes that are not the
 // user's own (orcaCopies), read only. theirs are the user's own Codex
 // homes and lists the rollouts read from them.
-func orcaCodexFiles(theirs []string, lists [][]file) [][]file {
+func orcaCodexFiles(theirs []string, lists [][]file, roots *codexRoots) [][]file {
 	if !Reads("codex") {
 		return nil
 	}
@@ -111,7 +111,7 @@ func orcaCodexFiles(theirs []string, lists [][]file) [][]file {
 		if !orcaOwnFolder(dir, "sessions", theirs) && !orcaOwnFolder(dir, "archived_sessions", theirs) {
 			continue
 		}
-		fs := orcaCopies(codexFilesIn(dir), lists)
+		fs := orcaCopies(roots.filesIn(dir), lists)
 		key := "orca-codex\x00" + dir
 		s := sameFiles{last: keptFiles(key)}
 		for _, f := range fs {

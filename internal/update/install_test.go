@@ -317,6 +317,56 @@ func TestSettledClearsOnlyMagpiesFiles(t *testing.T) {
 	}
 }
 
+// A user's backup beside the download isn't one of oldName's numbered
+// copies. Brackets in the download's name are part of that name too.
+func TestSettledLeavesOtherOldFiles(t *testing.T) {
+	for _, name := range []string{"magpie.exe", "magpie[1].exe"} {
+		t.Run(name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			exe := filepath.Join(f.downloads, name)
+			remove := []string{exe + ".old", exe + ".old-1", exe + ".old-12", exe + ".blocked"}
+			keep := []string{exe + ".old-backup", exe + ".old-", exe + ".old-2a", exe + ".old-+2", filepath.Join(f.downloads, "magpie1.exe.old-2")}
+			for _, p := range append(remove, keep...) {
+				if err := os.WriteFile(p, []byte("copy"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv(installedFromEnv, exe)
+			Settled()
+			for _, p := range keep {
+				if got, err := os.ReadFile(p); err != nil || string(got) != "copy" {
+					t.Errorf("didn't keep %s: %q, %v", filepath.Base(p), got, err)
+				}
+			}
+			for _, p := range remove {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("%s left: %v", filepath.Base(p), err)
+				}
+			}
+		})
+	}
+}
+
+// Even a newer backup isn't the installed app an update moved aside.
+func TestInstalledSkipsUsersBackup(t *testing.T) {
+	f := newInstallFixture(t)
+	f.installed(t, "backup", 0)
+	backup, old := f.to+".old-backup", f.to+".old-2"
+	if err := os.Rename(f.to, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("installed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.versions[backup], f.versions[old] = 8, 7
+	if to, ok := installed(); !ok || to != f.to || readString(t, to) != "installed" {
+		t.Fatalf("installed() = %q, %v; want .old-2 back, not .old-backup", to, ok)
+	}
+	if got := readString(t, backup); got != "backup" {
+		t.Fatalf("backup changed to %q", got)
+	}
+}
+
 // Forward opens the installed one with this one's arguments, waits for
 // its word, and passes that word on to a restart to update waiting on
 // this one.

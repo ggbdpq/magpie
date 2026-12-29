@@ -1260,16 +1260,33 @@ func oldName(exe string) string {
 	}
 }
 
+// oldFiles lists the names oldName uses, the unnumbered one first.
+// A user's .old-backup isn't one, and exe itself isn't a glob pattern.
+func oldFiles(exe string) []string {
+	olds := []string{exe + ".old"}
+	dir := filepath.Dir(exe)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return olds
+	}
+	prefix := filepath.Base(exe) + ".old-"
+	for _, e := range entries {
+		n, ok := strings.CutPrefix(e.Name(), prefix)
+		if ok && n != "" && strings.Trim(n, "0123456789") == "" {
+			olds = append(olds, filepath.Join(dir, e.Name()))
+		}
+	}
+	return olds
+}
+
 // RemoveOld removes what earlier updates moved aside of exe, those no
 // longer running, and a new version that didn't start (putBack's
 // exe.blocked).
 func RemoveOld(exe string) {
-	os.Remove(exe + ".old")
-	os.Remove(exe + ".blocked")
-	olds, _ := filepath.Glob(exe + ".old-*")
-	for _, o := range olds {
+	for _, o := range oldFiles(exe) {
 		os.Remove(o)
 	}
+	os.Remove(exe + ".blocked")
 }
 
 // Replaced reports whether exe is no longer the binary that was there when

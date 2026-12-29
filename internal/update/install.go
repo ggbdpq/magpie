@@ -288,11 +288,9 @@ func restoreAside(exe string) bool {
 	if _, err := os.Lstat(exe); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	olds, _ := filepath.Glob(exe + ".old-*")
-	olds = append([]string{exe + ".old"}, olds...)
 	var best string
 	var bestV uint64
-	for _, o := range olds {
+	for _, o := range oldFiles(exe) {
 		fi, err := os.Stat(o)
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 			continue

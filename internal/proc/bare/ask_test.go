@@ -12,34 +12,30 @@ import (
 // as a process in an uninterruptible wait in the kernel isn't ended by the
 // kill its time running out sends (ps -A on a Mac with a stale NFS mount,
 // mayne_wong on X), until the test ends. It counts the commands asked.
-func unkillable(t *testing.T) *int {
+func unkillable(t *testing.T) (*int, func(*exec.Cmd) ([]byte, error)) {
 	t.Helper()
 	hang := make(chan struct{})
 	n := new(int)
-	old := askRun
-	askRun = func(cmd *exec.Cmd) ([]byte, error) {
+	run := func(cmd *exec.Cmd) ([]byte, error) {
 		asks.Lock()
 		*n++
 		asks.Unlock()
 		<-hang
 		return nil, nil
 	}
-	t.Cleanup(func() {
-		askRun = old
-		close(hang)
-	})
-	return n
+	t.Cleanup(func() { close(hang) })
+	return n, run
 }
 
 // A tool whose time ran out and that doesn't end doesn't hold its caller,
 // and the same question isn't asked of another while it hangs.
 func TestAskReturnsPastAToolThatDoesntEnd(t *testing.T) {
-	n := unkillable(t)
+	n, run := unkillable(t)
 	for i := range 3 {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		done := make(chan error, 1)
 		go func() {
-			_, err := AskWith(ctx, exec.CommandContext, "ps", "-A", "-o", "pid=")
+			_, err := AskWith(ctx, exec.CommandContext, run, "ps", "-A", "-o", "pid=")
 			done <- err
 		}()
 		select {
@@ -63,19 +59,17 @@ func TestAskReturnsPastAToolThatDoesntEnd(t *testing.T) {
 // question was never held back by it.
 func TestAskAgainOnceTheStuckOneEnds(t *testing.T) {
 	hang := make(chan struct{})
-	old := askRun
-	askRun = func(cmd *exec.Cmd) ([]byte, error) {
+	run := func(cmd *exec.Cmd) ([]byte, error) {
 		if cmd.Args[len(cmd.Args)-1] == "stuck" {
 			<-hang
 		}
 		return []byte("ok"), nil
 	}
-	t.Cleanup(func() { askRun = old })
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	first := make(chan error, 1)
 	go func() {
-		_, err := AskWith(ctx, exec.CommandContext, "echo", "stuck")
+		_, err := AskWith(ctx, exec.CommandContext, run, "echo", "stuck")
 		first <- err
 	}()
 	select {
@@ -87,15 +81,15 @@ func TestAskAgainOnceTheStuckOneEnds(t *testing.T) {
 		close(hang)
 		t.Fatal("the stuck ask hasn't returned in 20s past its 100ms")
 	}
-	if out, err := AskWith(context.Background(), exec.CommandContext, "echo", "other"); err != nil || string(out) != "ok" {
+	if out, err := AskWith(context.Background(), exec.CommandContext, run, "echo", "other"); err != nil || string(out) != "ok" {
 		t.Fatalf("another question waited behind the stuck one: %q %v", out, err)
 	}
-	if _, err := AskWith(context.Background(), exec.CommandContext, "echo", "stuck"); err == nil || !strings.Contains(err.Error(), "hasn't ended") {
+	if _, err := AskWith(context.Background(), exec.CommandContext, run, "echo", "stuck"); err == nil || !strings.Contains(err.Error(), "hasn't ended") {
 		t.Fatalf("asked again while the first hung: %v", err)
 	}
 	close(hang)
 	for end := time.Now().Add(10 * time.Second); ; {
-		out, err := AskWith(context.Background(), exec.CommandContext, "echo", "stuck")
+		out, err := AskWith(context.Background(), exec.CommandContext, run, "echo", "stuck")
 		if err == nil && string(out) == "ok" {
 			break
 		}
@@ -112,11 +106,11 @@ func TestAskRunsTheTool(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh")
 	}
-	out, err := AskWith(context.Background(), exec.CommandContext, sh, "-c", "echo hi")
+	out, err := AskWith(context.Background(), exec.CommandContext, (*exec.Cmd).Output, sh, "-c", "echo hi")
 	if err != nil || strings.TrimSpace(string(out)) != "hi" {
 		t.Fatalf("%q %v", out, err)
 	}
-	if _, err := AskWith(context.Background(), exec.CommandContext, sh, "-c", "exit 1"); err == nil {
+	if _, err := AskWith(context.Background(), exec.CommandContext, (*exec.Cmd).Output, sh, "-c", "exit 1"); err == nil {
 		t.Fatal("a tool that failed didn't say so")
 	}
 }

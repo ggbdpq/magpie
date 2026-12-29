@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// AskWith runs a system tool (ps, lsof, pgrep), made by command, for what
-// it prints, and returns once ctx ends whether or not the tool has. A
+// AskWith makes a system tool's command (ps, lsof, pgrep) with command,
+// runs it with output, and returns once ctx ends whether or not it has. A
 // tool's time running out kills it, and exec's Wait then waits for the
 // kill to take: a process in an uninterruptible wait in the kernel (ps -A
 // on a Mac with a stale NFS mount) isn't ended by SIGKILL, and Wait waited
@@ -29,7 +29,8 @@ import (
 // and each one asked would hold a thread.
 //
 // A ctx with no deadline is given askLongest.
-func AskWith(ctx context.Context, command func(context.Context, string, ...string) *exec.Cmd, name string, args ...string) ([]byte, error) {
+func AskWith(ctx context.Context, command func(context.Context, string, ...string) *exec.Cmd,
+	output func(*exec.Cmd) ([]byte, error), name string, args ...string) ([]byte, error) {
 	key := strings.Join(append([]string{name}, args...), "\x00")
 	asks.Lock()
 	since, stuck := asks.stuck[key]
@@ -43,7 +44,6 @@ func AskWith(ctx context.Context, command func(context.Context, string, ...strin
 		defer cancel()
 	}
 	cmd := command(ctx, name, args...)
-	run := askRun // read here: a test's own is put back as it ends
 	type answer struct {
 		out []byte
 		err error
@@ -51,7 +51,7 @@ func AskWith(ctx context.Context, command func(context.Context, string, ...strin
 	done := make(chan answer, 1)
 	left := false // under asks: given up on, counted in stuck
 	go func() {
-		out, err := run(cmd)
+		out, err := output(cmd)
 		asks.Lock()
 		if left {
 			if s := asks.stuck[key]; s.n > 1 {
@@ -89,10 +89,6 @@ func AskWith(ctx context.Context, command func(context.Context, string, ...strin
 
 // askLongest is how long AskWith waits for a tool given no deadline.
 var askLongest = 10 * time.Second
-
-// askRun runs an ask's command to its end; a var so a test can stand in a
-// process that a kill doesn't end.
-var askRun = func(cmd *exec.Cmd) ([]byte, error) { return cmd.Output() }
 
 // asks are the questions whose tool outlived its time, and since when.
 var asks = struct {

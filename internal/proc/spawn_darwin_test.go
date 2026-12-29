@@ -102,11 +102,25 @@ type leaf struct {
 	_    [6]uintptr
 }
 
+func TestRunOfLeavesPagesAlone(t *testing.T) {
+	leavesPagesAlone(t, func() ([]byte, error) {
+		return OutputOf(Command("/usr/bin/true"))
+	})
+}
+
+// Asking pgrep for running agents shouldn't fork either (#11782).
+func TestAskLeavesPagesAlone(t *testing.T) {
+	leavesPagesAlone(t, func() ([]byte, error) {
+		return Ask(t.Context(), "/usr/bin/true")
+	})
+}
+
 // The collection after a command finds the heap's pages as they were. fork
 // left every one to be copied at the first write to it, and Go writes its
 // marks into the pages of small objects: nearly all of them faulted (19,000
 // faults and twice the CPU with 305 MB live).
-func TestRunOfLeavesPagesAlone(t *testing.T) {
+func leavesPagesAlone(t *testing.T, run func() ([]byte, error)) {
+	t.Helper()
 	if raceOn {
 		t.Skip("the race detector's own pages are counted too")
 	}
@@ -130,7 +144,7 @@ func TestRunOfLeavesPagesAlone(t *testing.T) {
 	pages := int64(size / os.Getpagesize())
 	least := int64(1) << 60
 	for range 10 {
-		if _, err := OutputOf(Command("/usr/bin/true")); err != nil {
+		if _, err := run(); err != nil {
 			t.Fatal(err)
 		}
 		was := faults()

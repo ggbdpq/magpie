@@ -13,6 +13,29 @@ import (
 // legacyID is what agents knew the gateway by before magpie was called magpie.
 const legacyID = "dial"
 
+// mayMove rules out OpenCode fields that would run opencode --version
+// before even a panel opens (#6338). The protocol is never a model. For
+// the small model look in both places first, asking which OpenCode reads
+// only when one of them could name the provider being moved.
+func mayMove(a *Agent, f *Field, pid string) bool {
+	if a.ID != "opencode" {
+		return true
+	}
+	switch f.Key {
+	case "protocol":
+		return false
+	case "small":
+		for _, two := range []bool{false, true} {
+			v := (ocFile{path: a.Path, two: two}).small()
+			if strings.HasPrefix(v, pid+"/") || pid != legacyID && strings.HasPrefix(v, magpieID+"/"+pid+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 // RenameLegacy rewrites what an older dial left in the agents' files so it
 // says magpie: a model spelled dial/… becomes magpie/… (which also writes
 // the magpie provider entry the agent needs), and then the dial entry,
@@ -41,6 +64,9 @@ func RenameLegacy() {
 				// a thinking level, never a model: Pi's is read against
 				// the models it offers, the whole catalog built at start
 				// up for it (~52 MB with a real account's providers)
+				continue
+			}
+			if !mayMove(a, f, legacyID) {
 				continue
 			}
 			if rest, ok := strings.CutPrefix(f.Get(), legacyID+"/"); ok {
@@ -95,7 +121,7 @@ func moveEfforts(pid string, base func(string) (string, string, bool)) {
 		var vals map[string]string
 		for i := range a.Fields {
 			f := &a.Fields[i]
-			if f.Options == nil || f.Key == "effort" {
+			if f.Options == nil || f.Key == "effort" || !mayMove(a, f, pid) {
 				continue
 			}
 			v := f.Get()

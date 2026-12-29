@@ -190,3 +190,51 @@ func TestRenameLegacyBuildsNoModels(t *testing.T) {
 		t.Errorf("RenameLegacy built %s's models", k)
 	}
 }
+
+// The moves before even "magpie panel" hands off to the running app
+// mustn't start OpenCode just to read a config with nothing to move.
+// Omarchy's wrapper may install it on --version (#6338).
+func TestStartUpMovesNeedNoOpenCodeVersion(t *testing.T) {
+	home := syncHome(t)
+	path := opencode(home, filepath.Join(home, ".config")).Path
+	body := `{"model":"mine/a","small_model":"mine/b","agents":{"title":{"model":"mine/c"}}}`
+	writeFile(t, path, body)
+	was := openCodeVersion
+	defer func() { openCodeVersion = was }()
+	asks := 0
+	openCodeVersion = func() string { asks++; return "2.0.4" }
+	RenameLegacy()
+	MoveCursorEfforts()
+	MoveAntigravityEfforts()
+	MoveOffAccountIDs()
+	if asks != 0 {
+		t.Errorf("start-up asked for OpenCode's version %d times", asks)
+	}
+	if got := readFile(path); got != body {
+		t.Fatalf("config changed: %s", got)
+	}
+}
+
+// When the small model does need moving, only the one this OpenCode
+// reads moves. The title agent's model wins in OpenCode 2.
+func TestRenameLegacyOpenCodeSmall(t *testing.T) {
+	for _, v := range []string{"1.3.0", "2.0.4"} {
+		t.Run(v, func(t *testing.T) {
+			home := syncHome(t)
+			openCodeAt(t, v)
+			path := opencode(home, filepath.Join(home, ".config")).Path
+			writeFile(t, path, `{"small_model":"dial/relay/glm-4.6","agents":{"title":{"model":"mine/a"}}}`)
+			RenameLegacy()
+			want := "magpie/relay/glm-4.6"
+			if v == "2.0.4" {
+				want = "dial/relay/glm-4.6"
+			}
+			if got, _ := edit.GetJSON(path, "small_model"); got != want {
+				t.Errorf("small_model = %q, want %q", got, want)
+			}
+			if got, _ := edit.GetJSON(path, openCodeTitleKey); got != "mine/a" {
+				t.Errorf("title model = %q", got)
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package sessions
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,62 @@ func TestGrokCalls(t *testing.T) {
 				t.Fatalf("models %v, want %v", byModel, wantModels)
 			}
 		})
+	}
+}
+
+// Grok includes reasoning in output already (#11828, cscheo). A turn
+// with a model breakdown carries each model's own slice, not the sum.
+func TestGrokCallsReasoning(t *testing.T) {
+	d := setupCalls(t)
+	root := filepath.Join(filepath.Dir(d.claude), "grok")
+	t.Setenv("GROK_HOME", root)
+	dir := filepath.Join(root, "sessions", "%2Fwork%2Fgrok", grokMain)
+	writeLines(t, filepath.Join(dir, "summary.json"), `{"info":{"id":"`+grokMain+`"},"current_model_id":"grok-4.7-build"}`)
+	path := filepath.Join(dir, "updates.jsonl")
+	turn := func(at, usage string) string {
+		return `{"timestamp":` + at + `,"method":"_x.ai/session/update","params":{"sessionId":"` + grokMain + `","update":{"sessionUpdate":"turn_completed","usage":` + usage + `}}}`
+	}
+	writeLines(t, path, turn("1790496020", `{"inputTokens":464083,"outputTokens":7387,"totalTokens":471470,"cachedReadTokens":380800,"cacheCreationTokens":0,"reasoningTokens":4067,"modelCalls":7}`))
+	type row struct {
+		model                          string
+		input, read, output, reasoning int
+	}
+	want := []row{{"grok-4.7-build", 83283, 380800, 7387, 4067}}
+	check := func() {
+		t.Helper()
+		var got []row
+		for _, c := range Calls(time.Time{}) {
+			if c.Agent == "grok" {
+				got = append(got, row{c.Model, c.Input, c.CacheRead, c.Output, c.Reasoning})
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("Grok calls: got %v, want %v", got, want)
+		}
+		for _, row := range want {
+			if !slices.Contains(got, row) {
+				t.Errorf("Grok calls (model, input, cache, output, reasoning): got %v, missing %v", got, row)
+			}
+		}
+	}
+	check()
+	Reset()
+	appendText(t, path, turn("1790496130", `{"inputTokens":3373871,"outputTokens":33067,"reasoningTokens":24819,"modelUsage":{"grok-4.7-build":{"inputTokens":3373861,"outputTokens":33057,"totalTokens":3406918,"cachedReadTokens":3197568,"cacheCreationTokens":0,"reasoningTokens":24814,"modelCalls":26},"grok-4.7-mini":{"inputTokens":10,"outputTokens":10,"reasoningTokens":5}}}`)+"\n")
+	want = append(want, row{"grok-4.7-build", 176293, 3197568, 33057, 24814}, row{"grok-4.7-mini", 10, 0, 10, 5})
+	check()
+	Reset()
+	check()
+}
+
+// An absent or invalid detail must not drop the call or borrow the
+// whole turn's reasoning for a model that didn't report it.
+func TestGrokCallsMissingReasoning(t *testing.T) {
+	for _, field := range []string{"", `,"reasoningTokens":null`, `,"reasoningTokens":0`, `,"reasoningTokens":"bad"`, `,"reasoningTokens":-1`, `,"reasoningTokens":8`} {
+		var st callFile
+		grokCallLine(&st, []byte(`{"timestamp":1790496130,"params":{"update":{"sessionUpdate":"turn_completed","usage":{"reasoningTokens":3,"modelUsage":{"grok-4.7":{"inputTokens":2,"outputTokens":7`+field+`}}}}}}`))
+		if len(st.Calls) != 1 || st.Calls[0].Reasoning != 0 || st.Calls[0].Output != 7 {
+			t.Errorf("%q: got %+v", field, st.Calls)
+		}
 	}
 }
 

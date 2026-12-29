@@ -139,10 +139,24 @@ func grokFiles() []file {
 }
 
 type grokUsage struct {
-	Input      int `json:"inputTokens"`
-	Output     int `json:"outputTokens"`
-	CacheRead  int `json:"cachedReadTokens"`
-	CacheWrite int `json:"cacheCreationTokens"`
+	Input      int             `json:"inputTokens"`
+	Output     int             `json:"outputTokens"`
+	CacheRead  int             `json:"cachedReadTokens"`
+	CacheWrite int             `json:"cacheCreationTokens"`
+	Reasoning  json.RawMessage `json:"reasoningTokens"`
+}
+
+// Reasoning is part of output. Read this optional detail separately so
+// a malformed count can't lose the turn's usage in either reader.
+func (u grokUsage) reasoning() int {
+	if len(u.Reasoning) == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(string(u.Reasoning))
+	if err != nil || n < 0 || n > u.Output {
+		return 0
+	}
+	return n
 }
 
 // tokens are Grok's counts as magpie keeps them: input without the cache.

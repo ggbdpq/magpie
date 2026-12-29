@@ -125,11 +125,12 @@ func grokCallLine(st *callFile, b []byte) {
 			return
 		}
 		st.Calls = append(st.Calls, Call{
-			Agent:   "grok",
-			Time:    at,
-			Session: st.Session,
-			Model:   st.str(model),
-			Tokens:  t,
+			Agent:     "grok",
+			Time:      at,
+			Session:   st.Session,
+			Model:     st.str(model),
+			Tokens:    t,
+			Reasoning: u.reasoning(),
 		})
 	}
 	if len(u.Usage.ModelUsage) == 0 {

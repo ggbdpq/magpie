@@ -19,8 +19,9 @@ import "testing"
 // with the level in their model are read again. The probes listed by
 // their blocks (12-26) marked a chunk in request_page.go, and moved what
 // only asks the rows out of it to request_query.go: a page's sums and
-// pairings no longer move the key.
-const rowSourceKey = "source 665ff7eff0287aa42dbf8bcc2bc8646f9faf19286789a8176776b22c977b0777"
+// pairings no longer move the key. Grok 1 moves it so calls kept before
+// reasoningTokens was read regain that part of their output (#11828).
+const rowSourceKey = "source 62574d34d027f77d6085bd1ebb25255cabb85d51e061e5b0a394093c24ba88a1"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

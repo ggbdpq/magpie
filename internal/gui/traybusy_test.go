@@ -385,6 +385,36 @@ func TestTrayBusySkipsFramesOnMoreScreens(t *testing.T) {
 	}
 }
 
+// On four displays even six status item updates a beat made the desktop
+// lag (#11843). Keep the beat's length and the wing's high and low poses
+// (loop-04 and loop-08), even as screens are added and taken away.
+func TestTrayBusyLimitsRedrawsOnManyScreens(t *testing.T) {
+	for _, n := range []int{1, 2, paceFastCount} {
+		screens, reads := 0, 0
+		st := newBusyState()
+		st.screens = func() int { reads++; return screens }
+		f := &busyFeed{n: n}
+		f.step(st, 0)
+		each := busyPaceFrame[paceForCount(n)]
+		beat := 12 * each
+		start := busyShowAfter
+		for i, c := range []struct{ screens, skip int }{{4, 4}, {8, 4}, {3, 3}, {2, 2}, {1, 1}, {0, 1}} {
+			screens = c.screens
+			did := f.run(t, st, start, start+beat-time.Nanosecond)
+			if len(did) != 12/c.skip || reads != i+1 {
+				t.Fatalf("%d screens: %d redraws in %v, want %d; screen reads %d, want %d", screens, len(did), beat, 12/c.skip, reads, i+1)
+			}
+			for j, d := range did {
+				want := j * c.skip
+				if d.do.act != busyFrame || d.do.frame != want || d.at != start+time.Duration(want)*each {
+					t.Fatalf("%d screens: %+v, want frame %d at %v", screens, d, want, start+time.Duration(want)*each)
+				}
+			}
+			start += beat
+		}
+	}
+}
+
 // Settings' choice: on by default on the Mac, off when turned off, and
 // never on a tray with no held pose drawn.
 func TestTrayBusyOn(t *testing.T) {

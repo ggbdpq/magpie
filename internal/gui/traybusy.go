@@ -24,8 +24,8 @@ import (
 // AppKit that costs: it draws the menu bar's item again, for each screen,
 // at every image set, 3 to 5ms of CPU however the image is made (huipeng
 // on Discord, 15 to 20% of a core with several screens). So the bird is
-// still while nobody can see it, and with a second screen it shows every
-// other frame.
+// still while nobody can see it, and shows fewer frames per beat as
+// more screens are drawn on.
 const (
 	// busyShowAfter: a request ended sooner never shows
 	busyShowAfter = 300 * time.Millisecond
@@ -193,8 +193,11 @@ func (s *trayBusyState) step(now time.Time, n int, out busyOutput, reduce func()
 		}
 		s.measure(now, n, out)
 		s.skip = 1
-		if s.screens != nil && s.screens() > 1 {
-			s.skip = 2
+		if s.screens != nil {
+			// Even six redraws a beat stalled a Mac with four screens
+			// (#11843). Stop at stride four: frames 0, 4 and 8 keep
+			// the rest pose and both ends of the wing's swing.
+			s.skip = min(max(s.screens(), 1), 4)
 		}
 	}
 	// a frame shows for those skipped after it too, so a beat of fewer

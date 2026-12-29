@@ -19,8 +19,9 @@ import "testing"
 // with the level in their model are read again. The probes listed by
 // their blocks (12-26) marked a chunk in request_page.go, and moved what
 // only asks the rows out of it to request_query.go: a page's sums and
-// pairings no longer move the key.
-const rowSourceKey = "source 665ff7eff0287aa42dbf8bcc2bc8646f9faf19286789a8176776b22c977b0777"
+// pairings no longer move the key. Codex 4 moves it to drop an
+// inherited Guardian checkpoint counted as a call (#11786).
+const rowSourceKey = "source a8ca60c33e67fb54624c6f9a03203fff79e4a7e9435a5b91d594543375d8a930"
 
 // When this is red, the change touched a file in rowSource's go:embed.
 // Move the change out of it if it can live elsewhere (log_index.go and

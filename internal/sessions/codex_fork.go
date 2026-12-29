@@ -148,6 +148,51 @@ func codexCheckpointsOf(path string) (map[cxCheckpoint]bool, map[string]bool) {
 	return marks, turns
 }
 
+// A paginated Guardian review can restore another thread's last response
+// without a forked_from_id (#11786). Only the first checkpoint, before
+// task_started and inside the inherited ordinals, can replay that record.
+type cxGuardianHistory struct {
+	start  int64
+	record *cxRecordedUsage
+}
+
+func (g *cxGuardianHistory) replayed(path string, line []byte, turn string, total, last *cxUsage) bool {
+	r := g.record
+	if r == nil || r.TurnID != turn || r.Usage == nil || r.ThreadUsage == nil || last == nil ||
+		last.zero() || !last.valid() || last.Known != 31 || total.Known != 31 ||
+		*last != *r.Usage || *total != *r.ThreadUsage {
+		return false
+	}
+	var count struct {
+		Ordinal *int64 `json:"ordinal"`
+	}
+	if json.Unmarshal(line, &count) != nil || count.Ordinal == nil || *count.Ordinal < 0 || *count.Ordinal >= g.start {
+		return false
+	}
+	// Equal counters alone do not identify a request. Keep the usage if
+	// the original rollout is missing or cannot confirm the same response.
+	prior := codexRolloutOf(path, r.ThreadID)
+	if prior == "" {
+		return false
+	}
+	found := false
+	_, err := scanHead(prior, 0, func(b []byte) bool {
+		return !found && string(typeAfterBytes(b[:min(len(b), 1024)], cxType)) == "token_usage_record"
+	}, func(b []byte) {
+		var l struct {
+			Type    string          `json:"type"`
+			Payload cxRecordedUsage `json:"payload"`
+		}
+		if json.Unmarshal(b, &l) != nil || l.Type != "token_usage_record" || tsAt(b, false).IsZero() {
+			return
+		}
+		p := l.Payload
+		found = p.ResponseID == r.ResponseID && p.ThreadID == r.ThreadID && p.SessionID == r.SessionID && p.TurnID == r.TurnID &&
+			p.Usage != nil && *p.Usage == *last && p.ThreadUsage != nil && *p.ThreadUsage == *total
+	})
+	return err == nil && found
+}
+
 // uuidV7Time is the time a UUIDv7 was made, its first 48 bits.
 func uuidV7Time(id string) (time.Time, bool) {
 	h := strings.ReplaceAll(id, "-", "")

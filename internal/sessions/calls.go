@@ -1495,6 +1495,7 @@ func codexCallLine(st *callFile, b []byte) {
 		}
 		r.saveContext()
 	case l.Type == "event_msg" && p.Type == "task_started":
+		r.Usage.guardian = nil
 		if p.TurnID != "" {
 			r.Turn = p.TurnID
 		}
@@ -1533,7 +1534,7 @@ func codexCallLine(st *callFile, b []byte) {
 		}
 	case l.Type == "event_msg" && p.Type == "token_count":
 		if p.Info != nil {
-			st.codexChanged(r.Usage.count(tsAt(b, false), r.Model, p.Info.Total, p.Info.Last))
+			st.codexChanged(r.Usage.count(tsAt(b, false), r.Model, p.Info.Total, p.Info.Last, st.Path, b))
 		}
 	}
 

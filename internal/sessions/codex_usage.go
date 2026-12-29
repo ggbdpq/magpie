@@ -31,6 +31,7 @@ type codexUsageState struct {
 	SnapshotThread string
 	SnapshotTotal  *cxUsage
 	SnapshotOffset *cxUsage
+	guardian       *cxGuardianHistory
 	// Copied are the checkpoints of the rollout this one was forked from,
 	// which it holds copies of (codex_fork.go), until the fork's first turn
 	// of its own; the map is never written to after it is read.
@@ -43,6 +44,7 @@ type codexUsageState struct {
 // legacy checkpoint at the same timestamp. They describe the same boundary,
 // including history no longer present in the file, without adding that history.
 type cxHistorySnapshot struct {
+	ThreadSource json.RawMessage `json:"thread_source"`
 	HistoryMode  string          `json:"history_mode"`
 	HistoryBase  json.RawMessage `json:"history_base"`
 	HistoryStart int64           `json:"subagent_history_start_ordinal"`
@@ -51,6 +53,9 @@ type cxHistorySnapshot struct {
 func (s *codexUsageState) beginSnapshot(at time.Time, thread string, h cxHistorySnapshot) {
 	if h.HistoryMode == "paginated" && (len(h.HistoryBase) == 0 || string(h.HistoryBase) == "null") && h.HistoryStart > 0 && thread != "" {
 		s.SnapshotAt, s.SnapshotThread = at, thread
+		if string(h.ThreadSource) == `"guardian_review"` {
+			s.guardian = &cxGuardianHistory{start: h.HistoryStart}
+		}
 	}
 }
 
@@ -121,6 +126,13 @@ type codexChange struct {
 // usage appears in both an embedded snapshot and a top-level RECORD.
 func (s *codexUsageState) compacted(at time.Time, model string, p cxCompaction) *codexChange {
 	r := p.Record
+	if g := s.guardian; g != nil {
+		s.guardian = nil
+		if g.record == nil && p.ResponseID == "" && at.Equal(s.SnapshotAt) && r != nil && r.ThreadID != "" && r.ThreadID != s.SnapshotThread &&
+			r.SessionID != "" && r.SessionID == s.Session && r.ResponseID != "" && r.TurnID != "" {
+			s.guardian = &cxGuardianHistory{start: g.start, record: r}
+		}
+	}
 	if r == nil || p.ResponseID == "" || r.ResponseID != p.ResponseID || r.Usage == nil || !r.Usage.valid() || r.Usage.Known&3 != 3 {
 		return nil
 	}
@@ -393,6 +405,7 @@ func (s *codexUsageState) index(i int, v codexContribution) {
 }
 
 func (s *codexUsageState) record(v codexContribution) *codexChange {
+	s.guardian = nil
 	pending := s.Pending
 	s.Pending = 0
 	if v.ResponseID == "" || v.At.IsZero() || !v.Usage.valid() || v.Usage.Known&3 != 3 {
@@ -501,12 +514,14 @@ func (s *codexUsageState) record(v codexContribution) *codexChange {
 	return &codexChange{Index: i, Value: v}
 }
 
-func (s *codexUsageState) count(at time.Time, model string, total, last *cxUsage) *codexChange {
+func (s *codexUsageState) count(at time.Time, model string, total, last *cxUsage, path string, line []byte) *codexChange {
+	g := s.guardian
+	s.guardian = nil
 	if total == nil || !total.valid() || total.Known&3 != 3 || at.IsZero() {
 		return nil
 	}
-	if s.copied(total, last) {
-		// the parent's call, which its own rollout counts
+	if s.copied(total, last) || g != nil && g.replayed(path, line, s.Turn, total, last) {
+		// The other thread's rollout already counts this call.
 		s.advance(at, total)
 		return nil
 	}

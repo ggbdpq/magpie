@@ -173,6 +173,11 @@ func (w *binWriter) codexContribution(c codexContribution) bool {
 }
 
 func (w *binWriter) codexUsageState(s *codexUsageState) bool {
+	// If a Guardian snapshot is still being written, reread its short
+	// prefix on append rather than saving half the evidence on disk.
+	if s.guardian != nil {
+		return false
+	}
 	w.svar(int64(s.Pending))
 	w.sliceLen(len(s.Entries), s.Entries == nil)
 	for i := range s.Entries {

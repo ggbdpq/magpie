@@ -2384,7 +2384,15 @@ the parent doesn't (`ownTurn`).
 The parent is
 looked for in the same Codex home, by the UUIDv7 day of its id, then
 every day, then `archived_sessions`; one not found leaves the fork read
-as before. A ZCode side chat, fork or restored checkpoint copies its
+as before. A paginated Guardian review can instead start with another
+thread's last response in `compacted.latest_token_usage_record`, with
+no `forked_from_id`. Before its first task, the first `token_count`
+inside the inherited ordinals sets the baseline without adding a call
+only if both counters and the turn match, and the other thread's
+rollout confirms the same response, session, turn and counters. A missing
+or unreadable original leaves the checkpoint counted. Verification:
+`TestCodexGuardianHistory` (#11786).
+A ZCode side chat, fork or restored checkpoint copies its
 session's messages with new ids and the originals' times and tokens,
 each naming its original in `metadata.forkOrigin.messageId`; a copy
 whose original is still in the database is not counted (`zcDB.copied`

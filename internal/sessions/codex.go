@@ -820,6 +820,7 @@ func codexBody(s *state, b []byte, main bool) {
 			s.Cwd = p.Cwd
 		}
 	case l.Type == "event_msg" && p.Type == "task_started":
+		codexState(s).guardian = nil
 		codexState(s).context("", p.TurnID, "")
 		codexState(s).Pending = 0
 	case l.Type == "event_msg" && p.Type == "thread_settings_applied":
@@ -854,7 +855,7 @@ func codexBody(s *state, b []byte, main bool) {
 		}
 	case l.Type == "event_msg" && p.Type == "token_count":
 		if p.Info != nil {
-			cxCounted(s, at, p.Info.Total, p.Info.Last)
+			cxCounted(s, at, p.Info.Total, p.Info.Last, b)
 		}
 	}
 }
@@ -912,8 +913,8 @@ func strEnd(b []byte) int {
 }
 
 // cxCounted uses the same interval reconciliation as the per-call reader.
-func cxCounted(s *state, at time.Time, tot, last *cxUsage) {
-	codexApply(s, codexState(s).count(at, s.Model, tot, last))
+func cxCounted(s *state, at time.Time, tot, last *cxUsage, b []byte) {
+	codexApply(s, codexState(s).count(at, s.Model, tot, last, s.pathRead(), b))
 }
 
 var (
@@ -955,7 +956,7 @@ func cxFastCount(s *state, at time.Time, b []byte) bool {
 		return false
 	}
 	last, _ := cxUsageIn(b, cxLast)
-	cxCounted(s, at, tot, last)
+	cxCounted(s, at, tot, last, b)
 	return true
 }
 

@@ -2006,10 +2006,14 @@ func Decorate(live []Model, known []Model) []Model {
 			}
 			m.Released, m.Provider = k.Released, k.Provider
 			m.Reasoning = m.Reasoning || k.Reasoning
-			if m.ImageInput == nil {
-				m.ImageInput = k.ImageInput
-				m.Images = m.Images || k.Images
+			// A plan's image flag says nothing about audio or video.
+			// Keep a source's own list, even an explicit empty one.
+			if m.InputModalities == nil {
 				m.InputModalities = k.InputModalities
+				if m.ImageInput == nil {
+					m.ImageInput = k.ImageInput
+					m.Images = m.Images || k.Images
+				}
 			}
 			if m.OutputModalities == nil {
 				m.OutputModalities = k.OutputModalities

@@ -293,3 +293,37 @@ func TestGroupVideoGoesToMembersThatTakeIt(t *testing.T) {
 		t.Errorf("group with no member that takes video: %d %s; upstream %v", rec.Code, rec.Body.String(), bodies)
 	}
 }
+
+// #11845 (fenngwd): the Agent Plan lists which models see images.
+// That says nothing about the audio and video in the plan catalog.
+func TestGroupVideoKeepsArkPlanOrder(t *testing.T) {
+	fresh(t)
+	noVision(t)
+	writeCatalog(t, `{"volcengine-coding-plan":{"id":"volcengine-coding-plan","models":{
+ "doubao-seed-2.2-turbo":{"id":"doubao-seed-2.2-turbo","modalities":{"input":["text","image","audio","video"],"output":["text"]}}
+ }}}`)
+	const model = "doubao-seed-2.2-turbo"
+	ark, arkUp := videoUp(t)
+	other, otherUp := videoUp(t)
+	if err := provider.Save(provider.Provider{ID: "volcengine", Name: "Ark", Preset: "volcengine", Chat: arkUp.URL + "/api/plan/v3", Key: "k", Models: []string{model}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{ID: "other", Name: "Other", Chat: otherUp.URL, Key: "k", Models: []string{model}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveLive("other", otherUp.URL, []catalog.Model{{ID: model, InputModalities: videoKinds}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{Name: "Ordered", Members: []string{"volcengine/" + model, "other/" + model}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	if !takesAudio("volcengine", model) {
+		t.Error("the plan's audio input was lost")
+	}
+	rec := serveVideo(New(), "/v1/chat/completions", `{"model":"group/ordered","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,`+videoData+`"}}]}]}`)
+	first, _ := ark.sent()
+	second, _ := other.sent()
+	if rec.Code != 200 || len(first) != 1 || len(second) != 0 || !strings.Contains(first[0], videoData) {
+		t.Fatalf("group video: HTTP %d, Ark %d, other %d; want 200 and Ark alone with the video: %s", rec.Code, len(first), len(second), rec.Body.String())
+	}
+}

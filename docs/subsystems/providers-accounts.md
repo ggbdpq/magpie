@@ -1767,8 +1767,12 @@ offer: the catalogs describe its models and add none, since they also list
 paid-only models and older ones the plan's docs no longer name. The
 documented models take their plan catalog's limits before all-provider
 defaults, while the region's explicit image-input declarations and a
-fetched list's own limits stay authoritative. This applies only while the
-catalog list is the selected preset region's default; a user's replacement
+fetched list's own limits stay authoritative. An image flag alone does
+not replace the catalog's other inputs: Ark's Agent Plan keeps audio
+and video, so an ordered group can send a video to its first member
+(#11845, `TestGroupVideoKeepsArkPlanOrder`). An explicit input list,
+even an empty one, stays the source's own. The plan catalog applies
+only while it is the selected preset region's default; a user's replacement
 catalog list offers its own models without the preset's documented list.
 Tencent Cloud's China plan reads `tencent-token-plan` before
 `tencent-tokenhub`; Global Enterprise reads neither, since models.dev's

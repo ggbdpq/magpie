@@ -66,3 +66,26 @@ func TestFetchModalitiesShapes(t *testing.T) {
 		})
 	}
 }
+
+// An image flag is not an input list. Keep a source's list (even an
+// explicit empty one); fill a missing list only from the matching row.
+func TestDecorateImageAndInputKinds(t *testing.T) {
+	yes, no := true, false
+	kinds := []string{"text", "image", "audio", "video", "pdf"}
+	known := []Model{{ID: "m", InputModalities: kinds, Images: true, ImageInput: &yes}}
+	for _, images := range []*bool{&yes, &no} {
+		m := Decorate([]Model{{ID: "m", ImageInput: images, Images: *images}}, known)[0]
+		if m.ImageInput == nil || *m.ImageInput != *images || m.Images != *images || !slices.Equal(m.InputModalities, kinds) {
+			t.Errorf("image %v: got images=%v, inputs=%v", *images, m.Images, m.InputModalities)
+		}
+	}
+	for _, in := range [][]string{{"text"}, {}} {
+		m := Decorate([]Model{{ID: "m", InputModalities: in}}, known)[0]
+		if m.InputModalities == nil || !slices.Equal(m.InputModalities, in) || m.Images {
+			t.Errorf("source inputs %v replaced: images=%v, inputs=%v", in, m.Images, m.InputModalities)
+		}
+	}
+	if m := Decorate([]Model{{ID: "other", ImageInput: &yes, Images: true}}, known)[0]; m.InputModalities != nil {
+		t.Errorf("unknown model acquired inputs %v", m.InputModalities)
+	}
+}

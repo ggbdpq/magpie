@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -291,6 +292,39 @@ var upgrades sync.WaitGroup
 // errStopped is a request's when Stop ended pf-serve under it.
 var errStopped = errors.New("the local masking model was stopped")
 
+const relationProcessorCore = 0
+
+// pf-serve checks Linux's sysfs for SMT, so on Windows it used every
+// logical processor, even when that made the model time out (#11815).
+// Count one record per physical core across all processor groups. Halving
+// the logical count would undercount CPUs where only some cores have SMT.
+func windowsCPUThreads() int {
+	if _, set := os.LookupEnv("PF_NTHREADS"); set {
+		return 0
+	}
+	cores, smt := 0, false
+	for b := windowsCoreRecords(); len(b) > 0; {
+		// SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX: relationship, byte
+		// size, then PROCESSOR_RELATIONSHIP starting with its flags.
+		// Each core has one GROUP_AFFINITY after the 32-byte header.
+		const minSize = 32 + 8 + strconv.IntSize/8
+		if len(b) < minSize || binary.LittleEndian.Uint32(b) != relationProcessorCore {
+			return 0
+		}
+		size := binary.LittleEndian.Uint32(b[4:])
+		if size < minSize || size > uint32(len(b)) {
+			return 0
+		}
+		smt = smt || b[8]&1 != 0 // LTP_PC_SMT
+		cores++
+		b = b[size:]
+	}
+	if !smt {
+		return 0
+	}
+	return cores
+}
+
 func startOne(path string, cpu bool, stop <-chan struct{}) (*helper, error) {
 	// pf-serve is given the model's name, run in its folder, and never
 	// the whole path: on Windows a C program's argv comes in the ANSI
@@ -308,6 +342,12 @@ func startOne(path string, cpu bool, stop <-chan struct{}) (*helper, error) {
 	// second, and the first request after an idle spell takes 0.1-0.45s
 	// more (51-78ms hot either way).
 	cmd.Env = append(os.Environ(), "GGML_METAL_NO_RESIDENCY=1")
+	// pf-v5 reads PF_NTHREADS only on the CPU. Pass it to Vulkan too:
+	// pf-serve can fall back to the CPU in the same process, without
+	// magpie starting another helper.
+	if n := windowsCPUThreads(); n > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("PF_NTHREADS=%d", n))
+	}
 	// PF_MOE_CHUNK is left at the engine's default (the window, 4096) on
 	// every device: on an RX 470 through Vulkan, interleaved A/B in one
 	// session read the same spans 6-9% faster at 4096 than at 2048 (#3682;

@@ -64,6 +64,7 @@ const (
 //	badmodel     says it couldn't read the model's file, by the name
 //	             it was given
 //	novulkan     as pf-serve-vulkan, says Vulkan is missing; else ok
+//	nogpu        falls back to the CPU in the same process
 //	noavx2       as pf-serve, ends at once as on a CPU (or an emulation)
 //	             without AVX2, SIGILL; else ok
 //	gpuloadhang  on the GPU, never says the model is loaded; else ok
@@ -90,7 +91,7 @@ func fakeServe(mode string) {
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"devices": fakeDevices})
 		return
 	}
-	gpu := os.Getenv("PF_DEVICE") != "cpu"
+	gpu := os.Getenv("PF_DEVICE") != "cpu" && mode != "nogpu"
 	device := "MTL0"
 	if !gpu {
 		device = "CPU"
@@ -118,6 +119,9 @@ func fakeServe(mode string) {
 	logf("path %s", filepath.Base(filepath.Dir(os.Args[0])))
 	logf("residency %s", os.Getenv("GGML_METAL_NO_RESIDENCY"))
 	logf("moechunk %s %s", name, os.Getenv("PF_MOE_CHUNK"))
+	if n, set := os.LookupEnv("PF_NTHREADS"); set {
+		logf("threads %s %q", device, n)
+	}
 	// as pf-serve on Windows, whose argv is in the ANSI code page and
 	// whose ggml reads it as UTF-8: a model path with a byte outside
 	// ASCII can't be opened. And it opens the file from where it runs.

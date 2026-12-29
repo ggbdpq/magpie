@@ -58,7 +58,7 @@ func (p *Provider) codexEntries(ctx context.Context, list string, ms []catalog.M
 	q := u.Query()
 	q.Set("client_version", codexVersion())
 	u.RawQuery = q.Encode()
-	got, err := catalog.FetchURL(ctx, u.String(), p.Key, false, p.listHeadersAt(list))
+	got, err := catalog.FetchCodexURL(ctx, u.String(), p.Key, p.listHeadersAt(list))
 	if err != nil {
 		got, _, _ = catalog.Live(p.ID)
 	}

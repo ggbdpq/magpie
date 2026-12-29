@@ -846,7 +846,7 @@ func FetchAtListed(ctx context.Context, base, key string, anthropic bool, header
 	var errs []string
 	var refused *ListError
 	for _, u := range urls {
-		ms, err := fetchOne(ctx, u, key, anthropic, headers)
+		ms, err := fetchOne(ctx, u, key, anthropic, headers, false)
 		listed.record(auth, u, ms)
 		if err == nil && len(ms) > 0 {
 			return ms, u, nil
@@ -1052,7 +1052,17 @@ func Versioned(base string) bool {
 
 // FetchURL asks for the model list at exactly url.
 func FetchURL(ctx context.Context, url, key string, anthropic bool, headers map[string]string) ([]Model, error) {
-	ms, err := fetchOne(ctx, strings.TrimSpace(url), key, anthropic, headers)
+	return fetchURL(ctx, url, key, anthropic, headers, false)
+}
+
+// FetchCodexURL asks for the Codex entries of models already listed.
+// Only this second request can supply a template in place of base_instructions.
+func FetchCodexURL(ctx context.Context, url, key string, headers map[string]string) ([]Model, error) {
+	return fetchURL(ctx, url, key, false, headers, true)
+}
+
+func fetchURL(ctx context.Context, url, key string, anthropic bool, headers map[string]string, negotiated bool) ([]Model, error) {
+	ms, err := fetchOne(ctx, strings.TrimSpace(url), key, anthropic, headers, negotiated)
 	if err == nil && len(ms) == 0 {
 		err = errors.New(url + ": no models listed")
 	}
@@ -1074,12 +1084,12 @@ const PageLimit = 1000
 // a list that pages is the whole list and not the twenty of its first
 // page — a base whose only list is a paged one (Anthropic's own) has no
 // other answer to fall back on, and was left with none (#1006).
-func fetchOne(ctx context.Context, url, key string, anthropic bool, headers map[string]string) ([]Model, error) {
+func fetchOne(ctx context.Context, url, key string, anthropic bool, headers map[string]string, negotiated bool) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	var out []Model
 	err := Paged(url, func(at string) (bool, string, error) {
-		ms, more, last, err := fetchPage(ctx, at, key, anthropic, headers)
+		ms, more, last, err := fetchPage(ctx, at, key, anthropic, headers, negotiated)
 		if err != nil {
 			return false, "", err
 		}
@@ -1211,7 +1221,7 @@ var pageDigits = lazyre.New(`[0-9]+`)
 // another page follows, and the id it starts after. The caller bounds the
 // time a whole list may take (fetchOne), and which key header to ask with
 // is learned once and kept for the list that learned it (listAuth).
-func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map[string]string) ([]Model, bool, string, error) {
+func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map[string]string, negotiated bool) ([]Model, bool, string, error) {
 	auth := listAuthOf(ctx)
 	ask := func(only string) (*http.Response, []byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -1321,7 +1331,7 @@ func fetchPage(ctx context.Context, url, key string, anthropic bool, headers map
 			id = strings.TrimPrefix(id, "jina-ai/")
 		}
 		var codex json.RawMessage
-		if i < len(raws) && CodexEntry(raws[i]) {
+		if i < len(raws) && codexEntry(raws[i], negotiated) {
 			codex = raws[i]
 			if id == "" {
 				id = r.Slug // Codex's catalog names a model by its slug alone

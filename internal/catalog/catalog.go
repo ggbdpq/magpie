@@ -340,6 +340,10 @@ func CodexLevels(raw json.RawMessage) ([]string, bool) {
 // ModelInfo): a slug, its reasoning levels, its shell and its
 // instructions. A plain OpenAI list's row has none of them.
 func CodexEntry(raw json.RawMessage) bool {
+	return codexEntry(raw, true)
+}
+
+func codexEntry(raw json.RawMessage, negotiated bool) bool {
 	var e struct {
 		Slug         string          `json:"slug"`
 		Levels       json.RawMessage `json:"supported_reasoning_levels"`
@@ -349,7 +353,40 @@ func CodexEntry(raw json.RawMessage) bool {
 	if json.Unmarshal(raw, &e) != nil {
 		return false
 	}
-	return e.Slug != "" && len(e.Levels) > 0 && len(e.Shell) > 0 && len(e.Instructions) > 0
+	if e.Slug == "" || len(e.Levels) == 0 || len(e.Shell) == 0 {
+		return false
+	}
+	if len(e.Instructions) > 0 {
+		return true
+	}
+	// A relay asked with client_version can give its instructions in
+	// model_messages alone (#11127). Only its own slug may carry them:
+	// the list reader would otherwise use id or name ahead of slug.
+	if !negotiated || strings.TrimSpace(e.Slug) == "" {
+		return false
+	}
+	var row struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Shell  string `json:"shell_type"`
+		Levels []struct {
+			Effort string `json:"effort"`
+		} `json:"supported_reasoning_levels"`
+		Messages map[string]any `json:"model_messages"`
+	}
+	if json.Unmarshal(raw, &row) != nil || strings.TrimSpace(row.Shell) == "" || row.Levels == nil {
+		return false
+	}
+	if row.ID != "" && row.ID != e.Slug || row.ID == "" && row.Name != "" && row.Name != e.Slug {
+		return false
+	}
+	for _, level := range row.Levels {
+		if strings.TrimSpace(level.Effort) == "" {
+			return false
+		}
+	}
+	text, _ := row.Messages["instructions_template"].(string)
+	return strings.TrimSpace(text) != ""
 }
 
 func imageInput(modalities []string) *bool {

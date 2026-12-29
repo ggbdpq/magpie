@@ -484,3 +484,29 @@ func TestRelayEmptyCodexLevelsKeepsKnownEfforts(t *testing.T) {
 		t.Errorf("remote magpie empty levels = %v, want empty", got)
 	}
 }
+
+// A relay's client_version reply can give its instructions in model_messages
+// alone (KotlinWang, #11127). Only the plain list's matching model gets them.
+func TestCodexListedMessagesOnly(t *testing.T) {
+	fresh(t)
+	relay, base := newRelay(t)
+	const msg = `{"instructions_template":"Astra base","persistent_instructions":"Astra persistent","persistent_turn_budget":{"budget_seconds":12345}}`
+	const row = `"shell_type":"shell_command","supported_reasoning_levels":[{"effort":"high","description":"Deep"}],"model_messages":` + msg
+	relay.plain.Store(`{"data":[{"id":"gpt-6.3-astra"},{"id":"glm-5"}]}`)
+	relay.manifest.Store(`{"models":[{"slug":"gpt-6.3-astra",` + row + `},{"slug":"other","id":"glm-5",` + row + `}]}`)
+	if err := provider.Save(provider.Provider{ID: "relay", Key: "k", Models: []string{"gpt-6.3-astra", "glm-5"}, Responses: base}); err != nil {
+		t.Fatal(err)
+	}
+	fetchRelay(t)
+	e := codexEntry(t, "relay/gpt-6.3-astra")
+	var want map[string]any
+	if err := json.Unmarshal([]byte(msg), &want); err != nil {
+		t.Fatal(err)
+	}
+	if e["base_instructions"] != want["instructions_template"] || !reflect.DeepEqual(e["model_messages"], want) {
+		t.Errorf("negotiated Astra lost its template or Persistent fields: base %.48v, messages %.100v", e["base_instructions"], e["model_messages"])
+	}
+	if g := codexEntry(t, "relay/glm-5"); g["base_instructions"] != codexcat.Prompt {
+		t.Errorf("wrong slug supplied glm-5's instructions: %.48v", g["base_instructions"])
+	}
+}

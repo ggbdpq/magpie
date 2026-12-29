@@ -415,3 +415,45 @@ func TestFetchNonObjectModalities(t *testing.T) {
 		t.Errorf("odd-string: Images = true, want false")
 	}
 }
+
+// #11127: only a complete Codex entry can give its instructions in the
+// template alone. A bad one doesn't take a sibling's entry with it.
+func TestCodexEntryMessagesOnly(t *testing.T) {
+	const head = `"slug":"astra","shell_type":"shell_command","supported_reasoning_levels":[]`
+	const msg = `"model_messages":{"instructions_template":"from relay"}`
+	for _, c := range []struct {
+		row  string
+		want bool
+	}{
+		{head + `,"base_instructions":"legacy"`, true},
+		{head + "," + msg, true},
+		{head, false},
+		{head + `,"model_messages":null`, false},
+		{head + `,"model_messages":{"persistent_instructions":"alone"}`, false},
+		{head + `,"model_messages":{"instructions_template":null}`, false},
+		{head + `,"model_messages":{"instructions_template":""}`, false},
+		{head + `,"model_messages":{"instructions_template":"  "}`, false},
+		{head + `,"model_messages":{"instructions_template":42}`, false},
+		{head + `,"id":"another",` + msg, false},
+		{`"slug":"astra","shell_type":null,"supported_reasoning_levels":[],` + msg, false},
+		{`"slug":"astra","shell_type":"shell_command","supported_reasoning_levels":{},` + msg, false},
+		{`"shell_type":"shell_command","supported_reasoning_levels":[],` + msg, false},
+	} {
+		if _, ok := CodexLevels([]byte("{" + c.row + "}")); ok != c.want {
+			t.Errorf("Codex entry = %v for %s, want %v", ok, c.row, c.want)
+		}
+	}
+}
+
+// A URL, even one with client_version in it, isn't the provider's second
+// ask for the Codex entries of already listed models.
+func TestPlainListDoesNotTakeCodexTemplate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"models":[{"id":"astra","slug":"astra","shell_type":"shell_command","supported_reasoning_levels":[],"model_messages":{"instructions_template":"not asked"}}]}`)
+	}))
+	defer srv.Close()
+	got, err := FetchURL(t.Context(), srv.URL+"?client_version=0.180.0", "", false, nil)
+	if err != nil || len(got) != 1 || len(got[0].Codex) != 0 {
+		t.Fatalf("plain list: %v, %v; want just the id, no Codex entry", got, err)
+	}
+}

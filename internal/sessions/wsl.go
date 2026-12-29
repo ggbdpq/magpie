@@ -134,7 +134,7 @@ func wslFoundIn(h WSLHome) []string {
 }
 
 // wslScan lists the session files under a distro's home.
-func wslScan(h WSLHome) []file {
+func wslScan(h WSLHome, calls map[string]*wslStat) []file {
 	var out []file
 	for _, a := range wslAgents {
 		dir := filepath.Join(h.Home, a.dir)
@@ -168,7 +168,7 @@ func wslScan(h WSLHome) []file {
 			}
 		case "agy":
 			if !sameDir(dir, AgyDir()) {
-				out = append(out, agyFilesIn(dir, "linux")...)
+				out = append(out, agyFilesIn(dir, "linux", calls)...)
 			}
 		case "opencode":
 			out = append(out, wslOCFiles(dir)...)
@@ -201,9 +201,10 @@ func wslT3Agy(h WSLHome) []wslEntry {
 		if rel, err := filepath.Rel(base, shown); err == nil {
 			shown = filepath.Join(h.Home, ".t3", rel)
 		}
-		for _, f := range agyFilesIn(d, "linux") {
+		calls := make(map[string]*wslStat)
+		for _, f := range agyFilesIn(d, "linux", calls) {
 			f.readOnly = true
-			e := wslEntryOf(f)
+			e := wslEntryOf(f, calls[f.path])
 			e.Dir = shown
 			out = append(out, e)
 		}
@@ -227,7 +228,7 @@ type wslEntry struct {
 	Agy *agySummary `json:"agy,omitempty"`
 	Rev string      `json:"rev,omitempty"`
 	// Calls is an agy transcript's size and time as a call source, its
-	// conversation's database taken in (agyCallStat), nil for a file that
+	// conversation's database taken in (agyFilesIn), nil for a file that
 	// isn't one (a conversation listed from its row alone); or those of an
 	// OpenCode session in a database (ocCallSize), nil for one in files,
 	// which has the same for both
@@ -253,13 +254,9 @@ type wslStat struct {
 }
 
 // wslEntryOf is f as a listing keeps it.
-func wslEntryOf(f file) wslEntry {
+func wslEntryOf(f file, calls *wslStat) wslEntry {
 	e := wslEntry{Agent: f.agent, Key: f.key, Path: f.path, Main: f.main, Size: f.size, Mod: f.mod.Time(), ReadOnly: f.readOnly, Agy: f.m().agy, Rev: f.m().rev}
-	if f.agent == "agy" && !agyRowOnly(f.path) {
-		c := file{path: f.path, size: f.size, mod: f.mod}
-		agyCallStat(&c)
-		e.Calls = &wslStat{Size: c.size, Mod: c.mod.Time()}
-	}
+	e.Calls = calls
 	if f.agent == "opencode" {
 		e.Parent = f.m().parent
 		if s, ok := f.m().oc.(wslOCStore); ok {
@@ -455,8 +452,9 @@ func wslList(gen uint64, done chan struct{}) {
 			continue
 		}
 		l := &wslListing{Home: h.Home, Running: true, Files: []wslEntry{}, Found: wslFoundIn(h)}
-		for _, f := range wslScan(h) {
-			l.Files = append(l.Files, wslEntryOf(f))
+		calls := make(map[string]*wslStat)
+		for _, f := range wslScan(h, calls) {
+			l.Files = append(l.Files, wslEntryOf(f, calls[f.path]))
 		}
 		l.Files = append(l.Files, wslT3Agy(h)...)
 		lists[h.Distro] = l

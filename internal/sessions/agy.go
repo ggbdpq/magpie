@@ -240,7 +240,7 @@ func agyFiles() []file {
 	// have the same conversation id in several isolated accounts, and one
 	// account's child may name a parent id that exists only in another.
 	for _, src := range agySources() {
-		fs := agyFold(agyFilesIn(src.dir, runtime.GOOS))
+		fs := agyFold(agyFilesIn(src.dir, runtime.GOOS, nil))
 		for j := range fs {
 			fs[j].readOnly = fs[j].readOnly || src.readOnly
 			if src.prefix != "" {
@@ -333,7 +333,9 @@ func agyFold(fs []file) []file {
 // row and no transcript (#1718: agy keeps each one's
 // steps in conversations/<id>.db too, protobuf this doesn't read) is
 // listed from its row alone: its title, folder and time, and no tokens.
-func agyFilesIn(dir, goos string) []file {
+// A WSL listing keeps the call source alongside the session. Derive
+// both from the same read, keyed by path, not the bare conversation id.
+func agyFilesIn(dir, goos string, calls map[string]*wslStat) []file {
 	if !Reads("agy") {
 		return nil
 	}
@@ -342,6 +344,8 @@ func agyFilesIn(dir, goos string) []file {
 	if len(out) == 0 && len(rows) == 0 {
 		return nil
 	}
+	dbs := agyDBsIn(dir, len(out))
+	defer dbs.files.Done(dbs.dir)
 	has := make(map[string]bool, len(out))
 	for i := range out {
 		id := strings.TrimPrefix(out[i].key, "agy:")
@@ -353,10 +357,10 @@ func agyFilesIn(dir, goos string) []file {
 		}
 		// the conversation's database names its steps' models, and may
 		// be written after the transcript
-		for _, p := range agyDBFiles(out[i].path) {
-			if fi, err := os.Stat(p); err == nil {
-				rev += "\x00" + strconv.FormatInt(fi.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(fi.Size(), 10)
-			}
+		c := out[i]
+		dbs.add(&c, &rev)
+		if calls != nil {
+			calls[c.path] = &wslStat{Size: c.size, Mod: c.mod.Time()}
 		}
 		if rev != "" {
 			out[i].w().rev = rev

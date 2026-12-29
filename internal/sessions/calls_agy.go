@@ -177,28 +177,72 @@ func agyCallFiles() []file {
 	var out []file
 	for _, src := range agySources() {
 		fs := agyTranscripts(src.dir)
-		if src.prefix != "" {
-			for j := range fs {
-				fs[j].key = "agy:" + src.prefix + strings.TrimPrefix(fs[j].key, "agy:")
+		dbs := agyDBsIn(src.dir, len(fs))
+		for i := range fs {
+			dbs.add(&fs[i], nil)
+			if src.prefix != "" {
+				fs[i].key = "agy:" + src.prefix + strings.TrimPrefix(fs[i].key, "agy:")
 			}
 		}
+		dbs.files.Done(dbs.dir)
 		out = append(out, fs...)
-	}
-	for i := range out {
-		agyCallStat(&out[i])
 	}
 	return out
 }
 
-// agyCallStat adds the transcript f's conversation database and its
-// write-ahead log to f's size and time, as a call source.
-func agyCallStat(f *file) {
-	for _, p := range agyDBFiles(f.path) {
-		if fi, err := os.Stat(p); err == nil {
-			f.size += fi.Size()
-			if fi.ModTime().After(f.mod.Time()) {
-				f.mod = modOf(fi.ModTime())
+// All of a profile's databases and WALs live in one folder. On Windows
+// asking separately about both for every transcript took seconds per
+// Requests poll (#11852). Use one listing where the system supplies it.
+type agyDBs struct {
+	dir   string
+	files dirent.Listing
+	mixed bool
+}
+
+func agyDBsIn(root string, n int) agyDBs {
+	d := agyDBs{dir: filepath.Join(root, "conversations")}
+	if n < 2 {
+		return d
+	}
+	files, ok := dirent.Stats(d.dir)
+	if !ok {
+		return d
+	}
+	d.files = files
+	// A case-sensitive lookup can miss a name Stat would find on
+	// a case-insensitive volume. agy's usual names are lowercase.
+	for _, entry := range files {
+		if strings.ToLower(entry.Name) != entry.Name {
+			d.mixed = true
+			break
+		}
+	}
+	return d
+}
+
+// add takes the database and WAL into a call source's size and time,
+// and into the session's revision separately, database first.
+func (d agyDBs) add(f *file, rev *string) {
+	id := strings.TrimPrefix(f.key, "agy:")
+	for _, name := range [...]string{id + ".db", id + ".db-wal"} {
+		s, ok := d.files.Get(name)
+		if !ok && d.files != nil && !d.mixed && strings.ToLower(id) == id {
+			continue
+		}
+		if !ok || s.Mode != 0 {
+			// No listing, an ambiguous name or a link: follow as before.
+			fi, err := os.Stat(filepath.Join(d.dir, name))
+			if err != nil {
+				continue
 			}
+			s.Size, s.Mod = fi.Size(), fi.ModTime().UnixNano()
+		}
+		f.size += s.Size
+		if s.ModTime().After(f.mod.Time()) {
+			f.mod = modOf(s.ModTime())
+		}
+		if rev != nil {
+			*rev += "\x00" + strconv.FormatInt(s.Mod, 10) + ":" + strconv.FormatInt(s.Size, 10)
 		}
 	}
 }
@@ -209,13 +253,6 @@ func agyCallStat(f *file) {
 func agyConversationDB(transcript string) string {
 	conv := filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
 	return filepath.Join(filepath.Dir(filepath.Dir(conv)), "conversations", filepath.Base(conv)+".db")
-}
-
-// agyDBFiles are the database of transcript's conversation and its
-// write-ahead log.
-func agyDBFiles(transcript string) []string {
-	db := agyConversationDB(transcript)
-	return []string{db, db + "-wal"}
 }
 
 // agyStepModels is the model of each step of a conversation's database,

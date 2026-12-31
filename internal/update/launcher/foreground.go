@@ -6,6 +6,7 @@ import "fmt"
 // keeps process lifetime tests independent of the operating system.
 type foregroundProcess interface {
 	handle() uintptr
+	resume() error
 	kill() error
 	wait() (int, error)
 }
@@ -37,6 +38,13 @@ func runForeground(start func() (foregroundProcess, error), newTree func() (fore
 		_ = p.kill()
 		_, _ = p.wait()
 		return 0, fmt.Errorf("owning the foreground app: %w", err)
+	}
+	if err := p.resume(); err != nil {
+		// A suspended process cannot be left behind either. Resume closes
+		// the primary-thread handle; wait closes the process handle.
+		_ = p.kill()
+		_, _ = p.wait()
+		return 0, fmt.Errorf("resuming the foreground app: %w", err)
 	}
 	return p.wait()
 }

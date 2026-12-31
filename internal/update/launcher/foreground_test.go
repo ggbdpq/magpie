@@ -9,11 +9,20 @@ import (
 type fakeForegroundProcess struct {
 	handleValue uintptr
 	code        int
+	resumeErr   error
 	waitErr     error
 	events      *[]string
+	exited      bool
 }
 
 func (p *fakeForegroundProcess) handle() uintptr { return p.handleValue }
+func (p *fakeForegroundProcess) resume() error {
+	*p.events = append(*p.events, "resume")
+	if p.resumeErr == nil {
+		p.exited = true
+	}
+	return p.resumeErr
+}
 func (p *fakeForegroundProcess) kill() error {
 	*p.events = append(*p.events, "kill")
 	return nil
@@ -43,7 +52,7 @@ func (j *fakeForegroundTree) close() error {
 
 func startFake(p *fakeForegroundProcess) func() (foregroundProcess, error) {
 	return func() (foregroundProcess, error) {
-		*p.events = append(*p.events, "start")
+		*p.events = append(*p.events, "suspended start")
 		return p, nil
 	}
 }
@@ -60,7 +69,7 @@ func TestForegroundOwnsOnlyItsProcessTree(t *testing.T) {
 	if err != nil || code != 17 {
 		t.Fatalf("runForeground = %d, %v, want the app's exit code 17", code, err)
 	}
-	if want := []string{"start", "job", "assign", "wait", "close"}; !reflect.DeepEqual(events, want) {
+	if want := []string{"suspended start", "job", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 	if !reflect.DeepEqual(job.assigned, []uintptr{4242}) {
@@ -117,14 +126,53 @@ func TestForegroundOwnershipFailuresCleanUp(t *testing.T) {
 			if !job.closed {
 				t.Fatal("the partially initialized process-tree owner leaked")
 			}
-			want := []string{"start", "job", "kill", "wait", "close"}
+			want := []string{"suspended start", "job", "kill", "wait", "close"}
 			if test.assignErr != nil {
-				want = []string{"start", "job", "assign", "kill", "wait", "close"}
+				want = []string{"suspended start", "job", "assign", "kill", "wait", "close"}
 			}
 			if !reflect.DeepEqual(events, want) {
 				t.Fatalf("cleanup events = %q, want %q", events, want)
 			}
 		})
+	}
+}
+
+func TestForegroundResumeFailureCleansUpSuspendedProcess(t *testing.T) {
+	var events []string
+	resumeErr := errors.New("resume failed")
+	p := &fakeForegroundProcess{handleValue: 42, resumeErr: resumeErr, events: &events}
+	job := &fakeForegroundTree{events: &events}
+	_, err := runForeground(startFake(p), func() (foregroundTree, error) {
+		events = append(events, "job")
+		return job, nil
+	})
+	if !errors.Is(err, resumeErr) {
+		t.Fatalf("resume error = %v, want %v", err, resumeErr)
+	}
+	if want := []string{"suspended start", "job", "assign", "resume", "kill", "wait", "close"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("cleanup events = %q, want %q", events, want)
+	}
+	if !job.closed {
+		t.Fatal("the process-tree owner leaked after resume failed")
+	}
+}
+
+func TestForegroundShortCommandExitSurvivesOwnershipSetup(t *testing.T) {
+	var events []string
+	p := &fakeForegroundProcess{handleValue: 42, code: 23, events: &events}
+	job := &fakeForegroundTree{events: &events}
+	code, err := runForeground(startFake(p), func() (foregroundTree, error) {
+		events = append(events, "job")
+		return job, nil
+	})
+	if err != nil || code != 23 {
+		t.Fatalf("runForeground = %d, %v, want the short command's exit code 23", code, err)
+	}
+	if !p.exited {
+		t.Fatal("the short command was never resumed and allowed to exit")
+	}
+	if want := []string{"suspended start", "job", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 }
 
@@ -137,7 +185,7 @@ func TestForegroundWaitFailureStillClosesOwner(t *testing.T) {
 	if !errors.Is(err, waitErr) {
 		t.Fatalf("wait error = %v, want %v", err, waitErr)
 	}
-	if want := []string{"start", "assign", "wait", "close"}; !reflect.DeepEqual(events, want) {
+	if want := []string{"suspended start", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 }

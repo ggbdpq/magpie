@@ -125,6 +125,40 @@ func TestDshEffortsKeptToggleOnAndNoopStash(t *testing.T) {
 	}
 }
 
+// A dsh profile can already have levels when magpie first records what it
+// writes. Keep them only where magpie has none of its own (#7998).
+func TestDshEffortsKeptOnFirstSync(t *testing.T) {
+	syncHome(t)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(`magpie:
+  apiKeyEnv: MAGPIE_GATEWAY_KEY
+  api: openai-completions
+  models:
+    - id: relay/custom
+      reasoningEfforts: {low: low, high: high}
+    - id: relay/listed
+      reasoningEfforts: {high: old}
+`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	providers := doc.Content[0]
+	models := []catalog.Model{
+		{ID: "relay/custom", Name: "Custom"},
+		{ID: "relay/listed", Name: "Listed", Efforts: []string{"low", "high"}},
+	}
+	for round := 1; round <= 2; round++ {
+		if err := dshPutProviders(providers, true, models, "http://127.0.0.1:1", dshNames{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range models {
+			got, ok := dshEffortsCanon(dshModelEffortsNode(t, providers, dshRoute, m.ID))
+			if !ok || got != `{"high":"high","low":"low"}` {
+				t.Errorf("sync %d: %s reasoningEfforts = %q, want low and high", round, m.ID, got)
+			}
+		}
+	}
+}
+
 func TestDshEffortsKeptUpdatesMagpiesOwnAndRespectsSettings(t *testing.T) {
 	syncHome(t)
 	gw := "http://127.0.0.1:1"

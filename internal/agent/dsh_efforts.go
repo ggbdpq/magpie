@@ -121,9 +121,9 @@ func dshReadEffortsWanted(key string) map[string][]string {
 // stays the same (so xhigh/max never cross onto google-generative-ai, where
 // pi-ai rejects them).
 //
-// Like outputsKept, unknown models (no stash record yet) are treated as
-// magpie's, and omitted reasoningEfforts is recorded as "" so a subsequent
-// toggle-on in dsh is recognized as the user's. A field removed in the file is
+// Before the first record, keep dsh's levels only if magpie supplies none
+// (#7998). Record an omission as "" so a subsequent toggle-on in dsh is
+// recognized as the user's. A field removed in the file is
 // never kept as empty (dsh deletes it when toggling off, and settings.yaml is
 // rebuilt from scratch after dsh imports it); an explicit false is kept.
 // Explicit ModelEfforts, ModelEffortOverrides or ModelReasonless in magpie win.
@@ -181,7 +181,7 @@ func dshEffortsKept(routes []yaml.Node, curs, prev []*yaml.Node, gw string) {
 			id := idNode.Value
 			want, _ := dshEffortsCanon(yamlKey(m, "reasoningEfforts"))
 			was, known := rec[id]
-			if known {
+			if known || want == "" {
 				if haveNode, have, ok := findHave(curs[i], api, id); ok && have != want && !slices.Contains(was, have) {
 					if s == nil {
 						l := settings.Load()

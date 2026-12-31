@@ -92,8 +92,8 @@ func TestDeepSeekStepSaysBeforeItsCall(t *testing.T) {
 					t.Errorf("%s, %s: sent\n%s\nwant\n%s", c.name, model, got, c.want)
 				}
 				for _, it := range up.last() {
-					if it["id"] == "rs_0d1f" && it["encrypted_content"] != "gAAAAABpZm9vYmFy" {
-						t.Errorf("%s: the sealed item lost its encrypted_content: %v", c.name, it)
+					if _, sealed := it["encrypted_content"]; it["id"] == "rs_0d1f" && sealed {
+						t.Errorf("%s: foreign encrypted_content reached DeepSeek: %v", c.name, it)
 					}
 				}
 			}

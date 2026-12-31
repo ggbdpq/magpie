@@ -174,7 +174,7 @@ func TestDeepSeekReasoningPassedThrough(t *testing.T) {
 // high effort) and, for a turn another member served, tool calls with no
 // reasoning item at all. api.deepseek.com refused both with the reporter's
 // 400 word for word; each now goes with a reasoning_text, the sealed item
-// keeping what it had.
+// leaving the foreign seal behind (#11264).
 func TestDeepSeekGroupMemberAfterChatGPT(t *testing.T) {
 	fresh(t)
 	up := &deepseekResponses{}
@@ -206,10 +206,43 @@ func TestDeepSeekGroupMemberAfterChatGPT(t *testing.T) {
 			}
 		}
 		for _, it := range up.last() {
-			if it["type"] == "reasoning" && it["id"] == "rs_0d1f" && it["encrypted_content"] != "gAAAAABpZm9vYmFy" {
-				t.Errorf("%s: the sealed item lost its encrypted_content: %v", name, it)
+			if _, sealed := it["encrypted_content"]; it["type"] == "reasoning" && it["id"] == "rs_0d1f" && sealed {
+				t.Errorf("%s: foreign encrypted_content reached DeepSeek: %v", name, it)
 			}
 		}
+	}
+}
+
+// #11264: Codex's remote compaction moved from ChatGPT to OpenCode Go's
+// DeepSeek. The GPT turn's seal is unreadable by DeepSeek, but was replayed
+// beside the reasoning_text magpie added and counted as context.
+func TestDeepSeekCompactionLeavesOutForeignSeal(t *testing.T) {
+	fresh(t)
+	up := &deepseekResponses{}
+	srv := httptest.NewServer(up)
+	t.Cleanup(srv.Close)
+	if err := provider.Save(provider.Provider{ID: "opencode-go", Name: "OpenCode Go", Key: "k", Models: []string{"deepseek-v4.1-flash"}, Responses: srv.URL + "/zen/go/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := codexPostTo(New(), `{"model":"opencode-go/deepseek-v4.1-flash","stream":true,"store":false,"include":["reasoning.encrypted_content"],"input":[
+	  {"type":"message","role":"user","content":[{"type":"input_text","text":"fix the login bug"}]},
+	  {"type":"reasoning","id":"rs_gpt","summary":[{"type":"summary_text","text":"Checking the diff"}],"content":null,"encrypted_content":"gAAAA-sealed-by-chatgpt"},
+	  {"type":"custom_tool_call","call_id":"call_1","name":"apply_patch","input":"*** Begin Patch\n*** End Patch"},
+	  {"type":"custom_tool_call_output","call_id":"call_1","output":"Success"},
+	  {"type":"compaction_trigger"}]}`)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	input := up.last()
+	it := reasoningOfInput(t, input, "rs_gpt")
+	if _, ok := it["encrypted_content"]; ok {
+		t.Fatalf("ChatGPT's seal reached DeepSeek beside its reasoning_text: %v", it)
+	}
+	if got := strings.Join(textParts(it), ""); got != "Checking the diff" {
+		t.Errorf("reasoning_text sent = %q, want the summary", got)
+	}
+	if got := kinds(input); got["custom_tool_call"] != 1 || got["custom_tool_call_output"] != 1 {
+		t.Errorf("the call or its answer was lost: %v", input)
 	}
 }
 

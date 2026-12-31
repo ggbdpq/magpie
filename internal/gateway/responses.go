@@ -1831,6 +1831,11 @@ func withItemText(raw json.RawMessage, required bool) (_ json.RawMessage, kind s
 	if decodeJSONView(raw, &m) != nil {
 		return nil, kind, false
 	}
+	// This upstream cannot read the seal. Once the reasoning goes as text,
+	// sending both only spends its context on the unreadable seal (#11264).
+	if it.Enc != "" {
+		delete(m, "encrypted_content")
+	}
 	m["content"], _ = json.Marshal([]map[string]string{{"type": "reasoning_text", "text": b.String()}})
 	nb, err := marshalJSON(m)
 	return nb, kind, err == nil

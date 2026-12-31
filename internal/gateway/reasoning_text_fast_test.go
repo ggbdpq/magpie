@@ -69,6 +69,9 @@ func withReasoningTextAsWas(body []byte, required bool) (_ []byte, placed bool) 
 		if decodeJSONView(raw, &m) != nil {
 			continue
 		}
+		if it.Enc != "" {
+			delete(m, "encrypted_content")
+		}
 		m["content"], _ = json.Marshal([]map[string]string{{"type": "reasoning_text", "text": b.String()}})
 		if nb, err := marshalJSON(m); err == nil {
 			items[i], changed = nb, true

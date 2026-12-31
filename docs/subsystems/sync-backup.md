@@ -663,7 +663,10 @@ sign-in, not a rebuild of a damaged file), and a change made on it is
 kept in the sync folder like a join's and said in the notice
 (`Notice.Followed`). The join rules still hold: an `unset` part on the
 server leaves this computer's, and own agent fields and agents only here
-stay. Following a server with no file yet is an error, nothing sent.
+stay. A sign-in only here is still an addition, not one both sides had:
+the merge isn't uploaded, so only accounts actually on the server enter
+the next merge's shared baseline (`TestFollowServerKeepsLocalSignIn`).
+Following a server with no file yet is an error, nothing sent.
 The Library page says so above its Instructions, MCP, Skills, Hooks,
 Subagents and Plugins tabs (and Memory while memory is synced), with a link
 to that setting (`followNote` in `plugins/library/client.js`,

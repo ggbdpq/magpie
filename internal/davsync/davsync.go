@@ -2624,7 +2624,13 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	st.SignIns = nil
 	st.SignInsStay, st.SignInsKept, st.Parked = nil, nil, parked
 	if c.SignIns {
-		st.SignIns = bothSides(shared, local.SignIns.Hashes())
+		onServer := shared
+		if c.FollowServer {
+			// The merge isn't uploaded here: a sign-in only local to it is
+			// still an addition, not one both sides had at the last sync.
+			onServer = remote.SignIns.Hashes()
+		}
+		st.SignIns = bothSides(onServer, local.SignIns.Hashes())
 		st.SignInsStay = slices.Clone(signInsStay)
 		st.SignInsKept = local.SignIns.Kept()
 	}

@@ -168,3 +168,107 @@ func TestFollowServerSendsNoSignIn(t *testing.T) {
 		t.Fatalf("b, following, sent its sign-in: %d puts", fake.puts-puts)
 	}
 }
+
+// A sign-in made only on a computer following the server isn't on the
+// server merely because it joined the local merge. Recording it as shared
+// would make the next sync take its absence there for a remote removal.
+func TestFollowServerKeepsLocalSignIn(t *testing.T) {
+	fake := &fakeDAV{files: map[string][]byte{}, etags: map[string]string{}, dirs: map[string]bool{"/dav": true}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	ctx := context.Background()
+	cfg := Config{URL: srv.URL + "/dav/", User: "me", Password: "pw", Passphrase: "correct horse", SignIns: true}
+	put := func(t *testing.T, key, raw string) {
+		t.Helper()
+		if err := plugin.EditAuth(func(m map[string]json.RawMessage) (bool, error) {
+			m[key] = json.RawMessage(raw)
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertBoth := func(t *testing.T, stage string) {
+		t.Helper()
+		auth, err := plugin.AuthEntries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, account := range map[string]string{"kiro": "a@x.com", "kiro#b": "b@x.com"} {
+			if got := plugin.AuthWho(auth[key]); got != account {
+				t.Fatalf("%s: %s is signed in as %q, want %q", stage, key, got, account)
+			}
+		}
+	}
+
+	main, b := newComputer(t), newComputer(t)
+	main.use(t)
+	put(t, "kiro", `{"type":"oauth","access":"kiro-a","refresh":"ar","expires":2000,"accountId":"a@x.com"}`)
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	b.use(t)
+	if err := Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetFollowServer(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	put(t, "kiro#b", `{"type":"oauth","access":"kiro-b","refresh":"br","expires":2000,"accountId":"b@x.com"}`)
+	puts := fake.puts
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fake.puts != puts {
+		t.Fatalf("first following sync wrote the server %d times", fake.puts-puts)
+	}
+	assertBoth(t, "first following sync")
+
+	// Make the server change so the next following sync reaches the
+	// sign-in merge instead of returning early for an unchanged file.
+	main.use(t)
+	put(t, "kiro", `{"type":"oauth","access":"kiro-a2","refresh":"ar2","expires":3000,"accountId":"a@x.com"}`)
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.use(t)
+	puts = fake.puts
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fake.puts != puts {
+		t.Fatalf("second following sync wrote the server %d times", fake.puts-puts)
+	}
+	assertBoth(t, "second following sync")
+
+	// Change the server once more so returning to two-way sync exercises
+	// its merge too: B is an addition, not something removed there.
+	main.use(t)
+	put(t, "kiro", `{"type":"oauth","access":"kiro-a3","refresh":"ar3","expires":4000,"accountId":"a@x.com"}`)
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.use(t)
+	if err := SetFollowServer(false); err != nil {
+		t.Fatal(err)
+	}
+	puts = fake.puts
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertBoth(t, "two-way sync after following")
+	if fake.puts != puts+1 {
+		t.Fatalf("two-way sync after following made %d puts, want 1", fake.puts-puts)
+	}
+	main.use(t)
+	if err := Now(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertBoth(t, "main after two-way sync")
+}

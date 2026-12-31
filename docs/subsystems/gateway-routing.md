@@ -6732,6 +6732,18 @@ rows are drawn by `visionpref.js` (`renderSpeech`).
 `TestSpeechModelsListed`, `TestSpeechPicksChecked`,
 `speech-pick.test.cjs`.
 
+Quick check's `voxtral-mini-tts-2603` speech request can't use OpenAI's
+`alloy`: after routing has selected the account, it reads that account's
+`GET /v1/audio/voices?limit=100`, passes over TTS-v3-only PVC voices, and
+uses a preset's API `slug` or another custom voice's account `id` as
+`voice_id`. A list failure, an unreadable list, or no compatible voice is
+the check's explicit failure; no synthesis is sent with a guessed voice.
+This substitution is only for Quick check (`CheckAgent`): an ordinary speech
+request keeps the caller's voice fields unchanged.
+`TestCheckVoxtralSpeechUsesAnAccountVoice`,
+`TestCheckVoxtralSpeechVoiceFailureIsExplicit`,
+`TestSpeechVoxtralChoiceIsNotReplaced`.
+
 Automatic takes DeepSeek's own two last (`autoAudio.last`,
 `provider.DeepSeekSpeech`, the same at another magpie), and only when there
 is no other model of the kind: they came after people had set up another

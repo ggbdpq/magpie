@@ -404,30 +404,44 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 		var res *http.Response // a streamed answer, not read yet
 		var natIn, natOut int
 		var live liveAnswer // res's audio in the client's shape
-		if st, ok := req.(streamedRetrieval); ok && st.streams() && nat == nil {
-			res, b, got, code, err = s.retrieveOpen(ctx, c.p, provider.Chat, base+path, ctype, "", out)
-		} else if nat != nil && nat.live != nil {
-			res, b, got, code, err = s.retrieveOpenSigned(ctx, c.p, nat.proto, nat.url, ctype, cmp.Or(nat.accept, "application/json"), out, nat.sign)
-			if res != nil {
-				if live, got, err = nat.live(res); err != nil {
-					res.Body.Close()
-					res, code, err = nil, 502, fmt.Errorf("%s: %v", provider.HostOf(nat.url), err)
-				}
-			}
-		} else if nat != nil {
-			// whole, then put in the client's shape
-			if nat.exchange != nil {
-				b, code, err = nat.exchange(s.metered(c.p.Via(ctx), c.p, ""), &http.Client{Transport: s.client.Transport, CheckRedirect: provider.KeepsCredentials})
-			} else {
-				b, got, code, err = s.retrieveSigned(ctx, c.p, nat.proto, nat.url, ctype, cmp.Or(nat.accept, "application/json"), out, nat.sign)
-			}
+		if sp, ok := req.(*speechRequest); ok && sp.check && own == voxtralTTS2603 {
+			var voice string
+			voice, code, err = s.voxtralCheckVoice(ctx, c.p, base)
 			if err == nil {
-				if b, got, natIn, natOut, err = nat.answer(ctx, b); err != nil {
-					code, err = 502, fmt.Errorf("%s: %v", provider.HostOf(nat.url), err)
+				delete(sp.req, "voice")
+				sp.req["voice_id"], _ = json.Marshal(voice)
+				out, ctype, err = sp.forModel(own)
+				if err != nil {
+					code = http.StatusBadRequest
 				}
 			}
-		} else {
-			b, got, code, err = s.retrieveAs(ctx, c.p, provider.Chat, base+path, ctype, out)
+		}
+		if err == nil {
+			if st, ok := req.(streamedRetrieval); ok && st.streams() && nat == nil {
+				res, b, got, code, err = s.retrieveOpen(ctx, c.p, provider.Chat, base+path, ctype, "", out)
+			} else if nat != nil && nat.live != nil {
+				res, b, got, code, err = s.retrieveOpenSigned(ctx, c.p, nat.proto, nat.url, ctype, cmp.Or(nat.accept, "application/json"), out, nat.sign)
+				if res != nil {
+					if live, got, err = nat.live(res); err != nil {
+						res.Body.Close()
+						res, code, err = nil, 502, fmt.Errorf("%s: %v", provider.HostOf(nat.url), err)
+					}
+				}
+			} else if nat != nil {
+				// whole, then put in the client's shape
+				if nat.exchange != nil {
+					b, code, err = nat.exchange(s.metered(c.p.Via(ctx), c.p, ""), &http.Client{Transport: s.client.Transport, CheckRedirect: provider.KeepsCredentials})
+				} else {
+					b, got, code, err = s.retrieveSigned(ctx, c.p, nat.proto, nat.url, ctype, cmp.Or(nat.accept, "application/json"), out, nat.sign)
+				}
+				if err == nil {
+					if b, got, natIn, natOut, err = nat.answer(ctx, b); err != nil {
+						code, err = 502, fmt.Errorf("%s: %v", provider.HostOf(nat.url), err)
+					}
+				}
+			} else {
+				b, got, code, err = s.retrieveAs(ctx, c.p, provider.Chat, base+path, ctype, out)
+			}
 		}
 		if res == nil {
 			cancel()

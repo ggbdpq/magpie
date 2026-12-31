@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -48,7 +49,7 @@ func (s *Server) speak(w http.ResponseWriter, r *http.Request) {
 		}
 		asked = pick.ref
 	}
-	for s.serveRetrieval(w, r, "/audio/speech", "speech", start, asked, &speechRequest{req: maps.Clone(req), pick: pick}) {
+	for s.serveRetrieval(w, r, "/audio/speech", "speech", start, asked, &speechRequest{req: maps.Clone(req), pick: pick, check: agentOf(r) == CheckAgent}) {
 		if takesInstructions(asked) && !takesInstructions(pick.ref) {
 			delete(req, "instructions")
 		}
@@ -66,11 +67,54 @@ func takesInstructions(model string) bool {
 // speechRequest is a text-to-speech body: a JSON object, its text fields
 // the only ones masked.
 type speechRequest struct {
-	req  map[string]json.RawMessage
-	pick *audioChoice // Settings' choice of the model, nil when req named it
+	req   map[string]json.RawMessage
+	pick  *audioChoice // Settings' choice of the model, nil when req named it
+	check bool         // Quick check's own request, not an agent's speech
 }
 
 func (sp *speechRequest) chosen() *audioChoice { return sp.pick }
+
+const voxtralTTS2603 = "voxtral-mini-tts-2603"
+
+// voxtralCheckVoice finds a voice the selected account can use with Voxtral
+// TTS 26.03. Presets are asked by their API slug, custom voices by their id;
+// PVC voices are TTS v3's alone. Unknown voice types are never guessed.
+func (s *Server) voxtralCheckVoice(ctx context.Context, p provider.Provider, base string) (string, int, error) {
+	b, code, err := s.sendAs(ctx, p, http.MethodGet, base+"/audio/voices?limit=100", "", nil, true)
+	if err != nil {
+		return "", code, err
+	}
+	var list struct {
+		Items *[]struct {
+			ID   string `json:"id"`
+			Slug string `json:"slug"`
+			Kind string `json:"kind"`
+			Type string `json:"type"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		return "", http.StatusBadGateway, fmt.Errorf("%s's voice list couldn't be read: %v", p.Name, err)
+	}
+	if list.Items == nil {
+		return "", http.StatusBadGateway, fmt.Errorf("%s's voice list has no items", p.Name)
+	}
+	for _, voice := range *list.Items {
+		if voice.Kind == "pvc" {
+			continue
+		}
+		var id string
+		switch voice.Type {
+		case "preset":
+			id = voice.Slug
+		case "custom":
+			id = voice.ID
+		}
+		if id != "" {
+			return id, 0, nil
+		}
+	}
+	return "", http.StatusBadRequest, fmt.Errorf("%s has no voice compatible with %s", p.Name, voxtralTTS2603)
+}
 
 // spoken are the fields of a speech request that carry the user's text:
 // what is read aloud, and OpenAI's instructions for how. Nothing else is

@@ -57,6 +57,137 @@ func TestCheckSpeechSaysAWord(t *testing.T) {
 	}
 }
 
+// voxtralCheckFake is Mistral's voice list and speech APIs with synthetic
+// account data. The speech call accepts every voice so the test itself has to
+// prove which one Quick check chose.
+type voxtralCheckFake struct {
+	list    string
+	status  int
+	queries []string
+	auth    []string
+	speech  [][]byte
+}
+
+func (v *voxtralCheckFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	v.auth = append(v.auth, r.Header.Get("Authorization"))
+	switch r.URL.Path {
+	case "/v1/audio/voices":
+		v.queries = append(v.queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		if v.status != 0 {
+			w.WriteHeader(v.status)
+		}
+		io.WriteString(w, v.list)
+	case "/v1/audio/speech":
+		body, _ := io.ReadAll(r.Body)
+		v.speech = append(v.speech, body)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"audio_data":"UklGRg=="}`)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func voxtralCheckUp(t *testing.T, list string, status int) (*Server, *voxtralCheckFake) {
+	t.Helper()
+	fresh(t)
+	v := &voxtralCheckFake{list: list, status: status}
+	up := httptest.NewServer(v)
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "mistral", Name: "Mistral", Chat: up.URL + "/v1", Key: "key", Models: []string{"voxtral-mini-tts-2603"}}); err != nil {
+		t.Fatal(err)
+	}
+	return New(), v
+}
+
+func TestCheckVoxtralSpeechUsesAnAccountVoice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		list string
+		want string
+	}{
+		{
+			name: "preset slug after a TTS 3 PVC",
+			list: `{"items":[{"id":"pvc-database-id","name":"PVC","slug":"pvc_only","kind":"pvc","type":"custom","created_at":"2026-01-01","user_id":"synthetic"},{"id":"preset-database-id","name":"Paul","slug":"en_paul_neutral","type":"preset","created_at":"2026-01-01","user_id":null}],"total":2,"page":1,"page_size":100,"total_pages":1}`,
+			want: "en_paul_neutral",
+		},
+		{
+			name: "instant clone account id",
+			list: `{"items":[{"id":"ivc-account-id","name":"Clone","slug":null,"kind":"ivc","type":"custom","created_at":"2026-01-01","user_id":"synthetic"}],"total":1,"page":1,"page_size":100,"total_pages":1}`,
+			want: "ivc-account-id",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, v := voxtralCheckUp(t, tc.list, 0)
+			c := s.CheckPipeline(context.Background(), PipelineSpeech)
+			if !c.OK || c.Model != "mistral/voxtral-mini-tts-2603" || c.Status != 200 {
+				t.Fatalf("%+v", c)
+			}
+			if len(v.queries) != 1 || v.queries[0] != "limit=100" {
+				t.Fatalf("voice queries = %v, want one with the API's maximum limit", v.queries)
+			}
+			if len(v.speech) != 1 {
+				t.Fatalf("speech calls = %d, want 1", len(v.speech))
+			}
+			var sent map[string]any
+			if err := json.Unmarshal(v.speech[0], &sent); err != nil {
+				t.Fatal(err)
+			}
+			if sent["model"] != "voxtral-mini-tts-2603" || sent["input"] != "Hi." || sent["voice_id"] != tc.want {
+				t.Fatalf("vendor was sent %v, want voice_id %q", sent, tc.want)
+			}
+			if _, ok := sent["voice"]; ok {
+				t.Fatalf("OpenAI voice was sent beside Voxtral's voice_id: %v", sent)
+			}
+			for _, got := range v.auth {
+				if got != "Bearer key" {
+					t.Errorf("Authorization = %q, want the selected account's key", got)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckVoxtralSpeechVoiceFailureIsExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		list       string
+		status     int
+		wantStatus int
+		wantError  string
+	}{
+		{name: "voice list refused", list: `{"error":{"messsage":"voice listing denied"}}`, status: 401, wantStatus: 401, wantError: "voice listing denied"},
+		{name: "voice list unreadable", list: `{`, wantStatus: 502, wantError: "voice list"},
+		{name: "no compatible voice", list: `{"items":[{"id":"pvc-database-id","name":"PVC","slug":"pvc_only","kind":"pvc","type":"custom","created_at":"2026-01-01","user_id":"synthetic"}],"total":1,"page":1,"page_size":100,"total_pages":1}`, wantStatus: 400, wantError: "no voice compatible with voxtral-mini-tts-2603"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, v := voxtralCheckUp(t, tc.list, tc.status)
+			c := s.CheckPipeline(context.Background(), PipelineSpeech)
+			if c.OK || c.Unset || c.Status != tc.wantStatus || !strings.Contains(c.Error, tc.wantError) {
+				t.Fatalf("%+v, want status %d and error containing %q", c, tc.wantStatus, tc.wantError)
+			}
+			if len(v.speech) != 0 {
+				t.Fatalf("synthesis was attempted with a guessed voice: %s", v.speech)
+			}
+		})
+	}
+}
+
+func TestSpeechVoxtralChoiceIsNotReplaced(t *testing.T) {
+	s, v := voxtralCheckUp(t, `{"error":{"message":"must not be listed"}}`, 500)
+	code, _, _ := postSpeech(t, s, "/v1/audio/speech", `{"model":"mistral/voxtral-mini-tts-2603","input":"Hi.","voice_id":"chosen-by-user"}`)
+	if code != 200 || len(v.queries) != 0 || len(v.speech) != 1 {
+		t.Fatalf("code %d, voice queries %v, speech calls %d", code, v.queries, len(v.speech))
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(v.speech[0], &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent["voice_id"] != "chosen-by-user" || sent["model"] != "voxtral-mini-tts-2603" {
+		t.Fatalf("normal speech request was changed: %v", sent)
+	}
+}
+
 // The vendor's refusal comes back in its own words.
 func TestCheckSpeechSaysTheVendorsError(t *testing.T) {
 	fresh(t)

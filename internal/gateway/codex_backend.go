@@ -4710,13 +4710,40 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 		// nothing in it as "Unknown error" (outrageous_piglet on Discord);
 		// the vendor's code, param and Retry-After go with it
 		who, msg := compactFailure(body, rec)
-		s.compactFails.failed(key, rec.status, msg)
 		for k, vs := range rec.header {
 			if k != "Content-Length" && k != "Content-Type" {
 				w.Header()[k] = vs
 			}
 		}
-		writeVendorError(w, provider.Responses, rec.status, compactFailed(who, rec.status, msg), rec.body.Bytes())
+		failure := compactFailed(who, rec.status, msg)
+		// #7996: an exhausted agy-cli pool holds the model, not this
+		// conversation. Even a reset within farWait ends Codex's turn.
+		// A bare "Antigravity rate limited" also rests the pool but
+		// doesn't say the quota is gone.
+		if rec.status == http.StatusTooManyRequests && strings.HasPrefix(model, "agy-cli/") &&
+			strings.Contains(strings.ToLower(msg), "quota reached") && antigravityPoolQuota.Match(wordsOf(rec.body.Bytes())) {
+			now := time.Now()
+			wait := retryAfterSaid(rec.header, now)
+			if wait <= 0 {
+				wait = resetsAfter(rec.body.Bytes())
+			}
+			w.Header().Del("Retry-After")
+			w.Header().Del("Retry-After-Ms")
+			if wait <= 0 {
+				w.Header().Set("X-Should-Retry", "false")
+				writeErrorAs(w, provider.Responses, rec.status, "usage_limit_reached", failure, "insufficient_quota", nil)
+				return
+			}
+			// Use the same Codex fields and notice as a far reset.
+			out := &recorder{header: w.Header()}
+			writeVendorError(out, provider.Responses, rec.status, failure, rec.body.Bytes())
+			b := endTurnSaid(provider.Responses, w.Header(), out.body.Bytes(), wait, now)
+			w.WriteHeader(rec.status)
+			_, _ = w.Write(b)
+			return
+		}
+		s.compactFails.failed(key, rec.status, msg)
+		writeVendorError(w, provider.Responses, rec.status, failure, rec.body.Bytes())
 		return
 	}
 	if err == nil && local == "" && res.Status == "incomplete" {

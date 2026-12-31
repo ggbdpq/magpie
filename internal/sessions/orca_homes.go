@@ -82,6 +82,25 @@ func orcaClaudeDirs() []string {
 	return out
 }
 
+// orcaDevinDirs are the Devin CLI data folders of Orca's managed accounts,
+// those with either session store. Orca (managed-data-accounts/service.ts,
+// read at d6f32093) runs Devin with XDG_DATA_HOME set to the account's data
+// folder, so Devin keeps its own <data>/devin/cli below it.
+func orcaDevinDirs() []string {
+	data := orcaUserData()
+	if data == "" {
+		return nil
+	}
+	dirs, _ := filepath.Glob(filepath.Join(data, "managed-data-accounts", "devin", "*", "data", "devin", "cli"))
+	var out []string
+	for _, d := range dirs {
+		if fileExists(filepath.Join(d, "sessions.db")) || dirOK(filepath.Join(d, "sessions")) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // orcaOwnFolder is whether the folder sub of Orca's home dir is not one of
 // the user's homes' own (theirs), so is read as Orca's: one that is there
 // and is no link to theirs.

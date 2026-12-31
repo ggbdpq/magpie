@@ -89,6 +89,72 @@ func TestDevinCalls(t *testing.T) {
 	}
 }
 
+// devinOrcaSetup adds a second, account-isolated database where Orca runs
+// Devin with XDG_DATA_HOME=<userData>/managed-data-accounts/devin/<account>/data.
+// Its session and request are distinct from the user's own database.
+func devinOrcaSetup(t *testing.T) {
+	t.Helper()
+	devinSetup(t)
+	cli := filepath.Join(orcaUserData(), "managed-data-accounts", "devin", "2d7df8dd-9a2b-4b1f-a6b2-bd47de1e529a", "data", "devin", "cli")
+	if err := os.MkdirAll(cli, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	q, err := os.ReadFile("testdata/devin/cli/sessions.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(cli, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(string(q)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		DELETE FROM message_nodes WHERE session_id != 'plucky-switch';
+		DELETE FROM sessions WHERE id != 'plucky-switch';
+		UPDATE sessions SET id = 'orca-plucky-switch' WHERE id = 'plucky-switch';
+		UPDATE message_nodes SET session_id = 'orca-plucky-switch' WHERE session_id = 'plucky-switch';
+		UPDATE message_nodes SET chat_message = json_set(chat_message, '$.metadata.request_id', 'orca-request')
+		WHERE session_id = 'orca-plucky-switch' AND json_extract(chat_message, '$.role') = 'assistant';
+	`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Orca's managed Devin accounts are additional stores, not a replacement
+// for the user's own: both their usage and their sessions are visible, and
+// the existing request and message de-duplication still applies.
+func TestDevinOrcaManagedAccount(t *testing.T) {
+	devinOrcaSetup(t)
+	cs := devinCalls(t)
+	c, ok := cs["devin:orca-request"]
+	if !ok || c.Session != "orca-plucky-switch" || c.Tokens != (Tokens{Input: 2143, Output: 44, CacheRead: 10112}) {
+		t.Fatalf("Orca's managed call: %+v, present %v (of %d)", c, ok, len(cs))
+	}
+	if _, ok := cs["devin:d07541eb-60f2-46b4-97b4-eb53c04f19a8"]; !ok || len(cs) != 8 {
+		t.Fatalf("the user's own calls remain, %d calls in all: %+v", len(cs), cs)
+	}
+
+	Reset()
+	ss := List(0)
+	if n := count(ss, "devin"); n != 5 {
+		t.Fatalf("want the user's four and Orca's one Devin session, got %d", n)
+	}
+	s := find(t, ss, "devin", "orca-plucky-switch")
+	if s.Title != "Reply with just the word hi" || s.Cwd != "/work/proj" || !s.Transcript {
+		t.Fatalf("Orca's managed session: %+v", s)
+	}
+	tr, err := TranscriptOf(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Parts) != 2 || tr.Parts[0].Text != "Reply with just the word hi" || tr.Parts[1].Text != "hi" {
+		t.Fatalf("Orca's managed transcript: %+v", tr.Parts)
+	}
+}
+
 // A session in both stores is one source, and a source counts each
 // request once, so a reader of one source at a time (the Requests page)
 // counts a call once too.

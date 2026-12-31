@@ -1209,9 +1209,12 @@ found nothing it said; [`devin.go`](../../internal/sessions/devin.go)) are
 the sessions its calls are read from (`devinCallFiles`,
 [`calls_devin.go`](../../internal/sessions/calls_devin.go)): a row of
 `<data>/devin/cli/sessions.db` as `sessions.db#<id>`, or a folder store's
-`sessions/<id>/log.jsonl` with `meta.json` beside it, a session in both
-listed once from the one written last. Either is parsed whole. The title
-column (or `meta.json`'s) is its name, the first message with
+`sessions/<id>/log.jsonl` with `meta.json` beside it. Orca's managed Devin
+accounts are additional stores in `<userData>/managed-data-accounts/devin/
+<account>/data/devin/cli` (`orcaDevinDirs`), beside the user's own. A session
+in both kinds of store is listed once from the one written last. Either is
+parsed whole. The title column (or `meta.json`'s) is its name, the first
+message with
 `is_user_input` its prompt title, `working_directory` its folder. Devin
 writes a prompt again each time it builds its context
 (`compact/prior_node_ids`) and each reply twice, so a message is read once by
@@ -1223,7 +1226,7 @@ of message, so what a tool answered and a compaction's summary are not
 read. `linesFile` is false for Devin, since a database row is no file to
 prefilter; the said index reads a changed session whole. No resume command
 or delete. Tests: `TestDevinSessions`, `TestDevinTranscript`,
-`TestDevinSearch`.
+`TestDevinSearch`, `TestDevinOrcaManagedAccount`.
 
 MiniMax Code's sessions (zyh6036 on X: with MiniMax Code Desktop
 connected, neither the agent nor its sessions showed;

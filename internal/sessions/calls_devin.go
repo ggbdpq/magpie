@@ -51,7 +51,7 @@ func DevinCLIDirs() []string {
 	if len(out) == 0 || out[0] != d {
 		out = append(out, d)
 	}
-	return out
+	return append(out, orcaDevinDirs()...)
 }
 
 // devinCallList is the last listing of each sessions.db, kept while the

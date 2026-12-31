@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -278,6 +279,17 @@ func (p *windowsForegroundProcess) close() {
 // closing the last handle ends that job alone, not another app or service.
 type launcherJob struct{ handle windows.Handle }
 
+type jobObjectBasicAccountingInformation struct {
+	totalUserTime             int64
+	totalKernelTime           int64
+	thisPeriodTotalUserTime   int64
+	thisPeriodTotalKernelTime int64
+	totalPageFaultCount       uint32
+	totalProcesses            uint32
+	activeProcesses           uint32
+	totalTerminatedProcesses  uint32
+}
+
 func newLauncherJob() (foregroundTree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -305,6 +317,20 @@ func (j *launcherJob) assign(handle uintptr) error {
 		return fmt.Errorf("assigning the foreground app to its job: %w", err)
 	}
 	return nil
+}
+
+// Serve starts its update before the old app exits, so wait for that replacement too.
+func (j *launcherJob) wait() error {
+	for {
+		var info jobObjectBasicAccountingInformation
+		if err := windows.QueryInformationJobObject(j.handle, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+			return os.NewSyscallError("QueryInformationJobObject", err)
+		}
+		if info.activeProcesses == 0 {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (j *launcherJob) close() error {

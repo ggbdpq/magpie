@@ -34,8 +34,10 @@ func (p *fakeForegroundProcess) wait() (int, error) {
 
 type fakeForegroundTree struct {
 	assignErr error
+	waitErr   error
 	events    *[]string
 	assigned  []uintptr
+	empty     bool
 	closed    bool
 }
 
@@ -43,6 +45,11 @@ func (j *fakeForegroundTree) assign(handle uintptr) error {
 	*j.events = append(*j.events, "assign")
 	j.assigned = append(j.assigned, handle)
 	return j.assignErr
+}
+func (j *fakeForegroundTree) wait() error {
+	*j.events = append(*j.events, "tree wait")
+	j.empty = true
+	return j.waitErr
 }
 func (j *fakeForegroundTree) close() error {
 	*j.events = append(*j.events, "close")
@@ -69,7 +76,7 @@ func TestForegroundOwnsOnlyItsProcessTree(t *testing.T) {
 	if err != nil || code != 17 {
 		t.Fatalf("runForeground = %d, %v, want the app's exit code 17", code, err)
 	}
-	if want := []string{"suspended start", "job", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
+	if want := []string{"suspended start", "job", "assign", "resume", "wait", "tree wait", "close"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 	if !reflect.DeepEqual(job.assigned, []uintptr{4242}) {
@@ -80,6 +87,22 @@ func TestForegroundOwnsOnlyItsProcessTree(t *testing.T) {
 	}
 	if len(unrelated.assigned) != 0 || unrelated.closed {
 		t.Fatal("an unrelated service's process-tree owner was touched")
+	}
+}
+
+func TestForegroundUpdateChainOutlivesOldRoot(t *testing.T) {
+	var events []string
+	p := &fakeForegroundProcess{handleValue: 4242, events: &events}
+	job := &fakeForegroundTree{events: &events}
+	_, err := runForeground(startFake(p), func() (foregroundTree, error) { return job, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !job.empty {
+		t.Fatal("the old app's exit closed its job while an update replacement was still running")
+	}
+	if want := []string{"suspended start", "assign", "resume", "wait", "tree wait", "close"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 }
 
@@ -171,7 +194,7 @@ func TestForegroundShortCommandExitSurvivesOwnershipSetup(t *testing.T) {
 	if !p.exited {
 		t.Fatal("the short command was never resumed and allowed to exit")
 	}
-	if want := []string{"suspended start", "job", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
+	if want := []string{"suspended start", "job", "assign", "resume", "wait", "tree wait", "close"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 }
@@ -186,6 +209,20 @@ func TestForegroundWaitFailureStillClosesOwner(t *testing.T) {
 		t.Fatalf("wait error = %v, want %v", err, waitErr)
 	}
 	if want := []string{"suspended start", "assign", "resume", "wait", "close"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("lifetime events = %q, want %q", events, want)
+	}
+}
+
+func TestForegroundTreeWaitFailureStillClosesOwner(t *testing.T) {
+	var events []string
+	waitErr := errors.New("tree wait failed")
+	p := &fakeForegroundProcess{handleValue: 42, events: &events}
+	job := &fakeForegroundTree{waitErr: waitErr, events: &events}
+	_, err := runForeground(startFake(p), func() (foregroundTree, error) { return job, nil })
+	if !errors.Is(err, waitErr) {
+		t.Fatalf("tree wait error = %v, want %v", err, waitErr)
+	}
+	if want := []string{"suspended start", "assign", "resume", "wait", "tree wait", "close"}; !reflect.DeepEqual(events, want) {
 		t.Fatalf("lifetime events = %q, want %q", events, want)
 	}
 }

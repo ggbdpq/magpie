@@ -15,11 +15,12 @@ type foregroundProcess interface {
 // launcher invocation.
 type foregroundTree interface {
 	assign(handle uintptr) error
+	wait() error
 	close() error
 }
 
-// runForeground starts and waits for the app, returning its exit code. Its
-// process-tree owner is held until then, and is closed on every later path.
+// runForeground starts the app and returns its exit code after its whole tree,
+// including an update started before the old app exits, has ended.
 func runForeground(start func() (foregroundProcess, error), newTree func() (foregroundTree, error)) (int, error) {
 	p, err := start()
 	if err != nil {
@@ -46,5 +47,12 @@ func runForeground(start func() (foregroundProcess, error), newTree func() (fore
 		_, _ = p.wait()
 		return 0, fmt.Errorf("resuming the foreground app: %w", err)
 	}
-	return p.wait()
+	code, err := p.wait()
+	if err != nil {
+		return 0, err
+	}
+	if err := job.wait(); err != nil {
+		return 0, fmt.Errorf("waiting for the foreground app's process tree: %w", err)
+	}
+	return code, nil
 }

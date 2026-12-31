@@ -3368,7 +3368,9 @@ var antigravityPoolQuota = lazyre.New(`(?i)\b(?:individual|third-party) quota re
 // The retired built-in's readings told the pools apart (Pooled); agy-cli's
 // windows are display only (aside), so routing has no reading to narrow
 // the rest by, and the refusal's own words are what tell it. Only a
-// Google sign-in's (googleSignIn): another vendor's "individual quota
+// Google sign-in's (googleSignIn), and the antigravity-bridge plugin's,
+// which relays the same pools in Antigravity's bare words, without
+// agy-cli's framing (#7972): another vendor's "individual quota
 // reached" says nothing of pools, and rests what it always did.
 //
 // A relay that serves an agy-cli account behind a key (an OpenAI-compatible
@@ -3386,7 +3388,7 @@ func antigravityPoolSpent(c *candidate, why string, body []byte) bool {
 		return false
 	}
 	words := wordsOf(body)
-	if googleSignIn(c.p) {
+	if googleSignIn(c.p) || c.p.PluginProvider() == "antigravity-bridge" {
 		return antigravityPoolQuota.Match(words)
 	}
 	return agyBridgeQuota.Match(words)

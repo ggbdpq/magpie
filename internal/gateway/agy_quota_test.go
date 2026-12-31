@@ -244,17 +244,43 @@ func TestAgyThirdPartyQuotaRestsTheModelUntilItsReset(t *testing.T) {
 // notice's reset, is not asked again before it, and the account's other
 // model is asked and answers.
 func TestAgyThirdPartyQuotaThroughThePlugin(t *testing.T) {
+	thirdPartyQuotaThroughThePlugin(t, "agy-cli", "agy bridge: Antigravity quota reached: "+agyThirdPartyNotice, false)
+}
+
+// adminwdsj (#7972, magpie 0.1.4823, @magpie-community/opencode-antigravity-bridge
+// 0.9.3): the bridge plugin passes the same refusal on in Antigravity's bare
+// words, with none of agy-cli's "agy bridge:" framing, so the Claude pool's
+// notice rested the whole account, and Gemini on it, its quota left, was
+// answered the kept 429 without the plugin being asked. The bridge relays
+// the same pools for the same account, so it rests the model as agy-cli's does.
+func TestAntigravityBridgeThirdPartyQuotaThroughThePlugin(t *testing.T) {
+	thirdPartyQuotaThroughThePlugin(t, "antigravity-bridge", antigravityBridgeThirdParty, false)
+}
+
+// A rate_limit_error in a 200 stream gives the same reset as a 429.
+func TestAntigravityBridgeThirdPartyQuotaInStream(t *testing.T) {
+	thirdPartyQuotaThroughThePlugin(t, "antigravity-bridge", antigravityBridgeThirdParty, true)
+}
+
+func thirdPartyQuotaThroughThePlugin(t *testing.T, plugin, said string, stream bool) {
+	t.Helper()
 	var mu sync.Mutex
 	var claude, other int
 	t.Setenv("FAKE_NO_FREE", "1")
-	pid := besideFake(t, "agy-cli", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	pid := besideFake(t, plugin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		mu.Lock()
 		defer mu.Unlock()
 		if strings.HasSuffix(r.URL.Path, "/messages") {
 			claude++
+			body := `{"type":"error","error":{"type":"rate_limit_error","message":"` + said + `"}}`
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, sse("event: error\ndata: "+body))
+				return
+			}
 			w.WriteHeader(http.StatusTooManyRequests)
-			io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"agy bridge: Antigravity quota reached: `+agyThirdPartyNotice+`"}}`)
+			io.WriteString(w, body)
 			return
 		}
 		other++
@@ -286,6 +312,56 @@ func TestAgyThirdPartyQuotaThroughThePlugin(t *testing.T) {
 	}
 	if claude != 1 || other != 1 {
 		t.Fatalf("the vendor was asked for Claude %d times and the other model %d, want once each", claude, other)
+	}
+}
+
+// The bridge plugin's refusal, as its vendor words it: Antigravity's notice
+// behind the status Google's API gave it, with no framing of the plugin's own.
+const antigravityBridgeThirdParty = "RESOURCE_EXHAUSTED (code 429): " + agyThirdPartyNotice
+
+// The bridge plugin's Claude refusal in Antigravity's bare words rests the
+// model until the notice's reset, and the account's Gemini model isn't rested
+// with it. Scoped to the bridge: the same words from another plugin rest the
+// account, and so does the bridge's refusal of the whole account's AI
+// credits, or a quota refusal that tells no pool.
+func TestAntigravityBridgeQuotaRestsTheModelNotTheAccount(t *testing.T) {
+	fresh(t)
+	acct := func(model string) candidate {
+		return candidate{p: provider.PluginForTest("antigravity-bridge", "antigravity-bridge"), model: model, rest: "antigravity-bridge"}
+	}
+	opus, gemini := acct("claude-opus-4-6"), acct("gemini-3-pro")
+	r := (&Server{}).restAfter(&opus, http.StatusTooManyRequests, http.Header{}, []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"`+antigravityBridgeThirdParty+`"}}`))
+	if r.Why != failQuota || r.By != "resets" || r.Key != opus.restID() || r.Model != opus.model {
+		t.Fatalf("the bridge's Claude refusal rested %+v, want the model %s until its reset", r, opus.restID())
+	}
+	if d := time.Until(r.Until); d < agyThirdPartyReset-time.Minute || d > agyThirdPartyReset {
+		t.Fatalf("the model rests %v, not the %v the notice says", d, agyThirdPartyReset)
+	}
+	if _, _, held := timedHeld([]candidate{opus}); !held {
+		t.Fatal("Claude, refused until its reset, is asked again")
+	}
+	if r, ok := restingOf(gemini); ok {
+		t.Fatalf("Gemini rests with Claude's pool: %+v", r)
+	}
+	if _, _, held := timedHeld([]candidate{gemini}); held {
+		t.Fatal("Gemini is answered Claude's 429 from the rest")
+	}
+	for _, c := range []struct {
+		plugin, model, said string
+	}{
+		// another plugin's same words tell no pool
+		{"other", "claude-opus-4-6", antigravityBridgeThirdParty},
+		{"other", "claude-opus-4-6", agyThirdPartyNotice},
+		// the one refusal of the whole account
+		{"antigravity-bridge", "claude-opus-4-6", "RESOURCE_EXHAUSTED (code 429): Antigravity AI credits balance is too low to continue: Your AI credits balance is too low to continue."},
+		// a quota refusal that says no pool
+		{"antigravity-bridge", "claude-opus-4-6", "Quota exceeded for this API key. Resets in 1h."},
+	} {
+		fresh(t)
+		other := candidate{p: provider.PluginForTest(c.plugin, c.plugin), model: c.model, rest: c.plugin}
+		if r := (&Server{}).restAfter(&other, http.StatusTooManyRequests, http.Header{}, []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"`+c.said+`}}`)); r.Key != other.restKey() {
+			t.Fatalf("%s %q rested %+v, want the account %s", c.plugin, c.said, r, other.restKey())
+		}
 	}
 }
 

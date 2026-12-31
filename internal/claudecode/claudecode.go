@@ -451,9 +451,15 @@ func downloading(dir string) bool {
 
 // download fetches r to to, once more over HTTP/1.1 when the connection
 // broke off (netproxy.AgainOverHTTP1): a proxy that cuts HTTP/2 streams
-// part way carries HTTP/1.1 whole.
+// part way carries HTTP/1.1 whole. The second try goes on from the bytes
+// this download wrote; a file already at to isn't a prefix of this download.
 func download(ctx context.Context, r Release, to string, progress func(int64)) error {
-	return netproxy.AgainOverHTTP1(ctx, func(ctx context.Context) error { return downloadOnce(ctx, r, to, progress) })
+	var have int64
+	return netproxy.AgainOverHTTP1(ctx, func(ctx context.Context) error {
+		var err error
+		have, err = downloadOnce(ctx, r, to, progress, have)
+		return err
+	})
 }
 
 // downloadStall is how long a download waits for its next byte. There is
@@ -461,47 +467,114 @@ func download(ctx context.Context, r Release, to string, progress func(int64)) e
 // build (#5572). A var for tests.
 var downloadStall = 60 * time.Second
 
-func downloadOnce(ctx context.Context, r Release, to string, progress func(int64)) (err error) {
+// downloadOnce writes r from byte have on and returns how many bytes of it
+// are now at to. Only download passes a have it got from an earlier try.
+func downloadOnce(ctx context.Context, r Release, to string, progress func(int64), have int64) (done int64, err error) {
 	ctx, w := stall.Start(ctx, downloadStall)
 	defer w.Stop()
 	defer func() { err = w.Err(err) }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
-	if err != nil {
-		return err
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
+	done = have
+	var res *http.Response
+	for restarted := false; ; restarted = true {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
+		if err != nil {
+			return done, err
+		}
+		if have > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+		}
+		res, err = http.DefaultClient.Do(req)
+		if err != nil {
+			return done, err
+		}
+		if have > 0 && !restarted && (res.StatusCode == http.StatusRequestedRangeNotSatisfiable || res.StatusCode == http.StatusPartialContent && !wholeContentRange(res, have, r.Size)) {
+			// The host doesn't have the rest of this prefix, or its 206
+			// doesn't say it starts where asked. Never append that answer:
+			// close it and ask for the whole build once.
+			res.Body.Close()
+			have, done = 0, 0
+			continue
+		}
+		break
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", r.URL, res.Status)
-	}
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
-		return err
+	flags := os.O_CREATE | os.O_TRUNC | os.O_WRONLY
+	switch {
+	case res.StatusCode == http.StatusPartialContent && have > 0 && wholeContentRange(res, have, r.Size):
+		flags = os.O_APPEND | os.O_WRONLY
+	case res.StatusCode == http.StatusOK:
+		// Range ignored: the whole build writes over what the last try had.
+		have, done = 0, 0
+	default:
+		return done, fmt.Errorf("%s: %s", r.URL, res.Status)
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, h, progressWriter(progress)), io.LimitReader(w.Reader(res.Body), r.Size+1))
+	if have > 0 {
+		// The checksum covers the bytes of the first try too. Read exactly
+		// that prefix before appending; a changed or short file is unknown,
+		// not a prefix this download can trust.
+		prefix, err := os.Open(to)
+		if err != nil {
+			return done, err
+		}
+		st, err := prefix.Stat()
+		if err == nil && (!st.Mode().IsRegular() || st.Size() != have) {
+			err = fmt.Errorf("the partial download is %d bytes, not the %d this download wrote", st.Size(), have)
+		}
+		if err == nil {
+			_, err = io.CopyN(h, prefix, have)
+		}
+		if cerr := prefix.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return done, err
+		}
+	}
+	out, err := os.OpenFile(to, flags, 0o755)
+	if err != nil {
+		return done, err
+	}
+	n, err := io.Copy(io.MultiWriter(out, h, progressWriter(progress, have)), io.LimitReader(w.Reader(res.Body), r.Size-have+1))
+	done = have + n
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return err
+		return done, err
 	}
-	if n != r.Size {
-		return fmt.Errorf("the download is %d bytes, the manifest says %d", n, r.Size)
+	if done != r.Size {
+		return done, fmt.Errorf("the download is %d bytes, the manifest says %d", done, r.Size)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != r.Checksum {
-		return errors.New("the download's SHA-256 doesn't match the one in Anthropic's manifest")
+		return done, errors.New("the download's SHA-256 doesn't match the one in Anthropic's manifest")
 	}
-	return nil
+	return done, nil
+}
+
+// wholeContentRange is whether a 206 answers bytes=from- with the rest of a
+// size-byte file. Anything else can't be appended to the prefix.
+func wholeContentRange(res *http.Response, from, size int64) bool {
+	r, ok := strings.CutPrefix(res.Header.Get("Content-Range"), "bytes ")
+	if !ok || from <= 0 || from >= size {
+		return false
+	}
+	bounds, total, ok := strings.Cut(r, "/")
+	if !ok || total != strconv.FormatInt(size, 10) {
+		return false
+	}
+	first, last, ok := strings.Cut(bounds, "-")
+	if !ok {
+		return false
+	}
+	start, err1 := strconv.ParseInt(first, 10, 64)
+	end, err2 := strconv.ParseInt(last, 10, 64)
+	return err1 == nil && err2 == nil && start == from && end == size-1
 }
 
 type progressFunc func(int64)
 
-func progressWriter(f func(int64)) io.Writer {
-	var done int64
+func progressWriter(f func(int64), done int64) io.Writer {
 	return progressFunc(func(n int64) {
 		done += n
 		if f != nil {

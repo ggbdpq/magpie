@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"unicode/utf16"
@@ -208,16 +207,12 @@ func upperWindowsVolume(c byte) byte {
 	return c
 }
 
-// windowsEnvironment builds the sorted, double-NUL-terminated UTF-16 block
-// expected by CreateProcess, matching StartProcess's environment semantics.
+// windowsEnvironment builds the double-NUL-terminated UTF-16 block expected
+// by CreateProcess, matching StartProcess's environment semantics.
 func windowsEnvironment(env []string) ([]uint16, error) {
 	if len(env) == 0 {
 		return utf16.Encode([]rune("\x00\x00")), nil
 	}
-	env = slices.Clone(env)
-	slices.SortFunc(env, func(a, b string) int {
-		return strings.Compare(windowsEnvironmentKey(a), windowsEnvironmentKey(b))
-	})
 	length := 1
 	for _, value := range env {
 		if strings.IndexByte(value, 0) >= 0 {
@@ -233,21 +228,6 @@ func windowsEnvironment(env []string) ([]uint16, error) {
 		block = utf16.AppendRune(block, 0)
 	}
 	return utf16.AppendRune(block, 0), nil
-}
-
-func windowsEnvironmentKey(value string) string {
-	if equals := strings.IndexByte(value, '='); equals >= 0 {
-		value = value[:equals]
-	} else {
-		return ""
-	}
-	folded := []byte(value)
-	for i, c := range folded {
-		if 'a' <= c && c <= 'z' {
-			folded[i] = c - 'a' + 'A'
-		}
-	}
-	return string(folded)
 }
 
 func (p *windowsForegroundProcess) handle() uintptr { return uintptr(p.process) }

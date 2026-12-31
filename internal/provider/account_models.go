@@ -242,13 +242,23 @@ func (p *Provider) AccountRefs() []string {
 	if p.IsPlugin() {
 		agent = p.ID
 	}
+	logins := Logins(agent)
+	if p.Account.User == "" && len(logins) == 0 {
+		return nil
+	}
+	out = make([]string, 0, len(logins)+1)
+	seen := make(map[string]struct{}, len(logins)+1)
 	if p.Account.User != "" {
+		seen[accountKey(p.Account.User)] = struct{}{}
 		out = append(out, p.Account.User)
 	}
-	for _, l := range Logins(agent) {
-		if !slices.ContainsFunc(out, func(u string) bool { return accountKey(u) == accountKey(l.User) }) {
-			out = append(out, l.User)
+	for _, l := range logins {
+		key := accountKey(l.User)
+		if _, ok := seen[key]; ok {
+			continue
 		}
+		seen[key] = struct{}{}
+		out = append(out, l.User)
 	}
 	return out
 }
@@ -279,13 +289,39 @@ func (p *Provider) AccountIDs() []AccountRef {
 	if p.IsPlugin() {
 		agent = p.ID
 	}
-	if p.Account.User != "" {
-		out = append(out, AccountRef{ID: LoginID(agent, p.Account.User), User: p.Account.User, Plan: p.Account.Plan})
+	logins := Logins(agent)
+	if p.Account.User == "" && len(logins) == 0 {
+		return nil
 	}
-	for _, l := range Logins(agent) {
-		if !slices.ContainsFunc(out, func(r AccountRef) bool { return accountKey(r.User) == accountKey(l.User) }) {
-			out = append(out, AccountRef{ID: LoginID(agent, l.User), User: l.User, Plan: l.Plan})
+	ids := make(map[string]string, len(logins)+1)
+	for _, l := range sharedLogins() {
+		if l.Agent != agent {
+			continue
 		}
+		key := accountKey(l.User)
+		if _, ok := ids[key]; !ok {
+			ids[key] = loginID(l)
+		}
+	}
+	idOf := func(user string) string {
+		if id, ok := ids[accountKey(user)]; ok {
+			return id
+		}
+		return loginID(savedLogin{Agent: agent, User: user})
+	}
+	out = make([]AccountRef, 0, len(logins)+1)
+	seen := make(map[string]struct{}, len(logins)+1)
+	if p.Account.User != "" {
+		seen[accountKey(p.Account.User)] = struct{}{}
+		out = append(out, AccountRef{ID: idOf(p.Account.User), User: p.Account.User, Plan: p.Account.Plan})
+	}
+	for _, l := range logins {
+		key := accountKey(l.User)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, AccountRef{ID: idOf(l.User), User: l.User, Plan: l.Plan})
 	}
 	return out
 }

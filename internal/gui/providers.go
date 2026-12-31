@@ -1611,20 +1611,22 @@ func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse,
 	if p.AutoSwitch && p.ID == "agy-cli" {
 		out.AgyWait = provider.AgyWaiting()
 	}
-	out.AgentChoices, out.OnlyAgents = agentChoicesOf(p), p.OnlyAgents
+	accountIDs := p.AccountIDs()
+	out.AgentChoices, out.OnlyAgents = agentChoicesOf(p, accountIDs), p.OnlyAgents
 	if p.Account != nil {
-		for _, r := range p.AccountRefs() {
-			if s := provider.SeatNameOf(p.ID, r); s != "" {
+		for _, r := range accountIDs {
+			user := r.User
+			if s := provider.SeatNameOf(p.ID, user); s != "" {
 				if out.AccountSeats == nil {
 					out.AccountSeats = map[string]string{}
 				}
-				out.AccountSeats[strings.ToLower(strings.TrimSpace(r))] = s
+				out.AccountSeats[strings.ToLower(strings.TrimSpace(user))] = s
 			}
-			if u := p.PluginUser(r); u != "" {
+			if u := p.PluginUser(user); u != "" {
 				if out.AccountUsers == nil {
 					out.AccountUsers = map[string]string{}
 				}
-				out.AccountUsers[strings.ToLower(strings.TrimSpace(r))] = u
+				out.AccountUsers[strings.ToLower(strings.TrimSpace(user))] = u
 			}
 		}
 	}
@@ -6239,10 +6241,9 @@ type agentChoiceJSON struct {
 	Name string `json:"name"`
 }
 
-// agentChoicesOf is p's accounts and keys to set an agent to, none when
-// it has one only: there is nothing to choose.
-func agentChoicesOf(p provider.Provider) []agentChoiceJSON {
-	ids := p.AccountIDs()
+// agentChoicesOf turns a provider's accounts and keys into agent choices,
+// none when it has one only: there is nothing to choose.
+func agentChoicesOf(p provider.Provider, ids []provider.AccountRef) []agentChoiceJSON {
 	if len(ids) < 2 {
 		return nil
 	}

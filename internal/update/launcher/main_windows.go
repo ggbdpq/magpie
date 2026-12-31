@@ -8,7 +8,9 @@
 // `magpie` by PATHEXT, which lists .COM before .EXE, so it runs this
 // instead: a console program, which the shell waits for. It runs the app
 // with this console's standard handles, waits for it and exits with its
-// code. A command that opens the app's window (none, app, gui, tray,
+// code. The foreground app and its descendants are held in a Windows job
+// (foreground_windows.go), so ending this launcher ends only that tree.
+// A command that opens the app's window (none, app, gui, tray,
 // panel, a magpie:// link) is started and left to run, as it was.
 //
 // The app it runs is named in this file's last bytes (update.comText),
@@ -63,19 +65,17 @@ func main() {
 		}
 	}
 	// update.ComEnv: the app keeps these handles and borrows this console
-	p, err := os.StartProcess(target, nil, &os.ProcAttr{
-		Files: files,
-		Env:   append(os.Environ(), "MAGPIE_COM=1"),
-		Sys:   &syscall.SysProcAttr{CmdLine: cmdline},
-	})
+	code, err := runForeground(func() (foregroundProcess, error) {
+		return startWindowsForeground(target, &os.ProcAttr{
+			Files: files,
+			Env:   append(os.Environ(), "MAGPIE_COM=1"),
+			Sys:   &syscall.SysProcAttr{CmdLine: cmdline},
+		})
+	}, newLauncherJob)
 	if err != nil {
 		fail(err)
 	}
-	st, err := p.Wait()
-	if err != nil {
-		fail(err)
-	}
-	os.Exit(st.ExitCode())
+	os.Exit(code)
 }
 
 func fail(err error) {

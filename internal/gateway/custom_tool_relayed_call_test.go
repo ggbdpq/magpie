@@ -189,3 +189,251 @@ func TestRelayedFunctionCallToCustomToolGoesBackCustom(t *testing.T) {
 		})
 	}
 }
+
+// #11901: a relay can add a custom_tool_call and then stream its JSON
+// argument wrapper under function_call_arguments, sometimes after giving
+// the wrapper's opening bytes as a custom_tool_call_input delta. Pi reads
+// only the custom input deltas for that item, so the stray `{"` makes its
+// accumulated input a non-prefix of the final input and aborts codemode.
+// Every upstream delta must stay one ordered custom input delta, with its
+// identity and sequence number, while a native custom stream stays as it
+// came.
+func TestRelayedCustomToolMixedArgumentDeltas(t *testing.T) {
+	const (
+		code   = "const [grepRes, readRes] = await Promise.all([\n  tools.grep({ pattern: \"TODO\" }),\n  tools.read({ path: \"README.md\" }),\n]);\nconsole.log(grepRes, readRes);"
+		itemID = "msg_74c735cb-04e3-4e11-96f8-3ff42255d306"
+		callID = "call_00_XuF2AGNvPWk9BLlGvHiN4395"
+	)
+	encoded, err := json.Marshal(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(encoded[1 : len(encoded)-1])
+	type delta struct {
+		typ, text string
+	}
+	for _, tt := range []struct {
+		name   string
+		input  string
+		deltas []delta
+	}{
+		{name: "custom prefix then function arguments", deltas: []delta{
+			{typ: "response.custom_tool_call_input.delta", text: `{"`},
+			{typ: "response.function_call_arguments.delta", text: `input": "`},
+			{typ: "response.function_call_arguments.delta", text: body},
+			{typ: "response.function_call_arguments.delta", text: `"}`},
+		}},
+		{name: "function arguments only", deltas: []delta{
+			{typ: "response.function_call_arguments.delta", text: `{"input": "`},
+			{typ: "response.function_call_arguments.delta", text: body},
+			{typ: "response.function_call_arguments.delta", text: `"}`},
+		}},
+		{name: "native custom input", deltas: []delta{
+			{typ: "response.custom_tool_call_input.delta", text: code[:49]},
+			{typ: "response.custom_tool_call_input.delta", text: code[49:101]},
+			{typ: "response.custom_tool_call_input.delta", text: code[101:]},
+		}},
+		{name: "native ambiguous prefix", input: `{"raw`, deltas: []delta{
+			{typ: "response.custom_tool_call_input.delta", text: `{"`},
+			{typ: "response.custom_tool_call_input.delta", text: "raw"},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fresh(t)
+			noRests()
+			t.Cleanup(noRests)
+			wantInput := tt.input
+			if wantInput == "" {
+				wantInput = code
+			}
+			q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+			event := func(typ, data string) string { return "event: " + typ + "\ndata: " + data }
+			item := `{"type":"custom_tool_call","id":"` + itemID + `","call_id":"` + callID + `","name":"codemode","input":""}`
+			blocks := []string{
+				event("response.created", `{"type":"response.created","sequence_number":47,"response":{"id":"resp_1","status":"in_progress","output":[]}}`),
+				event("response.output_item.added", `{"type":"response.output_item.added","sequence_number":48,"output_index":1,"item":`+item+`}`),
+			}
+			for i, d := range tt.deltas {
+				data := `{"type":"` + d.typ + `","sequence_number":` + fmt.Sprint(49+i) + `,"output_index":1,"item_id":"` + itemID + `","delta":` + q(d.text)
+				if d.typ == "response.custom_tool_call_input.delta" {
+					data += `,"call_id":"` + callID + `"`
+				}
+				blocks = append(blocks, event(d.typ, data+`}`))
+			}
+			doneSeq := 49 + len(tt.deltas)
+			blocks = append(blocks,
+				event("response.custom_tool_call_input.done", `{"type":"response.custom_tool_call_input.done","sequence_number":`+fmt.Sprint(doneSeq)+`,"output_index":1,"item_id":"`+itemID+`","call_id":"`+callID+`","input":`+q(wantInput)+`}`),
+				event("response.output_item.done", `{"type":"response.output_item.done","sequence_number":`+fmt.Sprint(doneSeq+1)+`,"output_index":1,"item":{"type":"custom_tool_call","id":"`+itemID+`","call_id":"`+callID+`","name":"codemode","input":`+q(wantInput)+`,"status":"completed"}}`),
+				event("response.completed", `{"type":"response.completed","sequence_number":`+fmt.Sprint(doneSeq+2)+`,"response":{"id":"resp_1","status":"completed","output":[{"type":"custom_tool_call","id":"`+itemID+`","call_id":"`+callID+`","name":"codemode","input":`+q(wantInput)+`,"status":"completed"}],"usage":{"input_tokens":10,"output_tokens":5}}}`),
+			)
+			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, sse(blocks...))
+			}))
+			t.Cleanup(relay.Close)
+			if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Models: []string{"gpt-6.3-astra"}, Responses: relay.URL + "/v1"}); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(fmt.Sprintf(piCodemodeRequest, true)))
+			req.Header.Set("User-Agent", "pi/1.12.0 (linux; node/v22.22.0; x64)")
+			New().Handler().ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+
+			var streamed, doneInput string
+			var gotDeltas []map[string]any
+			var doneCount, functionDeltas int
+			for block := range strings.SplitSeq(rec.Body.String(), "\n\n") {
+				var evName, data string
+				for line := range strings.SplitSeq(block, "\n") {
+					if v, ok := strings.CutPrefix(line, "event: "); ok {
+						evName = v
+					} else if v, ok := strings.CutPrefix(line, "data: "); ok {
+						data = v
+					}
+				}
+				if data == "" || data == "[DONE]" {
+					continue
+				}
+				var ev map[string]any
+				if err := json.Unmarshal([]byte(data), &ev); err != nil {
+					t.Fatalf("%v: %s", err, data)
+				}
+				if evName != "" && evName != ev["type"] {
+					t.Errorf("event: %s over a %v event", evName, ev["type"])
+				}
+				switch ev["type"] {
+				case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+					functionDeltas++
+				case "response.custom_tool_call_input.delta":
+					d, _ := ev["delta"].(string)
+					streamed += d
+					gotDeltas = append(gotDeltas, ev)
+				case "response.custom_tool_call_input.done":
+					doneCount++
+					doneInput, _ = ev["input"].(string)
+					if ev["item_id"] != itemID || ev["call_id"] != callID || ev["output_index"] != float64(1) || ev["sequence_number"] != float64(doneSeq) {
+						t.Errorf("done identity changed: %v", ev)
+					}
+				}
+			}
+			if functionDeltas != 0 {
+				t.Errorf("%d function argument events reached the custom tool client:\n%s", functionDeltas, rec.Body)
+			}
+			if len(gotDeltas) != len(tt.deltas) {
+				t.Fatalf("got %d custom input deltas, want one for each of %d upstream deltas:\n%s", len(gotDeltas), len(tt.deltas), rec.Body)
+			}
+			for i, ev := range gotDeltas {
+				if ev["item_id"] != itemID || ev["output_index"] != float64(1) || ev["sequence_number"] != float64(49+i) {
+					t.Errorf("delta %d identity or order changed: %v", i, ev)
+				}
+				wantCallID := ""
+				if tt.deltas[i].typ == "response.custom_tool_call_input.delta" {
+					wantCallID = callID
+				}
+				if call, _ := ev["call_id"].(string); call != wantCallID {
+					t.Errorf("delta %d call_id %q, want %q", i, call, wantCallID)
+				}
+				if strings.HasPrefix(tt.name, "native ") && ev["delta"] != tt.deltas[i].text {
+					t.Errorf("native delta %d changed: %q, want %q", i, ev["delta"], tt.deltas[i].text)
+				}
+			}
+			if streamed != wantInput {
+				t.Errorf("streamed input %q, want %q", streamed, wantInput)
+			}
+			if doneCount != 1 || doneInput != wantInput {
+				t.Errorf("custom input done count %d, input %q; want one with %q", doneCount, doneInput, wantInput)
+			}
+		})
+	}
+}
+
+// The one-event look-ahead is independent of network chunks and of other
+// items interleaved in the stream. A second ambiguous prefix must not
+// displace the first, and an unresolved native prefix still flushes in its
+// original place.
+func TestRelayedCustomToolMixedDeltasAcrossWrites(t *testing.T) {
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	event := func(typ, data string) string { return "event: " + typ + "\ndata: " + data }
+	added := func(seq, index int, id string) string {
+		return event("response.output_item.added", fmt.Sprintf(`{"type":"response.output_item.added","sequence_number":%d,"output_index":%d,"item":{"type":"custom_tool_call","id":%q,"name":"codemode","input":""}}`, seq, index, id))
+	}
+	delta := func(typ string, seq, index int, id, text string) string {
+		return event(typ, fmt.Sprintf(`{"type":%q,"sequence_number":%d,"output_index":%d,"item_id":%q,"delta":%s}`, typ, seq, index, id, q(text)))
+	}
+	text := func(seq int, s string) string {
+		return event("response.output_text.delta", fmt.Sprintf(`{"type":"response.output_text.delta","sequence_number":%d,"output_index":0,"item_id":"msg_0","content_index":0,"delta":%s}`, seq, q(s)))
+	}
+	done := func(seq, index int, id, input string) string {
+		return event("response.custom_tool_call_input.done", fmt.Sprintf(`{"type":"response.custom_tool_call_input.done","sequence_number":%d,"output_index":%d,"item_id":%q,"input":%s}`, seq, index, id, q(input)))
+	}
+	raw := sse(
+		added(1, 1, "ctc_1"),
+		added(2, 2, "ctc_2"),
+		delta("response.custom_tool_call_input.delta", 3, 1, "ctc_1", `{"`),
+		text(4, "between"),
+		delta("response.custom_tool_call_input.delta", 5, 2, "ctc_2", `{"`),
+		delta("response.custom_tool_call_input.delta", 6, 2, "ctc_2", "raw"),
+		delta("response.function_call_arguments.delta", 7, 1, "ctc_1", `input": "x"}`),
+		done(8, 1, "ctc_1", "x"),
+		done(9, 2, "ctc_2", `{"raw`),
+		added(10, 3, "ctc_3"),
+		delta("response.custom_tool_call_input.delta", 11, 3, "ctc_3", `{"`),
+		text(12, "end"),
+	)
+	for _, size := range []int{1, 2, 3, 7, 31, len(raw)} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			s := &nsTidy{named: map[string]nsTool{"codemode": {Name: "codemode", Custom: true}}, sse: true}
+			var out []byte
+			for off := 0; off < len(raw); {
+				n := min(size, len(raw)-off)
+				out = append(out, s.write([]byte(raw[off:off+n]))...)
+				off += n
+			}
+			out = append(out, s.flush()...)
+			var got []map[string]any
+			for block := range strings.SplitSeq(string(out), "\n\n") {
+				var evName, data string
+				for line := range strings.SplitSeq(block, "\n") {
+					if v, ok := strings.CutPrefix(line, "event: "); ok {
+						evName = v
+					} else if v, ok := strings.CutPrefix(line, "data: "); ok {
+						data = v
+					}
+				}
+				if data == "" {
+					continue
+				}
+				var ev map[string]any
+				if err := json.Unmarshal([]byte(data), &ev); err != nil {
+					t.Fatalf("%v: %s", err, data)
+				}
+				if evName != ev["type"] {
+					t.Errorf("event: %s over a %v event", evName, ev["type"])
+				}
+				got = append(got, ev)
+			}
+			if len(got) != 12 {
+				t.Fatalf("got %d events, want 12:\n%s", len(got), out)
+			}
+			wantDelta := map[int]string{3: "", 5: `{"`, 6: "raw", 7: "x", 11: `{"`}
+			for i, ev := range got {
+				seq := i + 1
+				if ev["sequence_number"] != float64(seq) {
+					t.Fatalf("event %d has sequence %v; events reordered:\n%s", i, ev["sequence_number"], out)
+				}
+				if ev["type"] == "response.function_call_arguments.delta" || ev["type"] == "response.function_call_arguments.done" {
+					t.Errorf("function argument event %d reached the custom client", seq)
+				}
+				if want, ok := wantDelta[seq]; ok {
+					if ev["type"] != "response.custom_tool_call_input.delta" || ev["delta"] != want {
+						t.Errorf("delta %d = %v %q, want custom input %q", seq, ev["type"], ev["delta"], want)
+					}
+				}
+			}
+		})
+	}
+}

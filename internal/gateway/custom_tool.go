@@ -125,17 +125,19 @@ func customsIn(named map[string]nsTool, body []byte) map[string]nsTool {
 // item's input is still customInput's of the whole arguments; arguments
 // of another shape stream nothing.
 type customStream struct {
-	pend  []byte // of the input string, read and not given yet
-	depth int
-	str   bool   // in a string that isn't the input
-	esc   bool   // after its backslash
-	key   []byte // the depth-1 key being read, raw
-	inKey bool   // the string being read is that key
-	want  bool   // a key is next, at depth 1
-	last  string // the last depth-1 key
-	value bool   // the depth-1 value next is the input's
-	in    bool   // in the input string
-	over  bool   // the input is given, or there is none
+	pend   []byte // of the input string, read and not given yet
+	depth  int
+	str    bool   // in a string that isn't the input
+	esc    bool   // after its backslash
+	key    []byte // the depth-1 key being read, raw
+	inKey  bool   // the string being read is that key
+	want   bool   // a key is next, at depth 1
+	last   string // the last depth-1 key
+	value  bool   // the depth-1 value next is the input's
+	in     bool   // in the input string
+	over   bool   // the input is given, or there is none
+	native bool   // an upstream custom call's own free-form input, passed through
+	mixed  bool   // an upstream custom call's argument wrapper, unwrapped
 }
 
 // feed reads the next piece of the arguments and gives what it adds to

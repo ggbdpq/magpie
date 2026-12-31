@@ -90,17 +90,39 @@ type nsTidy struct {
 	back map[string]string
 	sse  bool
 	buf  []byte
-	// open is a stream's function calls made custom (callTo), by output
-	// index, with what of the input their arguments have given
-	// (customStream): their argument events go as the custom tool's input
-	// events
+	// open is a stream's custom calls, including function calls made custom
+	// (callTo), by output index, with what of the input their deltas or
+	// arguments have given (customStream)
 	open map[string]*customStream
 	// held is an event: line naming a call's arguments, held for the data
 	// line after it, which may say another type
 	held []byte
 	// heldAs is the type the data line after held was given, if another
 	heldAs string
-	places *relayPlaces
+	// hold is a custom input delta that may be a mixed stream's wrapper
+	// prefix. lines fills its raw event and makes it pending.
+	hold *customPending
+	// pending is those events in stream order, each with the later events
+	// before the next one. A call's next delta says whether its prefix was
+	// wrapper or input; only a settled run from the first can be released.
+	pending []*customPending
+	ready   []byte
+	places  *relayPlaces
+}
+
+// customPending is an upstream custom input delta of exactly `{"`. That
+// prefix can be either native free-form input or the start of the
+// {"input": …} wrapper when the following deltas arrive as function
+// arguments. The event is held until the call's next delta distinguishes
+// them, so neither stream loses or gains input.
+type customPending struct {
+	key     string
+	ev      map[string]any
+	line    []byte // its event: line
+	data    []byte // its original data: line
+	after   []byte // later events, held to keep their sequence
+	out     []byte // the settled prefix event
+	settled bool
 }
 
 func (t *nsTidy) write(b []byte) []byte {
@@ -126,7 +148,20 @@ func (t *nsTidy) flush() []byte {
 		}
 		return b
 	}
-	return append(t.lines(b), t.release()...)
+	out := t.lines(b)
+	for _, p := range t.pending {
+		if p.settled {
+			out = append(out, p.out...)
+		} else {
+			// No following delta resolved the prefix: it was input, not a
+			// reason to drop or rewrite a native custom call.
+			out = append(out, p.line...)
+			out = append(out, p.data...)
+		}
+		out = append(out, p.after...)
+	}
+	t.pending = nil
+	return append(out, t.release()...)
 }
 
 // release is the held event: line, named for the type its data line was
@@ -145,6 +180,13 @@ func (t *nsTidy) lines(b []byte) []byte {
 		return append([]byte(nil), b...)
 	}
 	var out []byte
+	emit := func(line []byte) {
+		if n := len(t.pending); n > 0 {
+			t.pending[n-1].after = append(t.pending[n-1].after, line...)
+			return
+		}
+		out = append(out, line...)
+	}
 	for len(b) > 0 {
 		line := b
 		if i := bytes.IndexByte(b, '\n'); i >= 0 {
@@ -153,24 +195,41 @@ func (t *nsTidy) lines(b []byte) []byte {
 			b = nil
 		}
 		body := bytes.TrimRight(line, "\r\n")
-		if name, ok := bytes.CutPrefix(body, []byte("event:")); ok && t.open != nil && bodyHas(name, "function_call_arguments") {
-			out = append(out, t.release()...)
+		if name, ok := bytes.CutPrefix(body, []byte("event:")); ok && t.open != nil &&
+			(bodyHas(name, "function_call_arguments") || bodyHas(name, "custom_tool_call_input.delta")) {
+			emit(t.release())
 			t.held = append([]byte(nil), line...)
 			continue
 		}
 		data, ok := bytes.CutPrefix(body, []byte("data:"))
 		if !ok || !t.carries(data) {
-			out = append(append(out, t.release()...), line...)
+			emit(t.release())
+			emit(line)
 			continue
 		}
 		t.heldAs = ""
 		nb, ok := t.restore(data)
-		out = append(out, t.release()...)
-		if !ok {
-			out = append(out, line...)
+		if t.hold != nil {
+			p := t.hold
+			t.hold = nil
+			p.line = append([]byte(nil), t.held...)
+			p.data = append([]byte(nil), line...)
+			// ready precedes every pending event still held, including this
+			// new one; the classifying event itself stays behind them.
+			out = append(out, t.ready...)
+			t.ready = nil
+			t.pending = append(t.pending, p)
+			t.held = nil
 			continue
 		}
-		out = append(append(append(out, "data: "...), nb...), line[len(body):]...)
+		out = append(out, t.ready...)
+		t.ready = nil
+		emit(t.release())
+		if !ok {
+			emit(line)
+			continue
+		}
+		emit(append(append(append([]byte(nil), "data: "...), nb...), line[len(body):]...))
 	}
 	return out
 }
@@ -186,18 +245,38 @@ func (t *nsTidy) restore(data []byte) ([]byte, bool) {
 	}
 	changed := false
 	typ, _ := ev["type"].(string)
-	if typ == "response.function_call_arguments.delta" || typ == "response.function_call_arguments.done" {
+	if len(t.pending) > 0 {
+		key := openKey(ev, nil, "item_id")
+		if typ == "response.output_item.added" || typ == "response.output_item.done" {
+			it, _ := ev["item"].(map[string]any)
+			key = openKey(ev, it, "id")
+		}
+		for _, p := range t.pending {
+			if p.settled || key != p.key {
+				continue
+			}
+			switch typ {
+			case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+				t.resolvePending(p, true)
+			case "response.custom_tool_call_input.delta", "response.custom_tool_call_input.done", "response.output_item.added", "response.output_item.done":
+				t.resolvePending(p, false)
+			}
+			break
+		}
+	}
+	if typ == "response.function_call_arguments.delta" || typ == "response.function_call_arguments.done" || typ == "response.custom_tool_call_input.delta" {
 		return t.argsEvent(ev, typ)
 	}
-	if it, _ := ev["item"].(map[string]any); t.call(it) {
+	it, _ := ev["item"].(map[string]any)
+	if t.call(it) {
 		changed = true
-		if t.sse && typ == "response.output_item.added" && it["type"] == "custom_tool_call" {
-			if t.open == nil {
-				t.open = map[string]*customStream{}
-			}
-			t.open[openKey(ev, it, "id")] = &customStream{}
-			t.places.saw(len(t.open))
+	}
+	if t.sse && typ == "response.output_item.added" && it["type"] == "custom_tool_call" {
+		if t.open == nil {
+			t.open = map[string]*customStream{}
 		}
+		t.open[openKey(ev, it, "id")] = &customStream{}
+		t.places.saw(len(t.open))
 	}
 	if typ == "response.output_item.done" && t.open != nil {
 		it, _ := ev["item"].(map[string]any)
@@ -225,18 +304,73 @@ func (t *nsTidy) restore(data []byte) ([]byte, bool) {
 	return nb, true
 }
 
-// argsEvent is a function call's arguments event, for a call made custom,
-// as the custom tool's input event: a piece of the arguments as the
-// piece of the input it gives, the whole as the input.
+// resolvePending releases an ambiguous custom prefix unchanged for a
+// native custom stream, or feeds it to the argument reader when the next
+// delta is a function's. The prefix stays one event with its original
+// identity and sequence number in either case; its delta is empty in the
+// mixed case because those bytes are wrapper syntax, not custom input.
+func (t *nsTidy) resolvePending(p *customPending, mixed bool) {
+	p.settled = true
+	c := t.open[p.key]
+	if mixed && c != nil {
+		c.mixed = true
+		p.ev["delta"] = c.feed(`{"`)
+		if nb, err := marshalPlain(p.ev); err == nil {
+			p.out = append(p.out, p.line...)
+			p.out = append(p.out, "data: "...)
+			p.out = append(p.out, nb...)
+			body := bytes.TrimRight(p.data, "\r\n")
+			p.out = append(p.out, p.data[len(body):]...)
+		}
+	}
+	if p.out == nil {
+		if c != nil {
+			c.native = true
+		}
+		p.out = append(p.out, p.line...)
+		p.out = append(p.out, p.data...)
+	}
+	for len(t.pending) > 0 && t.pending[0].settled {
+		p := t.pending[0]
+		t.ready = append(t.ready, p.out...)
+		t.ready = append(t.ready, p.after...)
+		t.pending[0] = nil
+		t.pending = t.pending[1:]
+	}
+	if len(t.pending) == 0 {
+		t.pending = nil
+	}
+}
+
+// argsEvent is a custom call's input delta, or a function call's arguments
+// event for a call made custom, as the custom tool's input event: a piece
+// of the arguments as the piece of input it gives, the whole as the input.
+// A native custom call's free-form deltas pass through. Only its first
+// delta of exactly `{"` waits for the next delta to rule out the mixed
+// argument wrapper reported in #11901.
 func (t *nsTidy) argsEvent(ev map[string]any, typ string) ([]byte, bool) {
-	c := t.open[openKey(ev, nil, "item_id")]
-	if c == nil {
+	key := openKey(ev, nil, "item_id")
+	c := t.open[key]
+	if c == nil || c.native {
 		return nil, false
 	}
-	if typ == "response.function_call_arguments.delta" {
-		d, _ := ev["delta"].(string)
+	d, _ := ev["delta"].(string)
+	switch typ {
+	case "response.custom_tool_call_input.delta":
+		if !c.mixed {
+			if d != `{"` {
+				c.native = true
+				return nil, false
+			}
+			t.hold = &customPending{key: key, ev: ev}
+			return nil, false
+		}
+		ev["delta"] = c.feed(d)
+	case "response.function_call_arguments.delta":
+		c.mixed = true
 		typ, ev["delta"] = "response.custom_tool_call_input.delta", c.feed(d)
-	} else {
+	default:
+		c.mixed = true
 		a, _ := ev["arguments"].(string)
 		delete(ev, "arguments")
 		typ, ev["input"] = "response.custom_tool_call_input.done", customInput(a)
@@ -265,11 +399,11 @@ func openKey(ev, it map[string]any, id string) string {
 }
 
 // carries reports whether b may hold a call restore names again: a
-// function call, or a custom tool's to one renamed, or the arguments of
-// a call made custom.
+// function or custom call, or the input or arguments of an open custom call.
 func (t *nsTidy) carries(b []byte) bool {
-	return bodyHas(b, `"function_call"`) || t.back != nil && bodyHas(b, `"custom_tool_call"`) ||
-		t.open != nil && bodyHas(b, "function_call_arguments") || t.held != nil
+	return bodyHas(b, `"function_call"`) || bodyHas(b, `"custom_tool_call"`) ||
+		t.open != nil && (bodyHas(b, "function_call_arguments") || bodyHas(b, "custom_tool_call_input")) ||
+		t.held != nil || len(t.pending) > 0
 }
 
 // call names a function_call to a namespaced function by its name and

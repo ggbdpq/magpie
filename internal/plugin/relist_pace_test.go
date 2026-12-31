@@ -136,3 +136,50 @@ func TestHostChangesListAtAPace(t *testing.T) {
 	}
 	// and Settle doesn't wait for the turn (refreshSandbox's cleanup)
 }
+
+// An auth event names the plugin serving its provider, so the listing the
+// sign-in waits for asks that plugin alone. Without the spec (an older host,
+// or a provider no loaded auth hook names), which plugin changed is unknown:
+// the safe full relist stays.
+func TestAuthEventScopesRelistToServingPlugin(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec string
+	}{
+		{name: "serving plugin known", spec: "fresh-plugin"},
+		{name: "serving plugin unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			refreshSandbox(t, nil)
+			fresh, stuck := Provider{ID: "freshco", Spec: "fresh-plugin"}, Provider{ID: "stuckco", Spec: "stuck-plugin"}
+			UseCached([]Provider{fresh, stuck})
+			provMu.Lock()
+			provScope = listScope{some: true}
+			provMu.Unlock()
+			if err := os.WriteFile(AuthPath(), []byte(`{"freshco":{"type":"api","key":"fake"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			(&host{}).hostEvent(message{Event: "auth", Spec: tc.spec, Provider: fresh.ID, Account: fresh.ID})
+
+			provMu.Lock()
+			scope := provScope.clone()
+			provMu.Unlock()
+			if tc.spec == "" {
+				if scope.some {
+					t.Fatalf("an auth event without its serving plugin narrowed the relist to %v", scope.specs)
+				}
+				return
+			}
+			if !scope.some || len(scope.specs) != 1 || !scope.specs[tc.spec] {
+				t.Fatalf("the sign-in's relist scope is %+v, want only %s", scope, tc.spec)
+			}
+			if !scope.with[fresh.ID] || scope.with[stuck.ID] {
+				t.Fatalf("the relist carries providers %v, want the signed-in plugin's %s alone", scope.with, fresh.ID)
+			}
+			if !scope.ask[fresh.ID] {
+				t.Fatalf("the signed-in provider %s is not asked", fresh.ID)
+			}
+		})
+	}
+}

@@ -542,7 +542,7 @@ export async function load(h, list) {
         await h.changeAuth((all) => {
           all[key] = fromPi(next, all[key])
         })
-        h.send({ event: "auth", provider: key.split("#")[0], account: key })
+        h.tellAuth(key.split("#")[0], key)
         mirror()
         return next
       })

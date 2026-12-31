@@ -87,7 +87,8 @@ type message struct {
 	// Pid is a "born" event's process: the host asks when it started
 	Pid int `json:"pid"`
 	// Spec is a "loading" event's plugin, the one whose load is next; ""
-	// says the loads begin (about in host.js)
+	// says the loads begin (about in host.js). For an "auth" event it is
+	// the plugin serving provider; "" says that plugin is unknown.
 	Spec string `json:"spec"`
 	// Again is an "auth" event's account signed in already and only
 	// saved again: a token renewed, a field its plugin keeps beside it
@@ -1069,15 +1070,22 @@ func savedAgain(provider, account string) {
 // addedOrRemoved is changedBy(true) for the host's word that the account
 // at key of the plugin provider named was signed in to or out of: one
 // signed in to is asked its list (listScope.ask), though its provider
-// acts only when asked (ListingAskedOnly). A sign-out asks the provider's
+// acts only when asked (ListingAskedOnly). Only the plugin serving it is
+// listed again; an unrelated plugin's slow list doesn't hold up the page
+// after a sign-in. With no serving spec, which plugin changed is unknown
+// and every plugin is listed, as before. A sign-out asks the provider's
 // other accounts nothing.
-func addedOrRemoved(provider, account string) {
+func addedOrRemoved(spec, provider, account string) {
 	var ask []string
 	filememo.Look(AuthPath())
 	if _, ok := authRaw()[account]; ok && provider != "" {
 		ask = append(ask, provider)
 	}
-	forgetListing(true, nil, ask...)
+	var specs []string
+	if spec != "" {
+		specs = []string{spec}
+	}
+	forgetListing(true, specs, ask...)
 	tellChanged()
 }
 
@@ -2195,7 +2203,7 @@ func (h *host) hostEvent(m message) {
 		if m.Again {
 			savedAgain(m.Provider, m.Account)
 		} else {
-			addedOrRemoved(m.Provider, m.Account)
+			addedOrRemoved(m.Spec, m.Provider, m.Account)
 		}
 	case "recovered":
 		// the host read plugin-auth.json from its last good

@@ -12,8 +12,9 @@
 // reader pauses its upstream instead of the host buffering without bound.
 // host → magpie, unasked: {event: "log", level, message} and {event:
 // "toast", ...} (what a plugin logs or shows), {event: "auth", provider,
-// account, again} (a sign-in the host saved or refreshed; again when the
-// account was signed in already and only saved again).
+// account, spec, again} (a sign-in the host saved or refreshed; spec is
+// the plugin serving provider, again when the account was signed in
+// already and only saved again).
 //
 // The plugins get what OpenCode hands them (PluginInput): a client whose
 // auth.set saves to magpie's plugin-auth.json in OpenCode's auth.json shape,
@@ -1453,6 +1454,14 @@ function authStateOf(buf) {
 // an account added or removed (an "auth" event), which it lists again.
 let authKnown = null // Map key → JSON
 
+// tellAuth says which plugin serves the account's provider, so a sign-in
+// lists its models again without asking every unrelated plugin. With no
+// loaded auth hook for it, spec is absent and magpie keeps the full relist.
+function tellAuth(provider, account, again = false) {
+  const spec = auths().get(provider)?.spec
+  send({ event: "auth", provider, account, ...(spec ? { spec } : {}), ...(again ? { again: true } : {}) })
+}
+
 // noteAuth takes all, the sign-ins as just read (own false) or as this
 // host is writing them (own true).
 function noteAuth(all, own = false) {
@@ -1463,7 +1472,7 @@ function noteAuth(all, own = false) {
   for (const k of new Set([...was.keys(), ...now.keys()])) {
     if (was.get(k) === now.get(k)) continue
     forgetAccount(k)
-    if (!was.has(k) || !now.has(k)) send({ event: "auth", provider: providerOf(k), account: k })
+    if (!was.has(k) || !now.has(k)) tellAuth(providerOf(k), k)
   }
 }
 
@@ -1706,7 +1715,7 @@ async function setAuth(key, info) {
     signedIn(key)
   })
   forgetAccount(key)
-  send({ event: "auth", provider: providerOf(key), account: key })
+  tellAuth(providerOf(key), key)
 }
 
 async function removeAuth(key) {
@@ -1714,7 +1723,7 @@ async function removeAuth(key) {
     delete all[key]
   })
   forgetAccount(key)
-  send({ event: "auth", provider: providerOf(key), account: key })
+  tellAuth(providerOf(key), key)
 }
 
 // ---- accounts ----------------------------------------------------------------
@@ -1885,10 +1894,10 @@ async function settle(provider, key, again = "", incoming) {
   if (k) {
     forgetAccount(k)
     if (!incoming) forgetAccount(key)
-    send({ event: "auth", provider, account: k })
+    tellAuth(provider, k)
     for (const g of gone) {
       forgetAccount(g)
-      send({ event: "auth", provider, account: g })
+      tellAuth(provider, g)
     }
     return k
   }
@@ -1950,7 +1959,7 @@ function makeClient() {
             // its sign-in each time it is asked had every plugin listed
             // again at once, over and over (JackChen on Discord: 5 GB in
             // minutes, zen-free's catalog among them)
-            send({ event: "auth", provider: providerOf(key), account: key, ...(again ? { again: true } : {}) })
+            tellAuth(providerOf(key), key, again)
           }
         }
         return { data: true }
@@ -2116,7 +2125,7 @@ async function loadPlugins(list, ahead) {
   const inTurn = [...list].sort((a, b) => place(a) - place(b))
   const pis = pi ? (oneByOne ? inTurn : list).filter((p) => pi.isPi(p.target)) : []
   if (pis.length) {
-    const h = { readAuth: authCopy, changeAuth, keyFor, send, directory, about, whileLoading, notLoaded }
+    const h = { readAuth: authCopy, changeAuth, keyFor, send, tellAuth, directory, about, whileLoading, notLoaded }
     await about(pis[0].spec) // pi itself, loaded for it
     const got = await pi.load(h, pis).catch((e) => pis.map((p) => notLoaded(p.spec, e)))
     got.sort((a, b) => list.findIndex((p) => p.spec === a.spec) - list.findIndex((p) => p.spec === b.spec))
@@ -4797,7 +4806,7 @@ async function renewLocked(provider, key, a, was) {
   if (kept === false) return
   unrenewed.delete(key)
   forgetAccount(key)
-  send({ event: "auth", provider, account: key, again: true })
+  tellAuth(provider, key, true)
   send({ event: "signIn", provider, account: key, said: "renewed" })
 }
 
@@ -5481,7 +5490,7 @@ const handlers = {
     })
     for (const k of Object.keys(out)) {
       forgetAccount(k)
-      send({ event: "auth", provider: providerOf(k), account: k })
+      tellAuth(providerOf(k), k)
     }
     return { auths: out }
   },

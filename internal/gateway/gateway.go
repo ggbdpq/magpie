@@ -894,6 +894,10 @@ type Server struct {
 	// (refuseToolImages): each is sent a tool's images in a user turn
 	// after its output (tool_images.go), kept for the run as blind is
 	toolBlind sync.Map
+	// commandCodeImageBlind are Command Code's non-Claude models whose
+	// Messages API turned an image request away while Chat Completions is
+	// usable, by "<provider>/<model>": image requests go on Chat for this run
+	commandCodeImageBlind sync.Map
 	// the requests out at each key or account with a MaxConcurrency, and
 	// those waiting their turn (concurrency.go)
 	lanes lanes
@@ -7699,6 +7703,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		if plainFor == c.who()+"|"+c.model && call.Status > 0 && call.Status < 400 {
 			effortUpdatesRefused(c.who(), c.model)
 		}
+
+		if !hw.passing && hw.code() == http.StatusBadRequest && call.To == provider.Anthropic &&
+			!s.commandCodeImageMessagesRefused(c.p.ID, c.model) && commandCodeImageRequest(c.p, from, c.model, attemptBody) &&
+			commandCodeImageRefused(c.p, hw.code(), hw.errBody()) && slices.Contains(s.usable(c.p, c.model), provider.Chat) {
+			// Command Code's Messages API gave no reason for turning this
+			// image request away. The same candidate's Chat API takes it:
+			// ask there once, before any other candidate, and directly on
+			// later image turns. A specific 400 keeps its existing meaning.
+			s.refuseCommandCodeImageMessages(c.p.ID, c.model)
+			try.Fail = failShape
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			i--
+			continue
+		}
 		if !hw.passing && !s.toolImagesRefused(c.p.ID, c.model) && toolImageRefused(hw.code(), hw.errBody()) && hasToolImage(from, sightBody) {
 			// the model takes an image from the user but not in a tool's
 			// output (xiaoyumuxi on Discord, Codex and pi to a DeepSeek
@@ -9349,7 +9367,10 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// (the provider is always streamed on that path) rather than relayed,
 	// except a plugin's on Responses, which is relayed streamed and given
 	// back whole (gathers)
-	relayable := slices.Contains(s.usable(p, model), from) && (p.Account == nil || !p.Account.Stream || streamOf(body) || gathers(p, from, body))
+	usable := s.usable(p, model)
+	imageChat := commandCodeImageModel(p, from, model) && s.commandCodeImageMessagesRefused(p.ID, model) &&
+		hasImage(from, body) && slices.Contains(usable, provider.Chat)
+	relayable := !imageChat && slices.Contains(usable, from) && (p.Account == nil || !p.Account.Stream || streamOf(body) || gathers(p, from, body))
 	relay := relayable
 	// a subagent's task its lead sealed (#1109) is lost by a translation,
 	// as a native compaction is (#1099): responsesParts reads an
@@ -9526,7 +9547,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	// a plugin that wants the agent's request as it came is sent it
 	// whatever magpie would have changed for it above: a search, an
 	// advisor, a stream asked for (plugin_as_sent.go)
-	if !relay && asSentFor(r.Context(), p, from) != nil && slices.Contains(s.usable(p, model), from) {
+	if !imageChat && !relay && asSentFor(r.Context(), p, from) != nil && slices.Contains(s.usable(p, model), from) {
 		relay, ownAPI = true, false
 	}
 	if relay {
@@ -9564,7 +9585,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		}
 		return writeError(w, from, 400, msg), msg
 	}
-	to := s.usable(p, model)
+	to := usable
 	if len(to) == 0 {
 		// every API turned the model away: the one the user picked for it
 		// is asked again, not the first the provider has a URL for, which
@@ -9580,7 +9601,9 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		msg := p.Name + " has no endpoint configured"
 		return writeError(w, from, 502, msg), msg
 	}
-	if ownAPI && slices.Contains(to, from) && !firstElsewhere(&p, model, from) {
+	if imageChat {
+		to = []provider.Protocol{provider.Chat}
+	} else if ownAPI && slices.Contains(to, from) && !firstElsewhere(&p, model, from) {
 		to = []provider.Protocol{from}
 	}
 	if id := prevLost(r); id != "" {

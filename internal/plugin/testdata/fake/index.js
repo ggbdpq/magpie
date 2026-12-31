@@ -129,7 +129,7 @@ export const FakePlugin = async ({ client, magpie }) => ({
     // $FAKE_ALSO: a model on chat completions whose vendor serves it on
     // Responses and Anthropic's messages too, as Open Design's amr-link
     // serves every model (plugins#888)
-    if (process.env.FAKE_ALSO) cfg.provider[ID].models["fake-also"] = { name: "Fake Also", also: ["@ai-sdk/anthropic", "@ai-sdk/openai"], limit: { context: 4000, output: 400 } }
+    if (process.env.FAKE_ALSO) cfg.provider[ID].models["fake-also"] = { name: "Fake Also", also: ["@ai-sdk/anthropic", "@ai-sdk/openai"], modalities: { input: ["text", "image"], output: ["text"] }, limit: { context: 4000, output: 400 } }
     // $FAKE_KIMI_WORK: Work's models on chat completions, named as the
     // Kimi Work plugin's menu names them (K3.1 Pro, K2.8 Preview)
     if (process.env.FAKE_KIMI_WORK) {

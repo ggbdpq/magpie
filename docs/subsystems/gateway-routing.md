@@ -5910,6 +5910,22 @@ and Messages clients, each to a Responses, Chat and Messages provider),
 ([`text_tool_outputs_test.go`](../../internal/gateway/text_tool_outputs_test.go)),
 and the routing-toolimages GUI test.
 
+### Command Code's image conversation on Messages
+
+Command Code's non-Claude models can take an image conversation on Chat
+Completions while Messages answers an unexplained 400
+`invalid_request_error`. On exactly that error, with no code or param and an
+image in the request, the same candidate is asked once on Chat before any
+fallback (`commandCodeImageRefused`). The moved plugin's provider-name prefix
+on that message is accepted too. The refusal is remembered by provider and
+model for the server's run (`Server.commandCodeImageBlind`), so later image
+requests start on Chat; text-only Messages requests and Claude models are
+unchanged. A specific error, another vendor, no usable Chat endpoint, or a
+Chat failure keeps its existing handling. Covered by
+`TestCommandCodeMovedPluginImageFallsBackToChat`,
+`TestCommandCodeDirectImageFallsBackToChat` and
+`TestCommandCodeImageFallbackBoundaries` (#11497).
+
 ## A video the client gives the model
 
 A video is a `File` part whose media type is `video/*` (`isVideo` in

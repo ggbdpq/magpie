@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -65,6 +68,46 @@ func CodexZstdForTests(on bool) (restore func()) {
 	return func() { codexZstdOff.Store(was) }
 }
 
+// codexZstdCache is one inbound request's last final body and its encoding.
+// It bounds reuse to that request and to one body version, rather than
+// retaining a process-wide map of agents' turns.
+type codexZstdCache struct {
+	mu          sync.Mutex
+	plain, wire []byte
+}
+
+type codexZstdCacheKey struct{}
+
+// CodexZstdRequests gives each inbound turn its own compression cache. A
+// socket's turns pass through Handler separately, so they do not share one.
+func CodexZstdRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			r = r.WithContext(context.WithValue(r.Context(), codexZstdCacheKey{}, &codexZstdCache{}))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// encode returns the body's encoding, reusing the last one only when the
+// complete final body is unchanged. Encoding stays outside the lock: a
+// concurrent branch of one request may encode twice, but never blocks
+// another branch behind zstd or gets bytes for a different body.
+func (c *codexZstdCache) encode(body []byte) []byte {
+	c.mu.Lock()
+	wire := c.wire
+	hit := wire != nil && bytes.Equal(c.plain, body)
+	c.mu.Unlock()
+	if hit {
+		return wire
+	}
+	wire = codexZstd.EncodeAll(body, make([]byte, 0, len(body)/8+64))
+	c.mu.Lock()
+	c.plain, c.wire = body, wire
+	c.mu.Unlock()
+	return wire
+}
+
 // CodexCompressed sends req's body, body, zstd-compressed as Codex's own
 // client sends it, when req is a turn to the ChatGPT backend
 // (CodexBase/responses), and as it is otherwise. It is called once the
@@ -77,7 +120,12 @@ func CodexCompressed(req *http.Request, body []byte) int {
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 		return len(body) // already encoded: as Codex, never twice
 	}
-	z := codexZstd.EncodeAll(body, make([]byte, 0, len(body)/8+64))
+	var z []byte
+	if cache, ok := req.Context().Value(codexZstdCacheKey{}).(*codexZstdCache); ok {
+		z = cache.encode(body)
+	} else {
+		z = codexZstd.EncodeAll(body, make([]byte, 0, len(body)/8+64))
+	}
 	SetBody(req, z)
 	req.Header.Del("Content-Length")
 	req.Header.Set("Content-Encoding", "zstd")

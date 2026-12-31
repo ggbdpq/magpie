@@ -1540,7 +1540,8 @@ func (s *Server) Handler() http.Handler {
 	// caller the gateway is shared with isn't told how it was routed
 	// (routingUntold); a voice call's id is out of the address before
 	// any of it can log one (takeVoiceCall)
-	return socketEntry(s.dumpFirst(voiceCallTaken(retryCapped(s.counted(headerLogged(holdCatalog(corsGuard(callerGuard(routingUntold(readOnlyGuard(mux, keySurfaceGuard(mux, withCaller(keptBodyRequests(keyLimited(remoteHeld(agentHeld(s.keySessions(mux, s.keySlots(mux, mux)))))))))))))))))))
+	handler := s.dumpFirst(voiceCallTaken(retryCapped(s.counted(headerLogged(holdCatalog(corsGuard(callerGuard(routingUntold(readOnlyGuard(mux, keySurfaceGuard(mux, withCaller(keptBodyRequests(keyLimited(remoteHeld(agentHeld(s.keySessions(mux, s.keySlots(mux, mux))))))))))))))))))
+	return socketEntry(provider.CodexZstdRequests(handler))
 }
 
 // artifactAPIRoutes are an artifact page's runtime (its _api), which

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -56,6 +57,137 @@ func TestCodexCompressed(t *testing.T) {
 	req.Header.Set("Content-Encoding", "gzip")
 	if n := CodexCompressed(req, body); n != len(body) || req.Header.Get("Content-Encoding") != "gzip" {
 		t.Error("an encoded body encoded again")
+	}
+}
+
+func compressedCodexRequest(ctx context.Context, body []byte) *http.Request {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, CodexBase+"/responses", nil)
+	CodexCompressed(req, body)
+	return req
+}
+
+// One inbound request reuses only an exactly unchanged final body. A changed
+// body replaces the one entry, another inbound request starts empty, and
+// sharing immutable bytes doesn't share the position of either body reader.
+func TestCodexCompressedRequestReuse(t *testing.T) {
+	t.Cleanup(CodexZstdForTests(true))
+	was := CodexBase
+	CodexBase = "https://chatgpt.example/backend-api/codex"
+	t.Cleanup(func() { CodexBase = was })
+	body := bytes.Repeat([]byte(`{"model":"gpt-6-luna","input":"some text "}`), 2000)
+	changed := bytes.Clone(body)
+	changed[len(changed)/2]++
+
+	run := func() []*http.Request {
+		var sent []*http.Request
+		h := CodexZstdRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, b := range [][]byte{body, body, changed, body} {
+				sent = append(sent, compressedCodexRequest(r.Context(), b))
+			}
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/codex/responses", nil))
+		return sent
+	}
+	first := run()
+	wire := func(r *http.Request) []byte { return r.Body.(*sentBody).b }
+	firstWire := wire(first[0])
+	if len(first) != 4 || len(firstWire) == 0 || &firstWire[0] != &wire(first[1])[0] {
+		t.Fatal("an unchanged body didn't reuse its encoding within the inbound request")
+	}
+	if &firstWire[0] == &wire(first[2])[0] || &firstWire[0] == &wire(first[3])[0] {
+		t.Error("a changed body, or the original after it, reused a stale encoding")
+	}
+	for i, want := range [][]byte{body, body, changed, body} {
+		got, err := io.ReadAll(first[i].Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := zstd.NewReader(nil)
+		plain, err := d.DecodeAll(got, nil)
+		d.Close()
+		if err != nil || !bytes.Equal(plain, want) {
+			t.Errorf("request %d decoded to the wrong body: %v", i, err)
+		}
+	}
+	second := run()
+	if &firstWire[0] == &wire(second[0])[0] {
+		t.Error("two inbound requests shared a compression cache")
+	}
+}
+
+// The one-entry cache is safe when branches of an inbound request finish
+// together. Even when concurrent misses encode, every request gets the bytes
+// for its own complete body.
+func TestCodexCompressedRequestConcurrent(t *testing.T) {
+	t.Cleanup(CodexZstdForTests(true))
+	var ctx context.Context
+	h := CodexZstdRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ctx = r.Context() }))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/codex/responses", nil))
+	bodies := make([][]byte, 8)
+	sent := make([]*http.Request, len(bodies))
+	var wg sync.WaitGroup
+	for i := range bodies {
+		bodies[i] = bytes.Repeat([]byte(fmt.Sprintf("turn %d ", i)), 10000)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sent[i] = compressedCodexRequest(ctx, bodies[i])
+		}()
+	}
+	wg.Wait()
+	for i, req := range sent {
+		wire, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := zstd.NewReader(nil)
+		plain, err := d.DecodeAll(wire, nil)
+		d.Close()
+		if err != nil || !bytes.Equal(plain, bodies[i]) {
+			t.Errorf("concurrent request %d got another body's encoding: %v", i, err)
+		}
+	}
+}
+
+// BenchmarkCodexCompressedRetries measures both the avoided work on an
+// unchanged retry and the cache-comparison cost when every retry changes.
+func BenchmarkCodexCompressedRetries(b *testing.B) {
+	b.Cleanup(CodexZstdForTests(true))
+	was := CodexBase
+	CodexBase = "https://chatgpt.example/backend-api/codex"
+	b.Cleanup(func() { CodexBase = was })
+	for _, size := range []int{64 << 10, 1 << 20, 8 << 20} {
+		body := make([]byte, size)
+		copy(body, `{"model":"gpt-6-luna","input":"`)
+		for i := len(`{"model":"gpt-6-luna","input":"`); i < size-2; i++ {
+			body[i] = "the quick brown fox jumps over the lazy dog "[i%44]
+		}
+		copy(body[size-2:], `"}`)
+		for _, changed := range []bool{false, true} {
+			mode := "unchanged"
+			if changed {
+				mode = "changed"
+			}
+			for _, reuse := range []bool{false, true} {
+				b.Run(fmt.Sprintf("%dKiB/%s/reuse=%v", size>>10, mode, reuse), func(b *testing.B) {
+					ctx := context.Background()
+					if reuse {
+						h := CodexZstdRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ctx = r.Context() }))
+						h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/codex/responses", nil))
+					}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for i := 0; i < b.N; i++ {
+						turn := body
+						if changed {
+							turn = bytes.Clone(body)
+							turn[len(turn)/2] = byte(i)
+						}
+						compressedCodexRequest(ctx, turn)
+					}
+				})
+			}
+		}
 	}
 }
 

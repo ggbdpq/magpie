@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -204,6 +206,145 @@ func TestCodexTurnAskedAgainGoesZstdAgain(t *testing.T) {
 			}
 		}
 		mu.Unlock()
+	}
+}
+
+// An identical final body asked again within one inbound turn is already
+// compressed. Reuse those immutable bytes, through both the accounts' retry
+// loop and Codex's own backend retry loop, without sharing a reader or a
+// cache between inbound turns. GetBody's retained reader keeps the first
+// allocation live, so equal backing pointers demonstrate reuse rather than
+// an allocator coincidence.
+func TestCodexTurnRetryReusesZstd(t *testing.T) {
+	zstdTurns(t)
+	pause := retryPause
+	retryPause = time.Millisecond
+	t.Cleanup(func() { retryPause = pause })
+	for _, tc := range []struct {
+		name   string
+		spares []string
+	}{{"backend", nil}, {"accounts", []string{"spare@example.com"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexSignedIn(t, tc.spares...)
+			was := provider.CodexBase
+			provider.CodexBase = "https://chatgpt.com/backend-api/codex"
+			t.Cleanup(func() { provider.CodexBase = was })
+			type attempt struct {
+				wire, plain []byte
+				pointer     uintptr
+				keep        io.ReadCloser
+				encoding    string
+			}
+			var got []attempt
+			s := New()
+			s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				keep, err := r.GetBody()
+				if err != nil {
+					t.Fatalf("retain the compressed body: %v", err)
+				}
+				pointer := reflect.ValueOf(keep).Elem().FieldByName("b").Pointer()
+				wire, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Fatalf("read the compressed body: %v", err)
+				}
+				d, _ := zstd.NewReader(nil)
+				plain, err := d.DecodeAll(wire, nil)
+				d.Close()
+				if err != nil {
+					t.Fatalf("decode the compressed body: %v", err)
+				}
+				got = append(got, attempt{wire: wire, plain: plain, pointer: pointer, keep: keep, encoding: r.Header.Get("Content-Encoding")})
+				if len(got) == 1 {
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable",
+						Header: http.Header{"Content-Type": {"text/plain"}, "Server": {"cloudflare"}},
+						Body:   io.NopCloser(strings.NewReader(edgeDropped)), ContentLength: int64(len(edgeDropped)), Request: r}, nil
+				}
+				reply := sse(
+					`data: {"type":"response.created","response":{"id":"r1","model":"gpt-5.5"}}`,
+					`data: {"type":"response.output_text.delta","delta":"pong"}`,
+					`data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":7,"output_tokens":1}}}`)
+				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"text/event-stream"}},
+					Body: io.NopCloser(strings.NewReader(reply)), ContentLength: int64(len(reply)), Request: r}, nil
+			})}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, CodexPath+"/responses", strings.NewReader(screenshotTurn(t, 1200<<10)))
+			req.Header.Set("Authorization", "Bearer chatgpt-token")
+			req.Header.Set("chatgpt-account-id", "acct-1")
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
+				t.Fatalf("status %d, want 200 pong: %.300s", rec.Code, rec.Body.String())
+			}
+			if len(got) != 2 {
+				t.Fatalf("asked %d times, want 2", len(got))
+			}
+			for i := range got {
+				if got[i].encoding != "zstd" || got[i].pointer == 0 || !bytes.Equal(got[i].plain, got[0].plain) || !bytes.Equal(got[i].wire, got[0].wire) {
+					t.Errorf("attempt %d changed the final body or encoding", i+1)
+				}
+			}
+			if got[0].pointer != got[1].pointer {
+				t.Errorf("identical final body was zstd-encoded again: backing pointers %#x and %#x", got[0].pointer, got[1].pointer)
+			}
+		})
+	}
+}
+
+// A recovery that changes the final body must not reuse the prior encoding:
+// OpenAI's refusal names another account's reasoning item, and the retry
+// succeeds only with that item taken out.
+func TestCodexChangedTurnRetryRecompresses(t *testing.T) {
+	zstdTurns(t)
+	codexSignedIn(t)
+	was := provider.CodexBase
+	provider.CodexBase = "https://chatgpt.com/backend-api/codex"
+	t.Cleanup(func() { provider.CodexBase = was })
+	type attempt struct {
+		plain   []byte
+		pointer uintptr
+		keep    io.ReadCloser
+	}
+	var got []attempt
+	s := New()
+	s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		keep, err := r.GetBody()
+		if err != nil {
+			t.Fatalf("retain the compressed body: %v", err)
+		}
+		wire, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read the compressed body: %v", err)
+		}
+		d, _ := zstd.NewReader(nil)
+		plain, err := d.DecodeAll(wire, nil)
+		d.Close()
+		if err != nil {
+			t.Fatalf("decode the compressed body: %v", err)
+		}
+		got = append(got, attempt{plain: plain, pointer: reflect.ValueOf(keep).Elem().FieldByName("b").Pointer(), keep: keep})
+		if bytes.Contains(plain, []byte("rs_other")) {
+			refusal := `{"error":{"message":"Item with id 'rs_other' not found."}}`
+			return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(refusal)), ContentLength: int64(len(refusal)), Request: r}, nil
+		}
+		reply := sse(`data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":7,"output_tokens":1}}}`)
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(reply)), ContentLength: int64(len(reply)), Request: r}, nil
+	})}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, CodexPath+"/responses", strings.NewReader(`{"model":"gpt-6-luna","stream":true,"store":false,"input":[
+	  {"type":"reasoning","id":"rs_other","summary":[],"encrypted_content":"sealed-elsewhere"},
+	  {"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}]}`))
+	req.Header.Set("Authorization", "Bearer chatgpt-token")
+	req.Header.Set("chatgpt-account-id", "acct-1")
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(got) != 2 {
+		t.Fatalf("status %d after %d asks: %.300s", rec.Code, len(got), rec.Body.String())
+	}
+	if bytes.Contains(got[1].plain, []byte("rs_other")) || !bytes.Contains(got[1].plain, []byte("go on")) || bytes.Equal(got[0].plain, got[1].plain) {
+		t.Errorf("the retry didn't change the final body as the recovery requires")
+	}
+	if got[0].pointer == got[1].pointer {
+		t.Error("the changed retry reused the previous zstd encoding")
 	}
 }
 

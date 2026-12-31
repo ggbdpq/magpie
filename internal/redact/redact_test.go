@@ -243,6 +243,17 @@ func TestMaskJSONNamedSecrets(t *testing.T) {
 		{"Authorization", "Bearer zq83Mw2vNx7kRt5", true},
 		{"Cookie", "sid=Yn41Pc8wLd2mQs6", true},
 		{"apiKey", "plainrandomvalue1", true},
+		{"apiKeyPath", "cfg/keys/main", false},
+		{"private_key_file", "certs/prod/key.pem", false},
+		{"token_dir", "/tmp/service-account", false},
+		{"key", "opaque-key", true},
+		{"api_key_path", "locationvalue45a", true},
+		{"password", "private-folder", true},
+		{"key", "Qm27wVb9nLx4tRk8Ps3d", true},
+		{"token_dir", "project-dir", false},
+		{"token_file", "settings.json", false},
+		{"token_path", "aXz/BcDe34Fq==", true},
+		{"token_dir", "abcdef-1234567890", true},
 		{"sort_key", "created_at_2024", false},
 		{"cache_key", "lru_items_01", false},
 		{"prompt_cache_key", "conv_12345678", false},
@@ -356,6 +367,65 @@ func TestMaskJSONToolArgsMasked(t *testing.T) {
 		}
 		if !strings.Contains(string(out), `"toolu_1"`) && strings.Contains(c.body, "toolu_1") {
 			t.Errorf("%s: the call's id changed: %s", c.name, out)
+		}
+	}
+}
+
+// A location in a tool call must not teach known a secret to replace in
+// the next request (#7832). The same bytes learned as a credential must
+// still be masked, even in a location.
+func TestToolSecretLocations(t *testing.T) {
+	Forget()
+	t.Cleanup(Forget)
+	o := Options{Secrets: true}
+	const path = "foo/bar/project-dir"
+	const call = `{"type":"tool_use","name":"read_config","input":{"api_key_path":"` + path + `"}}`
+	if out, n := MaskJSON([]byte(call), o); n != 0 || string(out) != call {
+		t.Errorf("tool locations masked: %d %s", n, out)
+	}
+	const next = "workspace/" + path + "/internal/handler.go"
+	if out, n := Mask(next, o); n != 0 || out != next {
+		t.Errorf("next request changed: %d %s", n, out)
+	}
+
+	withKey := strings.Replace(call, path, "./"+openaiKey, 1)
+	if out, n := MaskJSON([]byte(withKey), o); n == 0 || strings.Contains(string(out), openaiKey) {
+		t.Fatalf("embedded credential went out: %s", out)
+	}
+	secret := strings.Replace(call, "api_key_path", "api_key", 1)
+	if out, n := MaskJSON([]byte(secret), o); n == 0 || strings.Contains(string(out), path) {
+		t.Fatalf("credential sent as a path: %s", out)
+	}
+	if out, n := MaskJSON([]byte(call), o); n == 0 || strings.Contains(string(out), path) {
+		t.Errorf("known credential sent as a location: %s", out)
+	}
+}
+
+// A tool's old arguments can be repeated in a long history. Once a
+// component has been identified as a credential, keep its placeholder
+// even there, without swallowing the rest of the path.
+func TestToolLocationInHistory(t *testing.T) {
+	Forget()
+	t.Cleanup(Forget)
+	o := Options{Secrets: true, Route: "work"}
+	const dir = "workspace-tools"
+	const path = "config/" + dir + "/main.json"
+	const tool = `{"type":"tool_use","name":"read_config","input":{"nested":{"token_file":"` + path + `"}}}`
+	history := `{"messages":[{"role":"assistant","content":[` + tool + `]}],"pad":"` + strings.Repeat(" ", cleanMin) + `"}`
+	for range 2 {
+		if out, n := MaskJSON([]byte(history), o); n != 0 || string(out) != history {
+			t.Fatal("ordinary tool location changed")
+		}
+	}
+	const secret = `{"type":"tool_use","name":"deploy","input":{"api_key":"` + dir + `"}}`
+	masked, n := MaskJSON([]byte(secret), o)
+	if n != 1 || strings.Contains(string(masked), dir) {
+		t.Fatal("credential not masked")
+	}
+	want := strings.Replace(history, dir, tag("SECRET", dir), 1)
+	for range 2 {
+		if out, n := MaskJSON([]byte(history), o); n != 1 || string(out) != want {
+			t.Error("known component did not keep its placeholder")
 		}
 	}
 }

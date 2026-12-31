@@ -151,6 +151,8 @@ type Options struct {
 	// before on Route has the model's finds and the known values it had
 	// then (sentSpans)
 	sent bool
+	// A tool's credential location needs the current known values (#7832).
+	toolLocation bool
 	// modelDone says withModel already asked Model and ExtraModels for this
 	// request: MaskJSON's fallback masks the body as text without asking
 	// them again
@@ -1666,10 +1668,13 @@ func mask(raw string, o Options, put func(kind, v string) string, escaped bool) 
 		kept := sentSpans(sentModel, raw, o, func() []span { return now })
 		learnLate(raw, now, kept, o, escaped)
 		found = append(found, kept...)
-		found = append(found, sentSpans(sentKnown, s, o, func() []span { return knownSpans(s, o) })...)
 	} else {
 		found = append(found, modelSpans(raw, o)...) // the model was asked about raw
 		found = append(found, pluginSpans(raw, o)...)
+	}
+	if o.sent && !o.toolLocation {
+		found = append(found, sentSpans(sentKnown, s, o, func() []span { return knownSpans(s, o) })...)
+	} else {
 		found = append(found, knownSpans(s, o)...)
 	}
 	if len(found) > 0 {

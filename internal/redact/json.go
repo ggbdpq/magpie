@@ -2055,8 +2055,14 @@ func maskJSON(body []byte, o Options, pass *cleanPass) ([]byte, int, bool) {
 		if dataURL(s) || flags&flagSigned != 0 {
 			return s
 		}
-		if o.Secrets && flags&flagArgs != 0 && namedSecret(key, s) {
+		named := o.Secrets && flags&flagArgs != 0 && namedSecret(key, s)
+		if named {
+			// A location must be read again too: a later tool call can
+			// establish that part of it is a credential (#7832).
 			o.touch()
+		}
+		location := named && toolLocation(key, s)
+		if named && !location {
 			if o.allows("SECRET", s) {
 				return s
 			}
@@ -2086,6 +2092,7 @@ func maskJSON(body []byte, o Options, pass *cleanPass) ([]byte, int, bool) {
 		}
 		so := o
 		so.args = flags&flagArgs != 0 || key == "arguments"
+		so.toolLocation = location
 		so.usccField = so.args && o.covers("uscc") && usccKey(key)
 		so.field, so.inField = key, true
 		t, n := mask(s, so, put, asJSON(key, ""))

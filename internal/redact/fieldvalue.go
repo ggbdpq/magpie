@@ -435,6 +435,18 @@ func pathValue(v string) bool {
 	return false
 }
 
+// A tool can ask where a credential lives (#7832). Require both a
+// location field and a path, and leave the value to the ordinary rules.
+var locationField = lazyre.New(`(?:[_.-](?i:path|file|filepath|filename|dir|directory)|[a-z](?:Path|File|FileName|Dir|Directory))$`)
+
+func toolLocation(key, v string) bool {
+	if !locationField.MatchString(key) {
+		return false
+	}
+	return pathValue(v) || slugRe.MatchString(v) || fileNameRe.MatchString(v) ||
+		skillSlugRe.MatchString(v) && !notASlug(v)
+}
+
 // secretWords are the words of a name in code that say it holds a secret.
 var secretWords = map[string]bool{
 	"token": true, "tokens": true, "secret": true, "secrets": true, "password": true, "passwords": true,

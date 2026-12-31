@@ -147,6 +147,59 @@ func TestPluginImportCarryOnOffRemove(t *testing.T) {
 	}
 }
 
+// A multi-harness plugin can put a harness adapter and the persona it reads
+// in different agent folders under the same name. They are one library
+// subagent, not two whose second name is prefixed again (#9541). The fixture
+// follows google/elephant-goldfish-model 0.2.0's Claude adapters and shared
+// Antigravity personas; a default-only persona still belongs in the library.
+func TestPluginMultiHarnessSubagentsImportOnce(t *testing.T) {
+	h := sandbox(t)
+	pluginAgents(t, h)
+	src := filepath.Join(t.TempDir(), "egm")
+	write(t, filepath.Join(src, ".claude-plugin/plugin.json"), `{"name":"egm","agents":["./.claude-plugin/agents/reviewer.md","./z-claude-adapters/writer.md"]}`)
+	write(t, filepath.Join(src, ".claude-plugin/agents/reviewer.md"), "---\nname: egm-reviewer\ndescription: Reviews a design\n---\nRead ${CLAUDE_PLUGIN_ROOT}/agents/reviewer.md before acting.\n")
+	write(t, filepath.Join(src, "agents/reviewer.md"), "---\nname: egm-reviewer\ndescription: Reviews a design\n---\nCanonical persona.\n")
+	write(t, filepath.Join(src, "z-claude-adapters/writer.md"), "---\nname: egm-writer\ndescription: Writes a design\n---\nLate-sorting manifest adapter.\n")
+	write(t, filepath.Join(src, "agents/writer.md"), "---\nname: egm-writer\ndescription: Writes a design\n---\nCanonical writer persona.\n")
+	write(t, filepath.Join(src, "agents/default-only.md"), "---\nname: egm-default-only\ndescription: Works in another harness\n---\nDefault-only persona.\n")
+
+	p, err := ProbePlugins(src)
+	if err != nil || len(p.Candidates) != 1 {
+		t.Fatalf("probe: %v %+v", err, p)
+	}
+	if got := p.Candidates[0].Subagents; got != 3 {
+		t.Fatalf("probe has %d subagents, want two adapters and the default-only persona", got)
+	}
+	ok(t)(InstallPlugins(src, nil, []string{"codex"}))
+	v := View0(t)
+	if len(v.Plugins) != 1 || len(v.Plugins[0].Subagents) != 3 || len(v.Subagents) != 3 {
+		t.Fatalf("plugin and library subagents: %+v %+v", v.Plugins, v.Subagents)
+	}
+	byName := map[string]SubagentView{}
+	for _, s := range v.Subagents {
+		byName[s.Name] = s
+	}
+	adapter, ok := byName["egm-reviewer"]
+	if !ok {
+		t.Fatalf("manifest adapter was renamed or lost: %+v", v.Subagents)
+	}
+	wantRef := filepath.ToSlash(pluginDir("egm")) + "/agents/reviewer.md"
+	if !strings.Contains(adapter.Prompt, "Read "+wantRef+" before acting.") || strings.Contains(adapter.Prompt, "Canonical persona.") {
+		t.Errorf("the manifest adapter and its canonical reference stay intact: %+v", adapter)
+	}
+	if s, ok := byName["egm-default-only"]; !ok || !strings.Contains(s.Prompt, "Default-only persona.") {
+		t.Errorf("default-only persona: %+v", v.Subagents)
+	}
+	if s, ok := byName["egm-writer"]; !ok || !strings.Contains(s.Prompt, "Late-sorting manifest adapter.") || strings.Contains(s.Prompt, "Canonical writer persona.") {
+		t.Errorf("manifest priority does not depend on path sorting: %+v", v.Subagents)
+	}
+	for _, name := range []string{"egm-egm-reviewer", "egm-egm-writer"} {
+		if _, ok := byName[name]; ok {
+			t.Errorf("a canonical persona became a second, renamed subagent: %+v", v.Subagents)
+		}
+	}
+}
+
 // The user's own items by the same names are never written over, and a
 // plugin never takes them for its own.
 func TestPluginNameClashKeepsTheUsersOwn(t *testing.T) {

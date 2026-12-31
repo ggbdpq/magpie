@@ -463,12 +463,20 @@ func readPluginIn(rd *repoRead, dir, hint, force string, over map[string]any) (*
 	for _, rel := range outside {
 		leave("agents "+rel, "the path leaves the plugin's folder")
 	}
+	agentNames := make(map[string]bool, len(agentFiles))
 	for _, f := range agentFiles {
 		s, err := readSubagentFile(rd, f, named)
 		if err != nil {
 			leave("agent "+strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)), err.Error())
 			continue
 		}
+		// A multi-harness plugin's manifest adapter and the default-folder
+		// persona it reads have the same name. The manifest's file comes first;
+		// the persona stays in the plugin for the adapter and other harnesses.
+		if agentNames[s.Name] {
+			continue
+		}
+		agentNames[s.Name] = true
 		s.Prompt = sub(s.Prompt)
 		p.agents = append(p.agents, s)
 	}
@@ -654,15 +662,19 @@ func readPluginIn(rd *repoRead, dir, hint, force string, over map[string]any) (*
 }
 
 // pluginAgentFiles are the Markdown files a plugin at dir has its subagents
-// in: those of its agents folder and those its manifest names, a file or a
-// folder of them. outside are the paths that leave the plugin's folder.
+// in: those its manifest names first, then those of its agents folder, a file
+// or a folder of them. Each path's files are sorted, a file named through two
+// paths comes once, and outside are the paths that leave the plugin's folder.
+// The order lets the library keep a manifest adapter over a default persona
+// of the same name while agyAgents still sees both harnesses' files.
 func (r *repoRead) pluginAgentFiles(dir string, man map[string]any) (files, outside []string) {
-	for _, rel := range once(append([]string{"agents"}, pathsOf(man["agents"])...)) {
+	for _, rel := range once(append(pathsOf(man["agents"]), "agents")) {
 		d, ok := inside(dir, rel)
 		if !ok {
 			outside = append(outside, rel)
 			continue
 		}
+		first := len(files)
 		if fi, err := os.Stat(d); err == nil && !fi.IsDir() {
 			files = append(files, d)
 		} else if es, err := r.dir(d); err == nil {
@@ -672,9 +684,16 @@ func (r *repoRead) pluginAgentFiles(dir string, man map[string]any) (files, outs
 				}
 			}
 		}
+		slices.Sort(files[first:])
 	}
-	slices.Sort(files)
-	return slices.Compact(files), outside
+	seen := make(map[string]bool, len(files))
+	return slices.DeleteFunc(files, func(f string) bool {
+		if seen[f] {
+			return true
+		}
+		seen[f] = true
+		return false
+	}), outside
 }
 
 // manifestList is a manifest value that is one thing or a list of them.

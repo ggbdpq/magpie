@@ -2796,12 +2796,16 @@ type dshPiModel struct {
 // pi-ai asks a model for a thinking budget unless forceAdaptiveThinking is
 // set, and a Claude that thinks only adaptively turns a budget away. Z.ai's
 // GLM-5.2 and GLM-5.3, and Gemini 3 and later, are told so too: a budget
-// can't ask them for xhigh or max (dshKindConfig, gateway.AsksAdaptively). On OpenAI's Responses API supportsStrictMode has pi-ai
-// say strict: false on an ordinary tool: with strict left out the API
+// can't ask them for xhigh or max (dshKindConfig, gateway.AsksAdaptively).
+// allowEmptySignature keeps a non-Claude model's unsigned thinking as thinking
+// when pi-ai replays its history; without it pi-ai turns that reasoning into
+// visible assistant text (#6711). On OpenAI's Responses API supportsStrictMode
+// has pi-ai say strict: false on an ordinary tool: with strict left out the API
 // normalizes a tool's schema as a strict-mode one, where every property is
 // required, and a tool's optional parameters come back filled (#3055).
 type dshPiCompat struct {
 	ForceAdaptiveThinking bool `yaml:"forceAdaptiveThinking,omitempty"`
+	AllowEmptySignature   bool `yaml:"allowEmptySignature,omitempty"`
 	SupportsStrictMode    bool `yaml:"supportsStrictMode,omitempty"`
 }
 
@@ -3549,14 +3553,20 @@ func dshKindConfig(k dshKind, models []catalog.Model, api, gw string) dshPiRoute
 		// each switch is magpie's own, put as magpie has it now: a user's
 		// hand-set one of the same name says what magpie writes again says
 		switch {
-		// pi-ai's budget path clamps xhigh and max to high (16384), so a
-		// model that takes adaptive thinking with its level (Z.ai's GLM-5.3,
-		// a Gemini 3 or later: #6778) is asked adaptively too: pi-ai then
-		// sends the level itself, max as max (gateway.AsksAdaptively, the
-		// rule Pi's models.json is written by too)
-		// (a routing group by its members, catalog.Model.AsksAdaptively)
-		case api == "anthropic-messages" && (gateway.AsksAdaptively(m.ID) || m.AsksAdaptively):
-			e.Compat = &dshPiCompat{ForceAdaptiveThinking: true}
+		case api == "anthropic-messages":
+			// pi-ai's budget path clamps xhigh and max to high (16384), so a
+			// model that takes adaptive thinking with its level (Z.ai's GLM-5.3,
+			// a Gemini 3 or later: #6778) is asked adaptively too: pi-ai then
+			// sends the level itself, max as max (gateway.AsksAdaptively, the
+			// rule Pi's models.json is written by too)
+			// (a routing group by its members, catalog.Model.AsksAdaptively)
+			adaptive := gateway.AsksAdaptively(m.ID) || m.AsksAdaptively
+			// A model that isn't Claude signs no thinking, so pi-ai must be
+			// allowed to replay the empty signature as thinking (#6711).
+			unsigned := !gateway.ThinksOnlyWhenAsked(m.ID)
+			if adaptive || unsigned {
+				e.Compat = &dshPiCompat{ForceAdaptiveThinking: adaptive, AllowEmptySignature: unsigned}
+			}
 		case api == "openai-responses":
 			// by the api the route stands on (the one the user picked in
 			// dsh's Models page kept), not by its name: a tool of a turn

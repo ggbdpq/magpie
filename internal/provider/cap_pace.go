@@ -340,21 +340,23 @@ func SetWindowPaces(id, ref string, windows []string, on bool) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(ws, func(w string) bool { return p.AccountWindowPaces[k][w] != on }) {
-		return nil
-	}
-	all := normalWindowPaces(p.AccountWindowPaces) // its own copy
-	if all == nil {
-		all = map[string]map[string]bool{}
-	}
-	if all[k] == nil {
-		all[k] = map[string]bool{}
-	}
-	for _, w := range ws {
-		all[k][w] = on
-	}
-	p.AccountWindowPaces = normalWindowPaces(all)
-	return Save(*p)
+	return editCap(p, k, func(q *Provider) bool {
+		if !slices.ContainsFunc(ws, func(w string) bool { return q.AccountWindowPaces[k][w] != on }) {
+			return false
+		}
+		all := normalWindowPaces(q.AccountWindowPaces) // its own copy
+		if all == nil {
+			all = map[string]map[string]bool{}
+		}
+		if all[k] == nil {
+			all[k] = map[string]bool{}
+		}
+		for _, w := range ws {
+			all[k][w] = on
+		}
+		q.AccountWindowPaces = normalWindowPaces(all)
+		return true
+	})
 }
 
 // windowsToCap is the provider id, the key its account ref's caps are kept

@@ -695,12 +695,14 @@ func providerCmd(args []string) error {
 		// groups routing to them are recorded before the edit rebuilds
 		// found groups and pattern matches (#9080)
 		var groupsByModel map[string][]string
+		edit := editProvider
 		if slices.ContainsFunc(rest[1:], func(kv string) bool { return strings.HasPrefix(kv, "models=") }) {
+			edit = provider.EditPicks
 			if cur, err := provider.Find(rest[0]); err == nil {
 				groupsByModel = routingGroupsByModel(cur.ID)
 			}
 		}
-		before, saved, err := editProvider(rest[0], func(p *provider.Provider) error {
+		before, saved, err := edit(rest[0], func(p *provider.Provider) error {
 			from := p.ID
 			if err := applyPairs(p, rest[1:]); err != nil {
 				return err

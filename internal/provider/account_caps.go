@@ -417,7 +417,7 @@ func SetWindowCaps(id, ref string, windows []string, cap float64) error {
 	pm := permilleOf(cap)
 	// the windows' caps as they are stored when the cap is set, not as
 	// they were read: another set meanwhile stays
-	return editStored(p.ID, func(q *Provider) bool {
+	return editCap(p, k, func(q *Provider) bool {
 		if !slices.ContainsFunc(ws, func(w string) bool {
 			return permilleOf(capsOfKey(q, k).Window(w)) != pm || q.AccountWindowAmounts[k][w] > 0
 		}) {
@@ -493,7 +493,7 @@ func SetWindowAmount(id, ref string, windows []string, amount float64) error {
 	}
 	// on the windows' caps and amounts as they are stored then, not as
 	// they were read: another set meanwhile stays
-	return editStored(p.ID, func(q *Provider) bool {
+	return editCap(p, k, func(q *Provider) bool {
 		if !slices.ContainsFunc(ws, func(w string) bool {
 			_, own := q.AccountWindowCaps[k][w]
 			return q.AccountWindowAmounts[k][w] != amount || own
@@ -563,8 +563,8 @@ func SetAccountCap(id, ref string, cap float64) error {
 	pm := permilleOf(cap)
 	// the caps as they are stored when the cap is set, not as they were
 	// read: another set meanwhile stays
-	return editStored(p.ID, func(q *Provider) bool {
-		if permilleOf(q.AccountCap(k)) == pm && (cap != 0 || q.AccountCaps[k] == 0) {
+	return editCap(p, k, func(q *Provider) bool {
+		if permilleOf(capsOfKey(q, k).All) == pm && (cap != 0 || q.AccountCaps[k] == 0) {
 			return false
 		}
 		caps, fine := maps.Clone(q.AccountCaps), maps.Clone(q.AccountCapsPermille)
@@ -585,6 +585,19 @@ func SetAccountCap(id, ref string, cap float64) error {
 		}
 		q.AccountCaps, q.AccountCapsPermille = caps, nilIfEmpty(fine)
 		return true
+	})
+}
+
+// editCap never recreates a removed provider or attaches a limit to a
+// key that was replaced after resolving the user's name for it.
+func editCap(p *Provider, key string, change func(*Provider) bool) error {
+	return editRecord(p.ID, p.Account != nil, func(q *Provider) (bool, error) {
+		if p.Account == nil {
+			if _, ok := findKey(q, key); !ok {
+				return false, fmt.Errorf("%s: the key was removed meanwhile", p.ID)
+			}
+		}
+		return change(q), nil
 	})
 }
 

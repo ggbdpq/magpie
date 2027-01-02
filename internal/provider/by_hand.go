@@ -69,6 +69,18 @@ func byHandWith(p Provider, was *Provider) []string {
 	return kept
 }
 
+// keptByHand combines the ids already checked against the current
+// catalog (byHandWith) with the last stored picks. It reads no accounts.
+func keptByHand(p Provider, was *Provider) []string {
+	var kept []string
+	for _, id := range p.Models {
+		if p.typedByHand(id) || was != nil && was.typedByHand(id) {
+			kept = append(kept, id)
+		}
+	}
+	return kept
+}
+
 // RefusedAlike says the vendor's answer to p's account, that it doesn't
 // serve model, goes for q's as well, another account of the subscription:
 // both are ChatGPT accounts on one plan, and neither's own list has the

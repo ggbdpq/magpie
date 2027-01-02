@@ -15,15 +15,21 @@ func TestTUIProviderKeysKeepWhatWasSetMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
-	t.Cleanup(func() { editProvider = provider.Edit })
-	editProvider = func(id string, change func(p *provider.Provider) error) (provider.Provider, provider.Provider, error) {
-		return provider.Edit(id, func(p *provider.Provider) error {
+	t.Cleanup(func() { editProvider, editProviderPicks = provider.Edit, provider.EditPicks })
+	meanwhile := func(change func(*provider.Provider) error) func(*provider.Provider) error {
+		return func(p *provider.Provider) error {
 			n++
-			if err := provider.SetRPM(id, 10+n); err != nil {
+			if err := provider.SetRPM(p.ID, 10+n); err != nil {
 				t.Fatal(err)
 			}
 			return change(p)
-		})
+		}
+	}
+	editProvider = func(id string, change func(*provider.Provider) error) (provider.Provider, provider.Provider, error) {
+		return provider.Edit(id, meanwhile(change))
+	}
+	editProviderPicks = func(id string, change func(*provider.Provider) error) (provider.Provider, provider.Provider, error) {
+		return provider.EditPicks(id, meanwhile(change))
 	}
 	m := press(t, model{w: 140, h: 40}, "2")
 	m.reloadProviders()
@@ -33,19 +39,19 @@ func TestTUIProviderKeysKeepWhatWasSetMeanwhile(t *testing.T) {
 	}
 	m.prow = i
 	m = press(t, m, "u")
-	wantFlash(t, m, true, "serves only through routing groups")
+	wantFlash(t, m, true, "lists its models but for those a listed routing group has")
 	p, err := provider.Find("relay")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.Unlisted {
+	if p.Unlisted || !p.HideGrouped {
 		t.Fatal("u wasn't written")
 	}
 	if p.MaxRPM != 11 {
 		t.Fatalf("u wrote over the limit a minute set meanwhile: %d", p.MaxRPM)
 	}
 
-	// a model turned off in the picker, as the queue is set meanwhile
+	// a model turned off in the picker, as the RPM is set meanwhile
 	m.openProviderModels("relay")
 	if _, text, ok := m.pk.toggle("n"); !ok {
 		t.Fatalf("toggle: %s", text)

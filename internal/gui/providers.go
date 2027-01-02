@@ -4214,7 +4214,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				// the editor's picks are made from the list it shows: a
 				// model listed since, served beside the picks and unticked
 				// there, stays out (provider.SavePicks)
-				if err := provider.SavePicks(in); err != nil {
+				if err := provider.SavePicksFrom(in, old); err != nil {
 					fail(rw, err)
 					return
 				}

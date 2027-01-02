@@ -22,6 +22,16 @@ import (
 // written whole, a map or list too (its headers, its windows), so only
 // another change to that same field made meanwhile is written over.
 func Edit(id string, change func(p *Provider) error) (was, now Provider, err error) {
+	return editProviderFields(id, change, false)
+}
+
+// EditPicks is Edit for a selection made from the current list, even
+// when it is the same selection as before (SavePicks).
+func EditPicks(id string, change func(p *Provider) error) (was, now Provider, err error) {
+	return editProviderFields(id, change, true)
+}
+
+func editProviderFields(id string, change func(p *Provider) error, picked bool) (was, now Provider, err error) {
 	p, err := Find(id)
 	if err != nil {
 		return Provider{}, Provider{}, err
@@ -30,7 +40,7 @@ func Edit(id string, change func(p *Provider) error) (was, now Provider, err err
 	if err := change(&now); err != nil {
 		return was, now, err
 	}
-	return was, now, saveEdit(was, now)
+	return was, now, saveEdit(was, now, picked)
 }
 
 // keptStored are the fields magpie keeps of a provider, never one a change
@@ -39,11 +49,11 @@ func Edit(id string, change func(p *Provider) error) (was, now Provider, err err
 var keptStored = []string{"pickedFrom", "delisted", "delistedAt", "accountAdded", "was", "gave"}
 
 // pickFields are those whose change has the picks' list worked out again.
-var pickFields = []string{"models", "noModels", "bestInFamily"}
+var pickFields = []string{"models", "noModels", "bestInFamily", "freeOnly", "byHand"}
 
 // saveEdit saves p, read as was, writing only the fields of it Save would
 // write otherwise than was's.
-func saveEdit(was, p Provider) error {
+func saveEdit(was, p Provider, picked bool) error {
 	next, account, err := prepare(p)
 	if err != nil {
 		return err
@@ -53,16 +63,20 @@ func saveEdit(was, p Provider) error {
 		// the provider read is one Save refuses (put in by hand, a key
 		// gone): what was changed can't be told, so it is saved whole, as
 		// it was before
-		return Save(p)
+		return save(p, picked, stampEdits)
 	}
 	changed, err := storedChanges(base, next)
-	if err != nil || len(changed) == 0 {
+	drop := p.Delisted != nil && len(p.Delisted) == 0
+	if err != nil || len(changed) == 0 && !picked && !drop {
 		return err
 	}
 	var now *saveListing
-	picks := slices.ContainsFunc(pickFields, func(k string) bool { return changed[k] })
+	picks := picked || drop || slices.ContainsFunc(pickFields, func(k string) bool { return changed[k] })
 	if picks && len(next.Models) > 0 { // listedWith asks it only of picks
 		now = listedNow(next) // the accounts are read before the lock
+	}
+	if picks {
+		next.ByHand = byHandWith(next, nil)
 	}
 	wrote := false
 	err = editRecord(next.ID, account, func(q *Provider) (bool, error) {
@@ -90,7 +104,14 @@ func saveEdit(was, p Provider) error {
 			}
 		}
 		if picks {
-			merged.PickedFrom, _ = listedWith(merged, &cur, account, false, now)
+			if picked && !slices.Equal(cur.Models, base.Models) && !changed["models"] {
+				return false, fmt.Errorf("%s: the model selection changed while being edited", next.ID)
+			}
+			if drop {
+				merged.DropAway()
+			}
+			merged.ByHand = keptByHand(merged, &cur)
+			merged.PickedFrom, _ = listedWith(merged, &cur, account, picked, now)
 			merged.Delisted = delistedWith(merged, &cur)
 			merged.DelistedAt = delistedAtWith(merged, &cur)
 		}

@@ -1422,6 +1422,13 @@ var beforeProvidersWrite = func() {}
 // file cut short. The read the change was made from is made under
 // providersMu, held until store returns.
 func storeLocked(f file) error {
+	return storeSaving(f, nil)
+}
+
+// Only Save has a whole-record editor to advance. Read its version back
+// from the record stamped here, not from the copy passed to Save or a
+// second read after another writer can change it.
+func storeSaving(f file, editor *providerVersion) error {
 	p := Path()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -1465,6 +1472,14 @@ func storeLocked(f file) error {
 		recordGroups(was.Groups, f.Groups)
 	}
 	histMu.Unlock()
+	if editor != nil {
+		for i := range f.Providers {
+			if f.Providers[i].ID == editor.id {
+				editor.sum = versionOf(f.Providers[i]).sum
+				break
+			}
+		}
+	}
 	providersMu.changed = true
 	return nil
 }
@@ -1480,6 +1495,7 @@ func All() []Provider {
 	out := make([]Provider, len(shared))
 	for i := range shared {
 		out[i] = shared[i]
+		out[i].startEdit()
 		out[i].unshare() // callers change theirs, Keys[i] and Headers included
 	}
 	return out
@@ -1729,6 +1745,19 @@ type providerVersion struct {
 	sum [sha256.Size]byte
 }
 
+// Each Find/All result owns its editor version. A successful whole save
+// advances that editor (including ordinary value copies of it), never a
+// shared catalog entry or the result of another Find. Zero sum means
+// the account had no settings on disk when the editor opened.
+func (p *Provider) startEdit() {
+	if p.source != nil {
+		v := *p.source
+		p.source = &v
+	} else if p.Account != nil {
+		p.source = &providerVersion{id: p.ID}
+	}
+}
+
 func versionOf(p Provider) providerVersion {
 	b, _ := json.Marshal(p) // an already decoded record
 	return providerVersion{strings.ToLower(strings.TrimSpace(p.ID)), sha256.Sum256(b)}
@@ -1894,6 +1923,7 @@ func Find(id string) (*Provider, error) {
 	p, err := findIn(sharedAll(), id)
 	if p != nil {
 		c := p.clone() // the caller's to change, as All's are
+		c.startEdit()
 		p = &c
 	}
 	return p, err
@@ -2049,6 +2079,16 @@ func Save(p Provider) error { return save(p, false, stampEdits) }
 // (a rename, a proxy) keeps the list they were picked from.
 func SavePicks(p Provider) error { return save(p, true, stampEdits) }
 
+// SavePicksFrom is SavePicks when an editor built p from the provider
+// it read, rather than changing that value in place. A new provider
+// (from == nil) retains SavePicks' regular add behavior.
+func SavePicksFrom(p Provider, from *Provider) error {
+	if from != nil {
+		p.source = from.source
+	}
+	return SavePicks(p)
+}
+
 // saveKept is Save of a change magpie made by itself, which keeps when
 // the user last edited the provider (edited.go).
 func saveKept(p Provider) error { return save(p, false, stampKept) }
@@ -2064,6 +2104,7 @@ func save(p Provider, picked bool, stamps stampMode) error {
 	}
 	// what it lists now, asked outside providersMu once the picks are
 	// found new (listedWith)
+	p.ByHand = byHandWith(p, nil) // asks Find and Available outside providersMu
 	var now *saveListing
 	for {
 		wrote, asked, err := saveRead(&p, account, picked, stamps, now)
@@ -2250,8 +2291,16 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *saveList
 	}
 	i := slices.IndexFunc(f.Providers, func(q Provider) bool { return q.ID == p.ID })
 	var was *Provider
-	if source := p.source; source != nil && source.id == p.ID && (i < 0 || *source != versionOf(f.Providers[i])) {
-		return false, true, fmt.Errorf("%s changed or was removed while being edited: reload before saving", p.ID)
+	var editor *providerVersion
+	if source := p.source; source != nil && source.id == p.ID {
+		actual := providerVersion{id: p.ID}
+		if i >= 0 {
+			actual = versionOf(f.Providers[i])
+		}
+		if *source != actual {
+			return false, true, fmt.Errorf("%s changed or was removed while being edited: reload before saving", p.ID)
+		}
+		editor = source
 	}
 	var hadCards []string // its keys' cards, before f.Providers[i] is p
 	// its keys or accounts are routed another way now: from none chosen
@@ -2267,7 +2316,7 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *saveList
 	}
 	p.Delisted = delistedWith(*p, was)
 	p.DelistedAt = delistedAtWith(*p, was)
-	p.ByHand = byHandWith(*p, was)
+	p.ByHand = keptByHand(*p, was)
 	if was != nil {
 		if p.Was == nil {
 			p.Was = was.Was
@@ -2293,7 +2342,7 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *saveList
 		f.Providers = append(f.Providers, *p)
 	}
 	f.stamps = stamps
-	if err := storeLocked(f); err != nil {
+	if err := storeSaving(f, editor); err != nil {
 		return false, true, err
 	}
 	providersMu.after = func() {

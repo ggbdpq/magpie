@@ -293,7 +293,7 @@ func SetSwitchOnly(id string, on bool) error {
 	}
 	return editFound(p, func(q *Provider) error {
 		q.SwitchOnly = on
-		if !on {
+		if !on && agy {
 			// ticked again, it starts off: switching by itself is asked for
 			// each time (#1908)
 			q.AutoSwitch = false

@@ -164,16 +164,18 @@ func SetAccountCapModels(id, ref string, models []string) error {
 			ms = append(ms, id)
 		}
 	}
-	if slices.Equal(ms, p.AccountCapModels[k]) {
-		return nil
-	}
-	all := normalAccountModels(p.AccountCapModels) // its own copy
-	if all == nil {
-		all = map[string][]string{}
-	}
-	all[k] = ms
-	p.AccountCapModels = normalAccountModels(all)
-	return Save(*p)
+	return editCap(p, k, func(q *Provider) bool {
+		if slices.Equal(ms, q.AccountCapModels[k]) {
+			return false
+		}
+		all := normalAccountModels(q.AccountCapModels) // its own copy
+		if all == nil {
+			all = map[string][]string{}
+		}
+		all[k] = ms
+		q.AccountCapModels = normalAccountModels(all)
+		return true
+	})
 }
 
 // CapModelListed says whether m, a model on a cap's list, is one p has now:

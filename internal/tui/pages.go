@@ -604,6 +604,7 @@ func saveProvider(id string, change func(*provider.Provider), done string) tea.C
 
 // editProvider is provider.Edit; a test puts a change meanwhile in.
 var editProvider = provider.Edit
+var editProviderPicks = provider.EditPicks
 
 // refetchCmd asks the provider's vendor for its model list again and says
 // how many it has and how many agents are offered, or why there is none:
@@ -777,9 +778,9 @@ func (m *model) openProviderModels(id string) {
 		toggle: func(model string) ([]agent.Option, string, bool) {
 			// worked out on the picks read, and only the picks written
 			verb := "on"
-			if _, _, err := editProvider(id, func(p *provider.Provider) error {
+			if _, _, err := editProviderPicks(id, func(p *provider.Provider) error {
 				ids := p.Picks()
-				if len(ids) == 0 {
+				if !p.Picking() {
 					for _, x := range p.Exposed() {
 						ids = append(ids, x.ID)
 					}

@@ -186,7 +186,7 @@ func moveAccountSettings(id string, moves map[string]string) error {
 	if !moved {
 		return nil
 	}
-	return store(f)
+	return storeLocked(f)
 }
 
 func moveKey[V any](m map[string]V, from, to string) bool {

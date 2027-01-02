@@ -467,7 +467,7 @@ func moveModelRefs(pid, from, to string, account bool) error {
 		}
 	}
 	mapModelRefs(&f, ref, true)
-	return store(f)
+	return storeLocked(f)
 }
 
 // moveModelLists gives the pickers' lists of the settings (hidden, picked

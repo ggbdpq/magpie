@@ -35,7 +35,7 @@ const (
 // storeKept is store for a change magpie made by itself (stampKept).
 func storeKept(f file) error {
 	f.stamps = stampKept
-	return store(f)
+	return storeLocked(f)
 }
 
 // stampEdited is ps with each one's Edited as mode says, was being the

@@ -166,14 +166,14 @@ func setKiroKey(k string) error {
 				return nil
 			}
 			f.Providers[i].Key = k
-			return store(f)
+			return storeLocked(f)
 		}
 	}
 	if k == "" {
 		return nil
 	}
 	f.Providers = append(f.Providers, Provider{ID: "kiro", Key: k})
-	return store(f)
+	return storeLocked(f)
 }
 
 // kiroForgetHome drops what was cached of home's sign-in, rewritten.

@@ -33,6 +33,10 @@ func StoredAutoGroupChoices() (AutoGroupChoices, error) {
 // of those removed, come with the providers' part as they are; only what
 // magpie finds follows these.
 func MirrorAutoGroupChoices(c AutoGroupChoices) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -58,5 +62,5 @@ func MirrorAutoGroupChoices(c AutoGroupChoices) error {
 		return nil
 	}
 	f.NoAutoGroups, f.AutoGroupsOfOne, f.AutoGroupSkip = c.Off, c.OfOne, skip
-	return store(f)
+	return storeLocked(f)
 }

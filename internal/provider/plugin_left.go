@@ -101,7 +101,7 @@ func setAside(pkg string, ids []string) error {
 		return nil
 	}
 	f.Providers = keep
-	return store(f)
+	return storeLocked(f)
 }
 
 // takeBackLeft puts the records set aside for the plugin spec back among the
@@ -134,11 +134,15 @@ func takeBackLeft(spec string) error {
 		return nil
 	}
 	f.PluginLeft = left
-	return store(f)
+	return storeLocked(f)
 }
 
 // dropLeft deletes the records set aside under pkg.
 func dropLeft(pkg string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -148,7 +152,7 @@ func dropLeft(pkg string) error {
 	if len(f.PluginLeft) == n {
 		return nil
 	}
-	return store(f)
+	return storeLocked(f)
 }
 
 // AddPlugin installs the plugin spec, as plugin.Add does, and puts back

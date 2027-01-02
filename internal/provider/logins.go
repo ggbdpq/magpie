@@ -206,10 +206,10 @@ var (
 	// freshLogins): the lock is a file opened and locked, and one held
 	// through a slow disk or a keychain's prompt held every request's
 	// accounts with it (#11204).
-	loginsMu = filelock.Mutex{
+	loginsMu = loginWrites{Mutex: filelock.Mutex{
 		Path:   func() string { return loginsPath() + ".lock" },
 		Locked: func() { filememo.Look(loginsPath()) },
-	}
+	}}
 	// loginsSeenAt is when rememberLogins last looked at the agents'
 	// sign-ins (UnixNano), 0 for not since this magpie started or since
 	// a change made the next look due at once. It is read without

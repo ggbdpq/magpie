@@ -491,7 +491,7 @@ func SetSearchAPI(a SearchAPI) error {
 		f.Searches = append(f.Searches, a)
 	}
 	f.QuietSearchesDropped = true // the user's list now, dropQuietSearches leaves it
-	return store(f)
+	return storeLocked(f)
 }
 
 // RemoveSearchAPI takes the vendor's search API away.
@@ -509,7 +509,7 @@ func RemoveSearchAPI(vendor string) error {
 	if len(f.Searches) == n {
 		return fmt.Errorf("no %s search API is set up", vendor)
 	}
-	return store(f)
+	return storeLocked(f)
 }
 
 // SwitchSearchAPI switches the vendor's search API on or off (#2286),
@@ -531,7 +531,7 @@ func SwitchSearchAPI(vendor string, on bool) error {
 		return nil
 	}
 	f.Searches[i].Off = !on
-	return store(f)
+	return storeLocked(f)
 }
 
 // MixSearchAPIs marks the vendors' search APIs to be asked together
@@ -541,6 +541,10 @@ func MixSearchAPIs(vendors []string) error {
 	if len(vendors) == 1 {
 		return fmt.Errorf("name two or more search APIs to ask together")
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -556,7 +560,7 @@ func MixSearchAPIs(vendors []string) error {
 	for i := range f.Searches {
 		f.Searches[i].Mix = slices.Contains(vendors, f.Searches[i].Vendor)
 	}
-	return store(f)
+	return storeLocked(f)
 }
 
 // ArrangeSearchAPIs puts the search APIs in the order of the vendors named
@@ -589,7 +593,7 @@ func ArrangeSearchAPIs(order []string) error {
 		}
 	}
 	f.Searches = out
-	return store(f)
+	return storeLocked(f)
 }
 
 // RestoreSearchAPIs puts search APIs from a backup in, each replacing the
@@ -624,7 +628,7 @@ func RestoreSearchAPIs(as []SearchAPI) error {
 		}
 	}
 	f.Searches, f.QuietSearchesDropped = out, true
-	return store(f)
+	return storeLocked(f)
 }
 
 // MirrorSearchAPIs makes the search APIs exactly these, as sync brings
@@ -652,13 +656,17 @@ func MirrorSearchAPIs(as []SearchAPI) error {
 		return nil
 	}
 	f.Searches, f.QuietSearchesDropped = out, true
-	return store(f)
+	return storeLocked(f)
 }
 
 // editSearchKeys changes the vendor's list of keys with edit and saves
 // it. A list left with no key on, for an API that needs one, is refused:
 // the API's own switch or Remove is for that.
 func editSearchKeys(vendor string, edit func([]SearchKey) ([]SearchKey, error)) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -678,7 +686,7 @@ func editSearchKeys(vendor string, edit func([]SearchKey) ([]SearchKey, error)) 
 	}
 	a.putKeys(list)
 	f.Searches[i] = a
-	return store(f)
+	return storeLocked(f)
 }
 
 // searchKeyAt is the index in list of the key ref names.

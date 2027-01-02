@@ -41,11 +41,15 @@ func Rename(from, to string) error {
 	if err := renameRead(from, to, signedIn, subscriptionID(from), subscriptionID(to)); err != nil {
 		return err
 	}
-	// so are its StepFun and Qwen AI platform sign-ins, kept by provider id
+	// so are its StepFun, Qwen AI platform and Baidu Cloud console
+	// sign-ins, kept by provider id
 	if err := renameStepFun(from, to); err != nil {
 		return err
 	}
 	if err := renameQianwen(from, to); err != nil {
+		return err
+	}
+	if err := renameQianfan(from, to); err != nil {
 		return err
 	}
 	s := settings.Load()
@@ -58,9 +62,12 @@ func Rename(from, to string) error {
 		}
 	}
 	if changed {
-		return settings.Save(s)
+		if err := settings.Save(s); err != nil {
+			return err
+		}
 	}
-	return nil
+	// and the gateway keys, the memory reader and the automatic picks
+	return renamedElsewhere(from, to)
 }
 
 // renameRead is Rename's change to providers.json, under providersMu:
@@ -132,36 +139,10 @@ func renameRead(from, to string, signedIn, sub, subTo bool) error {
 	os.Rename(catalog.LivePath(from), catalog.LivePath(to))
 	os.Rename(catalog.LivePath(decisionsID(from)), catalog.LivePath(decisionsID(to)))
 	os.Rename(bedrockPath(from), bedrockPath(to))
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return err
 	}
-	// so are its StepFun, Qwen AI platform and Baidu Cloud console
-	// sign-ins, kept by provider id
-	if err := renameStepFun(from, to); err != nil {
-		return err
-	}
-	if err := renameQianwen(from, to); err != nil {
-		return err
-	}
-	if err := renameQianfan(from, to); err != nil {
-		return err
-	}
-	s := settings.Load()
-	changed := renameModelPrefs(&s, from, to)
-	for a, names := range s.Visible {
-		for k, n := range names {
-			if strings.EqualFold(n, from) {
-				s.Visible[a][k], changed = to, true
-			}
-		}
-	}
-	if changed {
-		if err := settings.Save(s); err != nil {
-			return err
-		}
-	}
-	// and the gateway keys, the memory reader and the automatic picks
-	return renamedElsewhere(from, to)
+	return nil
 }
 
 // mapModelRefs gives every model ref the file keeps for routing — the
@@ -729,13 +710,13 @@ func MergeDeleted(id, into string) error {
 	d := &f.Deleted[i]
 	if into == "" {
 		d.Into, d.MergedAt = "", time.Time{}
-		return store(f)
+		return storeLocked(f)
 	}
 	if !there {
 		return fmt.Errorf("no provider %q to merge into", into)
 	}
 	d.Into, d.MergedAt = into, time.Now()
-	return store(f)
+	return storeLocked(f)
 }
 
 // NameDeleted names the deleted provider the Usage page lists under id
@@ -757,5 +738,5 @@ func NameDeleted(id, name string) error {
 	if f.Deleted[i].Label == f.Deleted[i].Name {
 		f.Deleted[i].Label = ""
 	}
-	return store(f)
+	return storeLocked(f)
 }

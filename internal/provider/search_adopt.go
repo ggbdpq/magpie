@@ -24,6 +24,18 @@ import (
 // is never added or carried: it is the user's to put on the list. The ones
 // magpie added before are taken off once (dropQuietSearches).
 func AdoptSignedInSearch() (string, error) {
+	// Looking up a sign-in can take loginsMu. Check availability before
+	// locking, then decide on the current list in a single transaction.
+	var signed []SearchVendor
+	for _, v := range AllSearchVendors()[len(SearchVendors):] {
+		if !AskedOnly(v.Auth) && signedInSearch(v) {
+			signed = append(signed, v)
+		}
+	}
+	if err := providersMu.Take(); err != nil {
+		return "", err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return "", err
@@ -35,21 +47,24 @@ func AdoptSignedInSearch() (string, error) {
 		for _, id := range dropQuietSearches(&f) {
 			log.Printf("web search: took off %s, which magpie had added; Antigravity's search is the user's to add", id)
 		}
-		if err := store(f); err != nil {
+		if err := storeLocked(f); err != nil {
 			return "", err
 		}
 	}
 	if f.SearchesSet || len(f.Searches) > 0 {
-		return carrySearch(f)
+		return carrySearch(f, signed)
 	}
-	for _, v := range AllSearchVendors()[len(SearchVendors):] {
-		if AskedOnly(v.Auth) || !signedInSearch(v) {
-			continue
-		}
-		if err := SetSearchAPI(SearchAPI{Vendor: v.ID}); err != nil {
+	if len(signed) > 0 {
+		a := SearchAPI{Vendor: signed[0].ID}
+		if err := a.check(); err != nil {
 			return "", err
 		}
-		return v.ID, nil
+		f.Searches = append(f.Searches, a)
+		f.QuietSearchesDropped = true
+		if err := storeLocked(f); err != nil {
+			return "", err
+		}
+		return a.Vendor, nil
 	}
 	return "", nil
 }
@@ -134,7 +149,7 @@ var searchSuccessors = map[string]string{"antigravity:antigravity": agyCLIID}
 // API is carried once (SearchesCarried): the successor removed or moved
 // after that stays as the user left it. It gives the successor's id, ""
 // when none was added.
-func carrySearch(f file) (string, error) {
+func carrySearch(f file, signed []SearchVendor) (string, error) {
 	added := ""
 	changed := false
 	for i := 0; i < len(f.Searches); i++ {
@@ -144,8 +159,8 @@ func carrySearch(f file) (string, error) {
 			continue
 		}
 		var v SearchVendor
-		for _, c := range AllSearchVendors()[len(SearchVendors):] {
-			if c.Auth == to && signedInSearch(c) {
+		for _, c := range signed {
+			if c.Auth == to {
 				v = c
 				break
 			}
@@ -165,7 +180,7 @@ func carrySearch(f file) (string, error) {
 	if !changed {
 		return "", nil
 	}
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return "", err
 	}
 	return added, nil

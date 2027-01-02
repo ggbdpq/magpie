@@ -88,7 +88,7 @@ func take(path string, wait time.Duration) (f *os.File, got int, err error) {
 		ok, err := TryLock(f)
 		if err != nil { // a file system without locks, as an NFS home with no lockd
 			f.Close()
-			return nil, noLocks, nil
+			return nil, noLocks, err
 		}
 		if ok {
 			stuck.Delete(path)

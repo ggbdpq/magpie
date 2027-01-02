@@ -17,8 +17,7 @@ import (
 // all than made over another magpie's. Take waits for another magpie to
 // let go, tries once more, and then answers BusyError, for the change to
 // be refused and the user asked to make it again. On a file system with
-// no locks at all it goes on without one, as Mutex does: nothing could
-// ever be changed there otherwise. A lock file that can't be opened is
+// no locks at all it refuses the change too. A lock file that can't be opened is
 // not such a system (too many files open, one another user made): it is
 // tried once more and the change refused with the open's error, which a
 // caller tells apart as it would the file's own (a folder not the user's).
@@ -83,6 +82,9 @@ func (s *Strict) Take() error {
 		f, got, err = take(path, wait)
 	}
 	switch got {
+	case noLocks:
+		s.mu.Unlock()
+		return fmt.Errorf("cannot lock %s: %w", path, err)
 	case openFailed:
 		s.mu.Unlock()
 		log.Printf("%s: %v, a try and one more; the change wasn't saved", path, err)

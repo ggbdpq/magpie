@@ -333,7 +333,7 @@ func takeMatching(id string, isNew func(string) bool, stamps stampMode) ([]strin
 		q.PickedFrom = append(q.PickedFrom, m.ID)
 	}
 	f.stamps = stamps
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return nil, err
 	}
 	return taken, nil

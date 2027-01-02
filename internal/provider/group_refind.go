@@ -56,13 +56,18 @@ func FoundChanged() map[string]bool {
 // that have it in them and its place in the order, stay. Refused while
 // magpie doesn't find it: the group would be gone, not given back.
 func RefindGroup(id string) error {
+	found := foundGroups(providerEntries())
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(f.Groups, func(g Group) bool { return g.ID == id && !g.Hidden })
 	if i < 0 {
-		if slices.ContainsFunc(foundGroups(providerEntries()), func(g Group) bool { return g.ID == id }) {
+		if slices.ContainsFunc(found, func(g Group) bool { return g.ID == id }) {
 			return nil // magpie's already
 		}
 		return fmt.Errorf("magpie has no group %q of yours", id)
@@ -74,7 +79,7 @@ func RefindGroup(id string) error {
 	if f.NoAutoGroups {
 		return fmt.Errorf("magpie finds no groups now: turn found groups on first, or %s would be gone", name)
 	}
-	found := foundGroups(providerEntries())
+
 	j := slices.IndexFunc(found, func(g Group) bool { return g.ID == id })
 	if j < 0 {
 		return fmt.Errorf("magpie doesn't find %s now: no provider it groups serves its model, so it would be gone", name)
@@ -88,11 +93,13 @@ func RefindGroup(id string) error {
 		delete(refinding.to, id)
 		refinding.Unlock()
 	}()
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return err
 	}
 	// its shared link and where it was imported from were the user's
 	// group's, as for one removed (groupshare)
-	groupsGone([]string{id})
+	providersMu.after = func() {
+		groupsGone([]string{id})
+	}
 	return nil
 }

@@ -1038,7 +1038,7 @@ func SetAutoGroups(on bool) error {
 		}
 	}
 	f.NoAutoGroups = !on
-	return store(f)
+	return storeLocked(f)
 }
 
 // foundHeld is the error for the found groups going (those of all gone
@@ -1104,8 +1104,16 @@ func SetAutoGroupsOfOne(on bool) error {
 			return err
 		}
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
+	f, err = read()
+	if err != nil || f.AutoGroupsOfOne == on {
+		return err
+	}
 	f.AutoGroupsOfOne = on
-	return store(f)
+	return storeLocked(f)
 }
 
 // AutoGroupID is the id of the group magpie finds for a model, however a
@@ -1581,7 +1589,7 @@ func SetAutoGroupSkip(ids []string) error {
 		return nil
 	}
 	f.AutoGroupSkip = skip
-	return store(f)
+	return storeLocked(f)
 }
 
 // foundFrom is entries with idle's models it lacks, each provider's in
@@ -2971,6 +2979,8 @@ func saveGroup(g Group, whole, pinned bool) error {
 		return err
 	}
 	g.Disabled, g.Pinned, g.First = false, false, ""
+	entries := providerEntries()
+	all := groupsIn(entries)
 	if err := providersMu.Take(); err != nil {
 		return err
 	}
@@ -2984,12 +2994,12 @@ func saveGroup(g Group, whole, pinned bool) error {
 		if f.Groups[i].ID == g.ID {
 			g.Disabled = f.Groups[i].Disabled && !f.Groups[i].Hidden
 			g.Pinned = f.Groups[i].Pinned && !f.Groups[i].Hidden
-			entries := providerEntries()
+
 			g.First = pinKept(entries, f.Groups, f.Groups[i], g, pinned)
 			g.savedOver(entries, f.Groups[i])
 			was := f.Groups[i].ListedAs
 			f.Groups[i] = g
-			if err := store(f); err != nil {
+			if err := storeLocked(f); err != nil {
 				providersMu.Unlock()
 				return err
 			}
@@ -3000,14 +3010,14 @@ func saveGroup(g Group, whole, pinned bool) error {
 		}
 	}
 	g.BehindAt = nil
-	entries := providerEntries()
-	if found, ok := groupOf(groupsIn(entries), g.ID); ok && found.Auto {
+
+	if found, ok := groupOf(all, g.ID); ok && found.Auto {
 		// one magpie found, the user's from here on: this is their first
 		// change of it, and conversations it answered may be open
 		g.savedOver(entries, found)
 	}
 	f.Groups = append(f.Groups, g)
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		providersMu.Unlock()
 		return err
 	}
@@ -3575,10 +3585,12 @@ func deleteGroup(id string) error {
 	if !found {
 		return fmt.Errorf("no group %q", id)
 	}
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return err
 	}
-	groupsGone([]string{id})
+	providersMu.after = func() {
+		groupsGone([]string{id})
+	}
 	return nil
 }
 
@@ -3713,7 +3725,7 @@ func switchGroupRead(id string, on bool) error {
 		}
 	}
 	f.Groups[i].Disabled = !on
-	return store(f)
+	return storeLocked(f)
 }
 
 // PinGroup holds a group of the user's at the top of the Routing page's
@@ -3722,13 +3734,18 @@ func switchGroupRead(id string, on bool) error {
 // it. A group magpie found is the catalog's, so changing it first makes
 // it the user's to pin.
 func PinGroup(id string, on bool) error {
+	all := groupsIn(providerEntries())
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(f.Groups, func(g Group) bool { return g.ID == id && !g.Hidden })
 	if i < 0 {
-		if g, ok := groupOf(groupsIn(providerEntries()), id); ok && g.Auto {
+		if g, ok := groupOf(all, id); ok && g.Auto {
 			return fmt.Errorf("%s was found by magpie: change it to make it yours, to pin it", g.Name)
 		}
 		return fmt.Errorf("magpie has no group %q", id)
@@ -3737,7 +3754,7 @@ func PinGroup(id string, on bool) error {
 		return nil
 	}
 	f.Groups[i].Pinned = on
-	return store(f)
+	return storeLocked(f)
 }
 
 // PickGroup sends every request to a Manual group of the user's to its
@@ -3768,7 +3785,7 @@ func PickGroup(id, pick string) error {
 		return nil
 	}
 	g.Pick = pick
-	return store(f)
+	return storeLocked(f)
 }
 
 // FirstMemberPrefix marks a Group.First value that pins an entire folded
@@ -3817,13 +3834,18 @@ func FirstInGroup(id, account string) error {
 			return fmt.Errorf("%q names no account: give it as <provider>/<account id>", account)
 		}
 	}
+	all := groupsIn(providerEntries())
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(f.Groups, func(g Group) bool { return g.ID == id && !g.Hidden })
 	if i < 0 {
-		if g, ok := groupOf(groupsIn(providerEntries()), id); ok && g.Auto {
+		if g, ok := groupOf(all, id); ok && g.Auto {
 			return fmt.Errorf("%s was found by magpie: change it to make it yours, to put an account of it first", g.Name)
 		}
 		return fmt.Errorf("magpie has no group %q", id)
@@ -3833,7 +3855,7 @@ func FirstInGroup(id, account string) error {
 		return nil
 	}
 	g.First, g.RoutedAt = account, time.Now().UTC()
-	return store(f)
+	return storeLocked(f)
 }
 
 // DisabledGroup is the group of the user's a model id names ("group/<id>",
@@ -3876,7 +3898,7 @@ func ShowGroup(id string) error {
 		return err
 	}
 	f.Groups = slices.DeleteFunc(f.Groups, func(g Group) bool { return g.ID == id && g.Hidden })
-	return store(f)
+	return storeLocked(f)
 }
 
 // RenameGroup gives a group another id, the one agents pick it by
@@ -4002,10 +4024,10 @@ func renameGroupRead(from, to string, all []Group, found bool) ([]string, string
 			return c
 		})
 	}
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return nil, "", err
 	}
-	groupRenamed(from, to)
+	providersMu.after = func() { groupRenamed(from, to) }
 	// the lists name it as the catalog does: by its listed name, which
 	// stays the group's, or else its new id
 	return refs, ListedRef(to, g.ListedAs), nil

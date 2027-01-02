@@ -95,7 +95,7 @@ func SetOrder(ids []string) error {
 		}
 	}
 	f.Order = order
-	return store(f)
+	return storeLocked(f)
 }
 
 // StoredOrder is the order the user put the providers in, as saved; as
@@ -163,7 +163,7 @@ func MirrorOrder(order []string) error {
 		return nil
 	}
 	f.Order = out
-	return store(f)
+	return storeLocked(f)
 }
 
 // PutBackOrder is PutBackGroupOrder for the providers: a copy kept here
@@ -174,6 +174,10 @@ func PutBackOrder(order []string) error {
 	if len(order) > 0 {
 		return MirrorOrder(order)
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil || len(f.Order) == 0 {
 		return err
@@ -192,5 +196,5 @@ func PutBackOrder(order []string) error {
 		out = nil
 	}
 	f.Order = out
-	return store(f)
+	return storeLocked(f)
 }

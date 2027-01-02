@@ -308,6 +308,10 @@ func carryAgyProxy(accts []map[string]any) error {
 		return nil
 	}
 	id := PluginID(agyCLIID)
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err

@@ -61,7 +61,7 @@ func SetGroupOrder(ids []string) error {
 		}
 	}
 	f.GroupOrder = order
-	return store(f)
+	return storeLocked(f)
 }
 
 // StoredGroupOrder is the order the user put the groups in, as saved; as
@@ -99,7 +99,7 @@ func MirrorGroupOrder(order []string) error {
 		return nil
 	}
 	f.GroupOrder = out
-	return store(f)
+	return storeLocked(f)
 }
 
 // PutBackGroupOrder makes the groups' order the one a copy kept here had,
@@ -110,10 +110,14 @@ func PutBackGroupOrder(order []string) error {
 	if len(order) > 0 {
 		return MirrorGroupOrder(order)
 	}
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil || len(f.GroupOrder) == 0 {
 		return err
 	}
 	f.GroupOrder = nil
-	return store(f)
+	return storeLocked(f)
 }

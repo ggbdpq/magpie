@@ -66,7 +66,7 @@ func Restore(ps []Provider) (added, replaced int, err error) {
 	if added+replaced == 0 {
 		return 0, 0, nil
 	}
-	return added, replaced, store(f)
+	return added, replaced, storeLocked(f)
 }
 
 // StoredGroups is the groups as saved: the user's own, and the found ones
@@ -82,6 +82,7 @@ func RestoreGroups(gs []Group) error {
 	if len(gs) == 0 {
 		return nil
 	}
+	entries := providerEntries()
 	if err := providersMu.Take(); err != nil {
 		return err
 	}
@@ -99,17 +100,17 @@ func RestoreGroups(gs []Group) error {
 			// Keep this computer's manual stage pin when restoring a backup
 			// that does not carry one of its own.
 			if g.First == "" && !g.Hidden && !f.Groups[i].Hidden && f.Groups[i].First != "" {
-				g.First = pinKept(providerEntries(), f.Groups, f.Groups[i], g, false)
+				g.First = pinKept(entries, f.Groups, f.Groups[i], g, false)
 			}
 			if !g.Hidden && !f.Groups[i].Hidden {
-				g.savedOver(providerEntries(), f.Groups[i])
+				g.savedOver(entries, f.Groups[i])
 			}
 			f.Groups[i] = g
 		} else {
 			f.Groups = append(f.Groups, g)
 		}
 	}
-	return store(f)
+	return storeLocked(f)
 }
 
 // Mirror makes the providers and groups exactly these, as sync brings them
@@ -133,6 +134,7 @@ func Mirror(ps []Provider, gs []Group) error { return mirror(ps, gs, false) }
 func MirrorKeepingSettings(ps []Provider, gs []Group) error { return mirror(ps, gs, true) }
 
 func mirror(ps []Provider, gs []Group, settingsHere bool) error {
+	entries := providerEntries()
 	if err := providersMu.Take(); err != nil {
 		return err
 	}
@@ -205,7 +207,7 @@ func mirror(ps []Provider, gs []Group, settingsHere bool) error {
 		// syncs, but for an edit that puts another member first (pinKept),
 		// and never take another computer's pin in.
 		if h, ok := hereGroups[g.ID]; ok {
-			entries := providerEntries()
+
 			g.First = pinKept(entries, f.Groups, h, *g, false)
 			g.savedOver(entries, h)
 		} else {
@@ -214,27 +216,29 @@ func mirror(ps []Provider, gs []Group, settingsHere bool) error {
 	}
 	// each as edited on the computer it came from, not here now
 	f.stamps = stampGiven
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return err
 	}
-	// the groups the other computer doesn't have are gone here too, but
-	// one new here that went by the id before is that group, renamed there
-	var gone []string
-	for _, g := range before {
-		if g.Hidden || slices.ContainsFunc(f.Groups, func(n Group) bool { return n.ID == g.ID && !n.Hidden }) {
-			continue
+	providersMu.after = func() {
+		// the groups the other computer doesn't have are gone here too, but
+		// one new here that went by the id before is that group, renamed there
+		var gone []string
+		for _, g := range before {
+			if g.Hidden || slices.ContainsFunc(f.Groups, func(n Group) bool { return n.ID == g.ID && !n.Hidden }) {
+				continue
+			}
+			i := slices.IndexFunc(f.Groups, func(n Group) bool {
+				_, had := hereGroups[n.ID]
+				return !n.Hidden && !had && slices.Contains(n.Former, g.ID)
+			})
+			if i < 0 {
+				gone = append(gone, g.ID)
+				continue
+			}
+			groupRenamed(g.ID, f.Groups[i].ID)
 		}
-		i := slices.IndexFunc(f.Groups, func(n Group) bool {
-			_, had := hereGroups[n.ID]
-			return !n.Hidden && !had && slices.Contains(n.Former, g.ID)
-		})
-		if i < 0 {
-			gone = append(gone, g.ID)
-			continue
-		}
-		groupRenamed(g.ID, f.Groups[i].ID)
+		groupsGone(gone)
 	}
-	groupsGone(gone)
 	return nil
 }
 
@@ -429,10 +433,18 @@ func ForgetPicks(ids []string) ([]string, error) {
 			return nil, err
 		}
 	}
+	if err := providersMu.Take(); err != nil {
+		return nil, err
+	}
+	defer providersMu.Unlock()
+	f, err = read()
+	if err != nil {
+		return nil, err
+	}
 	f.Providers = slices.DeleteFunc(f.Providers, func(p Provider) bool {
 		return slices.Contains(out, p.ID) && OnlyPicks(p)
 	})
-	return out, store(f)
+	return out, storeLocked(f)
 }
 
 // OnlyPicks is whether p, as providers.json keeps it, is a subscription's

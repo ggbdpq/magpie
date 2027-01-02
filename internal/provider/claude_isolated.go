@@ -65,16 +65,10 @@ func SetClaudeIsolated(id string, on bool) error {
 	if err != nil && id == "claude" && !on && ClaudeIsolated() {
 		// every account removed: Claude isn't listed, and turning it off
 		// is what lists Claude Code's own sign-in again
-		f, rerr := read()
-		if rerr != nil {
-			return rerr
-		}
-		for i := range f.Providers {
-			if f.Providers[i].ID == "claude" {
-				f.Providers[i].Isolated = false
-			}
-		}
-		if err := store(f); err != nil {
+		if err := editRecord("claude", false, func(q *Provider) (bool, error) {
+			q.Isolated = false
+			return true, nil
+		}); err != nil {
 			return err
 		}
 		forgetClaudeCredential()

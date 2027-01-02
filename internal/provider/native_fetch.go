@@ -39,6 +39,14 @@ func CarryNativeFetch() (int, error) {
 	if !s.SearchFetch {
 		return 0, nil
 	}
+	if err := providersMu.Take(); err != nil {
+		return 0, err
+	}
+	defer providersMu.Unlock()
+	f, err = read()
+	if err != nil || f.NativeFetchCarried {
+		return 0, err
+	}
 	n := 0
 	for i, p := range f.Providers {
 		if p.TakesNativeFetch() && !p.NativeFetch {

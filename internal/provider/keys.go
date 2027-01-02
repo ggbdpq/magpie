@@ -987,6 +987,8 @@ func ReplaceKey(id, keyRef, key string) (was, now string, err error) {
 		moveKeyed(q.AccountCapsPermille, keyRef, now)
 		moveKeyed(q.AccountWindowCapsPermille, keyRef, now)
 		moveKeyed(q.AccountWindowAmounts, keyRef, now)
+		moveKeyed(q.AccountWindowPaces, keyRef, now)
+		moveKeyed(q.AccountCapModels, keyRef, now)
 		moveKeyed(q.KeyOwnBalances, keyRef, now)
 		moveKeyed(q.KeyPriceRates, keyRef, now)
 		moveKeyed(q.KeyRateFactors, keyRef, now)

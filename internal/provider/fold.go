@@ -419,7 +419,7 @@ func foldRead(candidates func([]Provider) [][]int, stepfun map[string]stepfunSes
 		g.Review = ref(g.Review)
 		g.First = renamedFirst(g.First, ref, false)
 	}
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	return gone, folds, ps, ref, nil

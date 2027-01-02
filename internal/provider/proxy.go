@@ -243,7 +243,7 @@ func keepSignInProxy(id, user, proxy string) error {
 		own[accountKey(user)] = proxy
 	}
 	p.AccountProxies = normalAccountProxies(own)
-	return store(f)
+	return storeLocked(f)
 }
 
 // checkAccountProxies refuses an account's proxy Settings would refuse.

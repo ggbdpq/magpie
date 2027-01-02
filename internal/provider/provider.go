@@ -10,6 +10,7 @@ package provider
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,8 +56,11 @@ var Protocols = []Protocol{Chat, Responses, Anthropic}
 
 // Provider is one configured vendor.
 type Provider struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	// source guards whole-record saves against another editor, including
+	// a sync which retained Edited or removed this record.
+	source *providerVersion
+	ID     string `json:"id"`
+	Name   string `json:"name"`
 	// DisplayName is the user's own name for a subscription in the lists,
 	// where its vendor's Name would be (display_name.go); empty is the
 	// vendor's. ShownAs is it while it is shown, set in All: see Shown.
@@ -1398,26 +1402,26 @@ func Routings() ([]string, error) {
 // It never goes on without the lock (filelock.Strict): held by another
 // magpie through a wait and one more, a change is refused unmade with
 // *filelock.BusyError, which asks the user to make it again.
-var providersMu = filelock.Strict{
-	Path:   func() string { return Path() + ".lock" },
+var providersMu = providerWrites{Strict: filelock.Strict{
+	Path:   providerLockPath,
 	Locked: func() { filememo.Look(Path()) },
-}
+}}
 
 // ClearLeftLock is called as magpie starts: what a magpie that ended
 // while holding providersMu (crashed, or was killed) left in
 // providers.json.lock is cleared. The lock itself went with it. left is
 // filelock.Clear's.
-func ClearLeftLock() (left int) { return filelock.Clear(Path() + ".lock") }
+func ClearLeftLock() (left int) { return filelock.Clear(providerLockPath()) }
 
 // beforeProvidersWrite is called as providers.json is about to be
 // written: for a test to have another change come at that moment.
 var beforeProvidersWrite = func() {}
 
-// store replaces providers.json whole, through a file renamed over it, so
+// storeLocked replaces providers.json whole, through a file renamed over it, so
 // that a read at that moment sees the old catalog or the new one, never a
 // file cut short. The read the change was made from is made under
 // providersMu, held until store returns.
-func store(f file) error {
+func storeLocked(f file) error {
 	p := Path()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -1461,11 +1465,7 @@ func store(f file) error {
 		recordGroups(was.Groups, f.Groups)
 	}
 	histMu.Unlock()
-	pruneIcons(f)
-	// what agents were handed of the catalog may be out of date now
-	catalog.Touched()
-	// and a request waiting to ask a provider again asks it as saved now
-	editedNow()
+	providersMu.changed = true
 	return nil
 }
 
@@ -1724,12 +1724,24 @@ func parseOwn(b []byte) (ownFile, error) {
 	return ownFile{own, picks, f.Order, keysTimed(own) || providersTimed(own, picks)}, nil
 }
 
+type providerVersion struct {
+	id  string
+	sum [sha256.Size]byte
+}
+
+func versionOf(p Provider) providerVersion {
+	b, _ := json.Marshal(p) // an already decoded record
+	return providerVersion{strings.ToLower(strings.TrimSpace(p.ID)), sha256.Sum256(b)}
+}
+
 // ownOf is f's providers of the user's own, and the model picks it keeps
 // for the signed-in accounts by id.
 func ownOf(f file) (own []Provider, picks map[string]Provider) {
 	picks = map[string]Provider{}
 	for _, p := range f.Providers {
+		source := versionOf(p)
 		p = normalize(p)
+		p.source = &source
 		if !hasEndpoint(p) {
 			picks[p.ID] = p
 			continue
@@ -1760,6 +1772,7 @@ func withPicks(a, pk Provider) Provider {
 // back but never written, and its rests out of quota and after failures
 // written but never read back.
 func accountSettings(a, pk Provider) Provider {
+	a.source = pk.source
 	a.DisplayName = pk.DisplayName
 	a.PickedFrom, a.Delisted, a.DelistedAt, a.ByHand = pk.PickedFrom, pk.Delisted, pk.DelistedAt, pk.ByHand
 	a.Models, a.Unlisted, a.HideGrouped, a.Off, a.Fallback, a.Routing, a.Affinity, a.KeepLogin, a.KeepLoginAs, a.Contexts, a.Family = pk.Models, pk.Unlisted, pk.HideGrouped, pk.Off, pk.Fallback, pk.Routing, pk.Affinity, pk.KeepLogin, pk.KeepLoginAs, pk.Contexts, pk.Family
@@ -2237,6 +2250,9 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *saveList
 	}
 	i := slices.IndexFunc(f.Providers, func(q Provider) bool { return q.ID == p.ID })
 	var was *Provider
+	if source := p.source; source != nil && source.id == p.ID && (i < 0 || *source != versionOf(f.Providers[i])) {
+		return false, true, fmt.Errorf("%s changed or was removed while being edited: reload before saving", p.ID)
+	}
 	var hadCards []string // its keys' cards, before f.Providers[i] is p
 	// its keys or accounts are routed another way now: from none chosen
 	// for a subscription not stored until this save
@@ -2277,24 +2293,26 @@ func saveRead(p *Provider, account, picked bool, stamps stampMode, now *saveList
 		f.Providers = append(f.Providers, *p)
 	}
 	f.stamps = stamps
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return false, true, err
 	}
-	if rerouted {
-		// a way the user just chose counts at a conversation's next turn,
-		// as an order of the accounts they chose does, instead of leaving
-		// it on the account the old way gave it (#6718)
-		NoteReordered(p.ID)
-	}
-	if was != nil && !slices.Equal(hadCards, keyCardsSaved(*p)) {
-		// its keys' plan and balance cards are read again in full next
-		// (an edited provider's balances are), not merged into the ones
-		// read before: merged by a card's refresh, a provider's one card
-		// stayed beside its keys' once it had a second key, and a key
-		// removed, switched off or given a new value kept its card
-		// (smartodoapp on X)
-		forgetPlanQuotas()
-		ForgetBalances()
+	providersMu.after = func() {
+		if rerouted {
+			// a way the user just chose counts at a conversation's next turn,
+			// as an order of the accounts they chose does, instead of leaving
+			// it on the account the old way gave it (#6718)
+			NoteReordered(p.ID)
+		}
+		if was != nil && !slices.Equal(hadCards, keyCardsSaved(*p)) {
+			// its keys' plan and balance cards are read again in full next
+			// (an edited provider's balances are), not merged into the ones
+			// read before: merged by a card's refresh, a provider's one card
+			// stayed beside its keys' once it had a second key, and a key
+			// removed, switched off or given a new value kept its card
+			// (smartodoapp on X)
+			forgetPlanQuotas()
+			ForgetBalances()
+		}
 	}
 	return true, true, nil
 }
@@ -2339,15 +2357,24 @@ func editRecord(id string, made bool, change func(q *Provider) (bool, error)) er
 	// key, and a key removed, switched off or given a new value kept its
 	// card (smartodoapp on X)
 	hadCards := keyCardsSaved(f.Providers[i])
+	route := f.Providers[i].Routing
 	changed, err := change(&f.Providers[i])
 	if err != nil || !changed {
 		return err
 	}
-	if !slices.Equal(hadCards, keyCardsSaved(f.Providers[i])) {
-		forgetPlanQuotas()
-		ForgetBalances()
+	if err := storeLocked(f); err != nil {
+		return err
 	}
-	return store(f)
+	providersMu.after = func() {
+		if route != f.Providers[i].Routing {
+			NoteReordered(id)
+		}
+		if !slices.Equal(hadCards, keyCardsSaved(f.Providers[i])) {
+			forgetPlanQuotas()
+			ForgetBalances()
+		}
+	}
+	return nil
 }
 
 // editFound is editStored for a setter of the provider p, found before:
@@ -2815,7 +2842,7 @@ func TuckAccount(id string, on bool) error {
 			if on {
 				f.Providers[i].Quiet = true
 			}
-			return store(f)
+			return storeLocked(f)
 		}
 	}
 	return nil
@@ -2835,7 +2862,7 @@ func QuietAccount(id string) error {
 	for i := range f.Providers {
 		if f.Providers[i].ID == id && f.Providers[i].Hidden {
 			f.Providers[i].Quiet = true
-			return store(f)
+			return storeLocked(f)
 		}
 	}
 	return nil
@@ -2844,6 +2871,10 @@ func QuietAccount(id string) error {
 // forgetKeptAccount marks a removed account signed out of magpie while its
 // agent's own sign-in stays: Excluded leaves it out.
 func forgetKeptAccount(id string) error {
+	if err := providersMu.Take(); err != nil {
+		return err
+	}
+	defer providersMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return err
@@ -2851,7 +2882,7 @@ func forgetKeptAccount(id string) error {
 	for i := range f.Providers {
 		if f.Providers[i].ID == id && f.Providers[i].Hidden {
 			f.Providers[i].Forgot = true
-			return store(f)
+			return storeLocked(f)
 		}
 	}
 	return nil
@@ -2871,7 +2902,7 @@ func ShowAccount(id string) error {
 	for i := range f.Providers {
 		if f.Providers[i].ID == id && f.Providers[i].Hidden {
 			f.Providers[i].Hidden, f.Providers[i].Quiet, f.Providers[i].Tucked, f.Providers[i].Forgot = false, false, false, false
-			return store(f)
+			return storeLocked(f)
 		}
 	}
 	return nil
@@ -2889,12 +2920,18 @@ func Delete(id string) error {
 	if err := deleteRead(id, account); err != nil || account {
 		return err
 	}
-	// its StepFun and Qwen AI platform sign-ins go with it, not to a
-	// provider added later under the same id
+	// its StepFun, Qwen AI platform and Baidu Cloud console sign-ins go
+	// with it, not to a provider added later under the same id
 	if err := forgetStepFun(id); err != nil {
 		return err
 	}
-	return forgetQianwen(id)
+	if err := forgetQianwen(id); err != nil {
+		return err
+	}
+	if err := forgetQianfan(id); err != nil {
+		return err
+	}
+	return forgetSkillsYes(id)
 }
 
 // deleteRead is Delete's change to providers.json, under providersMu.
@@ -2911,11 +2948,11 @@ func deleteRead(id string, account bool) error {
 		for i := range f.Providers {
 			if f.Providers[i].ID == id {
 				f.Providers[i].Hidden = true
-				return store(f)
+				return storeLocked(f)
 			}
 		}
 		f.Providers = append(f.Providers, Provider{ID: id, Hidden: true})
-		return store(f)
+		return storeLocked(f)
 	}
 	keep := f.Providers[:0]
 	found := false
@@ -2933,21 +2970,10 @@ func deleteRead(id string, account bool) error {
 		return fmt.Errorf("no provider %q", id)
 	}
 	f.Providers = keep
-	if err := store(f); err != nil {
+	if err := storeLocked(f); err != nil {
 		return err
 	}
-	// its StepFun, Qwen AI platform and Baidu Cloud console sign-ins go
-	// with it, not to a provider added later under the same id
-	if err := forgetStepFun(id); err != nil {
-		return err
-	}
-	if err := forgetQianwen(id); err != nil {
-		return err
-	}
-	if err := forgetQianfan(id); err != nil {
-		return err
-	}
-	return forgetSkillsYes(id)
+	return nil
 }
 
 // forgetSkillsYes takes back the user's yes to sending the installed

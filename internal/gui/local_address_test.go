@@ -1,10 +1,11 @@
 package gui
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,17 @@ func TestProviderSaveLocalPresetAtItsURLs(t *testing.T) {
 		d.Models, m.Models = nil, nil
 		// when each was saved is not the preset's (Provider.Edited)
 		d.Edited, m.Edited = time.Time{}, time.Time{}
-		if d.Preset != c.id || d.Icon != c.id || !reflect.DeepEqual(d, m) {
+		// Compare the complete stored settings, not each Find's private
+		// edit version, which also covers the different ids and URLs.
+		db, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mb, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Preset != c.id || d.Icon != c.id || !bytes.Equal(db, mb) {
 			t.Fatalf("%s moved lost its preset's: default %+v\nmoved %+v", c.id, d, m)
 		}
 	}
